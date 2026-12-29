@@ -32,7 +32,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
         if (m_sweep == Sweep::Asked)
             m_sweepKeep.unite(listedIds()); // a profile made while the sweep asks is never swept
         emit profilesChanged();
-        emit activeProfileChanged(); // `active` resolves against the new list
+        announceActive(); // `active` resolves against the new list
         sweepWhenListed();
     });
     connect(m_backend.get(), &ProfilesBackend::guestsListed, this, [this](const QList<GuestInfo> &list) {
@@ -72,7 +72,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
     connect(m_backend.get(), &ProfilesBackend::activeChanged, this, [this](const QString &id) {
         if (id != m_active) {
             m_active = id;
-            emit activeProfileChanged();
+            announceActive();
         }
     });
     connect(m_backend.get(), &ProfilesBackend::availabilityChanged, this, [this](bool available) {
@@ -182,6 +182,16 @@ void Profiles::finishSweep(const QString &status, const QStringList &stored)
             forget(id);
         }
     }
+}
+
+void Profiles::announceActive()
+{
+    emit activeProfileChanged();
+    const QString now = m_active + QLatin1Char(' ') + active().value(QStringLiteral("role")).toString();
+    if (now == m_person)
+        return;
+    m_person = now;
+    emit personChanged();
 }
 
 QVariantMap Profiles::active() const

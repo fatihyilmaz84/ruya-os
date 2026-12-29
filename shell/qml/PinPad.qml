@@ -114,15 +114,26 @@ FocusScope {
     // Where the title of the keys step starts; the list's starts there too (04 "PIN pad").
     readonly property real keysTop: (height - naturalHeight * keysFit) / 2 + Theme.bandShift(height, u, naturalHeight * keysFit)
 
+    // Closed from outside, as with Back, whatever is typed.
+    function giveUp() {
+        if (!shown)
+            return
+        entered = ""
+        firstEntry = ""
+        cancel()
+    }
     // The screen saver starts (T-202): a PIN pad never stays up, half typed, behind it.
     Connections {
         target: IdleClock
-        function onSaverStarted() {
-            if (pad.shown) {
-                pad.entered = ""
-                pad.firstEntry = ""
-                pad.cancel()
-            }
+        function onSaverStarted() { pad.giveUp() }
+    }
+    // A PIN that somebody's action asks for is asked of nobody else (RUY-2128). Not a sign-in (verify) nor a joining player's
+    // own PIN (player): those are about the profile they name, whoever is signed in.
+    Connections {
+        target: Profiles
+        function onPersonChanged() {
+            if (!["verify", "player"].includes(pad.mode))
+                pad.giveUp()
         }
     }
 

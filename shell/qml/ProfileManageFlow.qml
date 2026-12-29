@@ -72,6 +72,11 @@ QtObject {
         step = "idle"
         aborted()
     }
+    // Ends it from outside; the owner closes the keyboard, the question and the pad. An answer still to come is nobody's.
+    function abandon() {
+        if (active)
+            abort()
+    }
 
     property Connections entryEvents: Connections {
         target: flow.entry

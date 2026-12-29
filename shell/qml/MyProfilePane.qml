@@ -50,6 +50,10 @@ ProfilePaneBase {
     Connections {
         target: Profiles
         function onProfilesChanged() { Qt.callLater(pane.runPendingFocus) }
+        function onPersonChanged() {
+            changeFlow.abandon()
+            pane.renamedTo = ""
+        }
     }
 
     Connections {

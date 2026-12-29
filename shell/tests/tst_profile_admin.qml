@@ -673,6 +673,116 @@ Item {
             compare(pinSpy.count, 0)
         }
 
+        // Somebody else signs in, or the person gets another role, while a PIN is asked: the pad and what was typed
+        // before it are gone, so nobody can finish it for the one who began.
+        function test_change_pin_ends_with_the_person_data() {
+            const rows = []
+            for (const step of ["oldPin", "newPin", "repeat"]) {
+                for (const [who, go] of [["another admin", () => Profiles.switchTo("p3", "")], ["a standard profile", () => Profiles.switchTo("p2", "")],
+                                         ["a lost role", () => Profiles.mockSetRole("p1", "standard")]])
+                    rows.push({ tag: step + ", " + who, step: step, go: go })
+            }
+            return rows
+        }
+        function test_change_pin_ends_with_the_person(data) {
+            startShell()
+            Profiles.mockSetRole("p3", "admin")
+            tryVerify(() => Profiles.profiles[2].role === "admin")
+            signIn("p1", "1234")
+            openMyProfilePane()
+            goToRow("rowChangePin")
+            keyClick(Qt.Key_Return)
+            const pad = find("myProfilePinPad")
+            const flow = find("paneMyProfile").pinFlow
+            verify(pad.shown)
+            if (data.step !== "oldPin")
+                enterPin("1234")
+            if (data.step === "repeat")
+                enterPin("2468")
+            keyClick(Qt.Key_1)
+            compare(flow.oldPin, data.step === "oldPin" ? "" : "1234")
+            data.go()
+            tryVerify(() => !flow.active, 2000)
+            compare([flow.oldPin, pad.entered, pad.firstEntry, pad.shown], ["", "", "", false])
+            wait(20)
+            verify(!pad.shown && !flow.active)
+            compare(pinSpy.count, 0)
+            // Whoever begins now begins for themselves, from the first step.
+            find("rowChangePin").activated()
+            compare(flow.profileId, Profiles.activeProfile)
+            compare(flow.oldPin, "")
+            compare(flow.step, Profiles.active.hasPin ? "oldPin" : "newPin")
+        }
+
+        // The service has the PIN already: its answer says nothing to the next person.
+        function test_change_pin_answer_after_the_person_is_nobodys() {
+            startShell()
+            signIn("p1", "1234")
+            openMyProfilePane()
+            goToRow("rowChangePin")
+            keyClick(Qt.Key_Return)
+            enterPin("1234")
+            enterPin("2468")
+            const pad = find("myProfilePinPad")
+            const flow = find("paneMyProfile").pinFlow
+            pad.entered = "2468"
+            pad.submit()
+            compare(flow.step, "setting")
+            Profiles.personChanged()
+            compare([flow.active, flow.oldPin], [false, ""])
+            tryCompare(pinSpy, "count", 1)
+            wait(0)
+            compare(find("myProfileMessage").text, "")
+        }
+
+        // The list told again is nobody new.
+        function test_change_pin_goes_on_when_only_the_list_comes() {
+            startShell()
+            signIn("p1", "1234")
+            openMyProfilePane()
+            goToRow("rowChangePin")
+            keyClick(Qt.Key_Return)
+            enterPin("1234")
+            const lists = listSpy.count
+            Profiles.refresh()
+            tryVerify(() => listSpy.count > lists)
+            wait(20)
+            verify(find("myProfilePinPad").shown)
+            compare(find("paneMyProfile").pinFlow.oldPin, "1234")
+        }
+
+        // The rename keyboard, the question and the pad of a deletion end the same way.
+        function test_rename_and_delete_end_with_the_person_data() {
+            return [{ tag: "rename", step: "name" }, { tag: "the question", step: "confirm" }, { tag: "the PIN", step: "pin" }]
+        }
+        function test_rename_and_delete_end_with_the_person(data) {
+            startShell()
+            Profiles.mockSetRole("p3", "admin")
+            tryVerify(() => Profiles.profiles[2].role === "admin")
+            signIn("p1", "1234")
+            openProfilesPane()
+            if (data.step === "name") {
+                openProfilePage("p2")
+                keyClick(Qt.Key_Return)
+            } else {
+                openConfirmFor("p2", true)
+            }
+            const flow = find("managedProfileBody").manageFlow
+            if (data.step === "pin") {
+                keyClick(Qt.Key_Right)
+                keyClick(Qt.Key_Return)
+                tryVerify(() => find("managedProfilePinPad").shown)
+            }
+            compare(flow.step, data.step)
+            Profiles.switchTo("p3", "")             // an admin too: the page stays open
+            tryVerify(() => !flow.active, 2000)
+            for (const name of ["managedProfilePinPad", "managedProfileDeleteConfirm", "managedProfileRenameEntry"])
+                verify(!find(name).shown, name)
+            wait(20)
+            compare(deleteSpy.count, 0)
+            compare(Profiles.profiles.length, 3)
+        }
+
         function test_change_pin_wrong_current_pin() {
             startShell()
             changePin("p2", "", "2468")

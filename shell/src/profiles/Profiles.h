@@ -27,6 +27,9 @@ class Profiles : public ProfilesAnswers
     Q_PROPERTY(QVariantList guests READ guests NOTIFY guestsChanged)
     Q_PROPERTY(QString activeProfile READ activeProfile NOTIFY activeProfileChanged)
     Q_PROPERTY(QVariantMap active READ active NOTIFY activeProfileChanged)
+    // Who is signed in, as what: another text when the person changes or gets another role, never when only the list is told
+    // again (activeProfileChanged comes with every list). What a person has begun with a PIN ends with it.
+    Q_PROPERTY(QString person READ person NOTIFY personChanged)
     // The active seat keeps nothing and may change nothing: a temporary guest (not in `profiles`, so
     // `active` is empty), a guest-role profile, or nobody signed in.
     Q_PROPERTY(bool activeIsGuest READ activeIsGuest NOTIFY activeProfileChanged)
@@ -43,6 +46,7 @@ public:
     QVariantList guests() const { return m_guests; }
     QString activeProfile() const { return m_active; }
     QVariantMap active() const;
+    QString person() const { return m_person; }
     bool activeIsGuest() const;
     bool isAvailable() const { return m_available; }
     bool isMock() const { return m_backend->isMock(); }
@@ -105,9 +109,11 @@ signals:
     void profilesChanged();
     void guestsChanged();
     void activeProfileChanged();
+    void personChanged();            // after activeProfileChanged
     void availableChanged();
 
 private:
+    void announceActive();
     // RUY-468 (06 §7 "Storage"): a console profile that goes takes its controller profiles in
     // ruya-inputd with it: after DeleteProfile answers "ok", for every guest that leaves `guests`,
     // and at start for every id Input1 still stores that is neither a profile nor a live guest, once
@@ -126,6 +132,7 @@ private:
     QVariantList m_profiles;
     QVariantList m_guests;
     QString m_active;
+    QString m_person;
     bool m_available = false;
     int m_lastRequest = 0;           // the id of the latest call that has one (verifyAdmin, verifyPin, createProfile, updateProfile)
     QPointer<QQmlEngine> m_engine;   // where Input and DeviceSettings are found (set by create())
