@@ -559,7 +559,7 @@ SettingsPane {
                 u: pane.u
                 counting: action === "remove" && GameDrives.locationsCall !== 0
                 // The row it was opened from may be gone (a drive that is away and not used any more).
-                onClosed: if (pane.visible && !pane.activeFocus) pane.forceActiveFocus()
+                onClosed: if (hadKeys && pane.visible && !pane.activeFocus) pane.forceActiveFocus()
                 Connections {
                     target: GameDrives
                     enabled: driveCard.opened && driveCard.action === "remove"

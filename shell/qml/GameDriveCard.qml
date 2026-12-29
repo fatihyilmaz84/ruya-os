@@ -50,6 +50,7 @@ RomDoorDialog {
     property bool stopped: false            // the service refused the move, and the numbers that say why are read
     property string agreed: ""              // the `numbers` the player confirmed
     property Item returnTo: null
+    property bool hadKeys: false            // the card had the focus when it closed (else whoever has it keeps it)
     property bool opened: false
     property bool held: false
     property var mayAct: null
@@ -177,12 +178,13 @@ RomDoorDialog {
     function close() {
         if (!opened)
             return
+        hadKeys = activeFocus                   // it may end under a notice: then it moves no focus (RUY-2495)
         opened = false
         waiting = false
         release()
         const back = returnTo
         returnTo = null
-        if (back && back.visible && back.enabled)
+        if (hadKeys && back && back.visible && back.enabled)
             back.forceActiveFocus()
         closed()
     }
@@ -192,6 +194,16 @@ RomDoorDialog {
         asked = 0
     }
     Component.onDestruction: release()
+    // What was approved on this card was one person's (RUY-2495): a switch or a lost role ends it, so "Try again" never
+    // sends on that word for the next one. Not the question about a drive that leaves, which approves nothing, nor a host's
+    // card with `mayAct`: that host asks at every send who may, and ends the request itself.
+    Connections {
+        target: Profiles
+        function onPersonChanged() {
+            if (card.action !== "leave" && !card.mayAct)
+                card.close()
+        }
+    }
 
     // The safe button and Back.
     function leave() {

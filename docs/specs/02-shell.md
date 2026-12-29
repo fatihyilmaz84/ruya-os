@@ -554,6 +554,8 @@ mounted when it went: `Eject` can fail after the unmount, and a restarted shell 
 read on its way is not taken), the drive's open menu closes, and a `GameDriveCard` that asks about the drive ends its question: nothing is sent for the
 next drive. Every `AddLocation` and `RemoveLocation` has a token. The card that asked holds it and shows that answer only; one
 whose card is gone is a toast. What is on its way, and its answer, is for the profile that asked; a guest sees none of it.
+The card in Settings closes when the signed-in person or their role changes (RUY-2495): an admin's approval given on it is
+never used for the next person.
 
 **Eject.** Before `Eject` the shell asks `HeldOpen`, then `ManageList` with those `ids` and the drive's `location` for the open games that are on it, and looks for a move or check that uses it (a job's `from` and `location`).
 

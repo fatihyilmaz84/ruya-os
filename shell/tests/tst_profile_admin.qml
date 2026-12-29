@@ -21,6 +21,16 @@ Item {
     SignalSpy { id: updateSpy; target: Profiles; signalName: "updateFinished" }
     SignalSpy { id: listSpy; target: Profiles; signalName: "profilesChanged" }
     SignalSpy { id: deleteSpy; target: Profiles; signalName: "deleteFinished" }
+    Component { id: changeFlowComponent; ChangePinFlow { pad: PinPad {} } }
+    Component {
+        id: manageFlowComponent
+        ProfileManageFlow {
+            pad: PinPad {}
+            entry: TextEntry {}
+            confirm: PowerConfirm {}
+        }
+    }
+    SignalSpy { id: finishedSpy; signalName: "finished" }
 
     TestCase {
         id: tc
@@ -43,6 +53,10 @@ Item {
             pinSpy.clear()
             updateSpy.clear()
             deleteSpy.clear()
+        }
+
+        function cleanup() {
+            Profiles.mockHoldTries(false)
         }
 
         // The status UpdateProfile answers, as the active profile.
@@ -79,6 +93,37 @@ Item {
             Profiles.deleteProfile(adminId, adminPin, id)
             tryCompare(deleteSpy, "count", before + 1)
             return deleteSpy.signalArguments[before]      // [id, status, attemptsLeft, retryAfterSecs]
+        }
+
+        // RUY-2495: the flow is given up while its call runs, and waits again for the same profile before the first
+        // answer is in. That answer is the first call's, not the second's.
+        function test_a_late_answer_is_not_the_newer_calls_data() {
+            return [{ tag: "set a PIN", component: changeFlowComponent, spy: pinSpy, first: "4321", second: "abc",
+                      set: { profileId: "p2" }, awaited: "setting", status: "invalid", at: 0 },
+                    { tag: "delete", component: manageFlowComponent, spy: deleteSpy, first: "0000", second: "1234",
+                      set: { kind: "delete", actorId: "p1", targetId: "p2" }, awaited: "working", status: "ok", at: 2 }]
+        }
+        function test_a_late_answer_is_not_the_newer_calls(data) {
+            Profiles.switchTo("p1", "1234")
+            tryCompare(Profiles, "activeProfile", "p1")
+            const flow = createTemporaryObject(data.component, host)
+            verify(flow)
+            finishedSpy.target = flow
+            finishedSpy.clear()
+            Profiles.mockHoldTries(true)
+            for (const name in data.set)
+                flow[name] = data.set[name]
+            flow.apply(data.first)
+            const first = flow.request
+            flow.abandon()
+            flow.apply(data.second)
+            Profiles.mockAnswerTry(first)
+            tryCompare(data.spy, "count", 1)
+            compare(finishedSpy.count, 0, "the first answer ends nothing")
+            compare(flow.step, data.awaited)
+            Profiles.mockAnswerTry(flow.request)
+            tryCompare(finishedSpy, "count", 1)
+            compare(finishedSpy.signalArguments[0][data.at], data.status)
         }
 
         // ---- service-level helpers (no UI) ----

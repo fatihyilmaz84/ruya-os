@@ -61,15 +61,15 @@ public:
     // Admin-gated create (contract: CreateProfile) and PIN change/removal (SetPin; newPin ""
     // removes). `profile` has the contract's keys: name and role, and as wanted player_name, avatar and
     // color (a colour and an avatar nobody has without them). Results arrive as createFinished (with the id returned
-    // here, RUY-2128) / setPinFinished.
+    // here, RUY-2128) / setPinFinished (with the id setPin returned).
     Q_INVOKABLE int createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
                                   const QString &pin);
-    Q_INVOKABLE void setPin(const QString &id, const QString &oldPin, const QString &newPin);
+    Q_INVOKABLE int setPin(const QString &id, const QString &oldPin, const QString &newPin);
     // Contract: UpdateProfile (the active profile for itself, an active admin for every kept profile; no
     // PIN; `changes` has the contract's keys: name, player_name, avatar, color) and DeleteProfile (admin
-    // only). Results arrive as updateFinished (with the id returned here) / deleteFinished.
+    // only). Results arrive as updateFinished / deleteFinished, each with the id its call returned.
     Q_INVOKABLE int updateProfile(const QString &id, const QVariantMap &changes);
-    Q_INVOKABLE void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id);
+    Q_INVOKABLE int deleteProfile(const QString &adminId, const QString &adminPin, const QString &id);
     // Contract: VerifyAdmin. For actions of other services behind an admin PIN (a system
     // rollback). The result arrives as verifyAdminFinished, with the id returned here (RUY-2376).
     Q_INVOKABLE int verifyAdmin(const QString &adminId, const QString &adminPin);
@@ -96,7 +96,8 @@ public:
     Q_INVOKABLE void mockSetRole(const QString &id, const QString &role);
     // Tests only (mock): the profile has another name now, whoever is signed in.
     Q_INVOKABLE void mockSetName(const QString &id, const QString &name);
-    // Tests only (mock): while held, the answers to verifyAdmin, verifyPin, createProfile and updateProfile wait;
+    // Tests only (mock): while held, the answers to verifyAdmin, verifyPin, createProfile, setPin, updateProfile and
+    // deleteProfile wait;
     // mockAnswerTry(id) gives one.
     Q_INVOKABLE void mockHoldTries(bool hold);
     Q_INVOKABLE void mockAnswerTry(int tryId);
@@ -134,7 +135,7 @@ private:
     QString m_active;
     QString m_person;
     bool m_available = false;
-    int m_lastRequest = 0;           // the id of the latest call that has one (verifyAdmin, verifyPin, createProfile, updateProfile)
+    int m_lastRequest = 0;           // the id of the latest call that has one (the PIN checks and the four profile changes)
     QPointer<QQmlEngine> m_engine;   // where Input and DeviceSettings are found (set by create())
     bool m_profilesListed = false;   // ListProfiles answered "ok" once
     bool m_guestsListed = false;     // ListGuests answered "ok" once

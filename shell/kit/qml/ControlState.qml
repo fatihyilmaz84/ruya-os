@@ -8,8 +8,11 @@ import QtQuick
 QtObject {
     // The one rule of Accept on a button (PrimaryButton, SecondaryButton: `dimmed` and the signals `accepted()` and
     // `blocked()`): dimmed, the button says so with `blocked()` (the owner gives the reason); else the select cue and
-    // `accepted()`. `blocked()` itself plays no sound: an owner whose reason is a refusal plays Sfx.error().
+    // `accepted()`. `blocked()` itself plays no sound: an owner whose reason is a refusal plays Sfx.error(). Busy
+    // (PrimaryButton.busy: its action runs already) it does nothing.
     function activate(button) {
+        if (button.busy)
+            return
         if (button.dimmed) {
             button.blocked()
         } else {

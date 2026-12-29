@@ -31,9 +31,9 @@ public:
     void lock() override;
     void createProfile(int requestId, const QString &adminId, const QString &adminPin, const QVariantMap &profile,
                        const QString &pin) override;
-    void setPin(const QString &id, const QString &oldPin, const QString &newPin) override;
+    void setPin(int requestId, const QString &id, const QString &oldPin, const QString &newPin) override;
     void updateProfile(int requestId, const QString &id, const QVariantMap &changes) override;
-    void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) override;
+    void deleteProfile(int requestId, const QString &adminId, const QString &adminPin, const QString &id) override;
     void verifyAdmin(int tryId, const QString &adminId, const QString &adminPin) override;
     void askAdminLockout(const QString &adminId) override;
     void verifyPin(int tryId, const QString &id, const QString &pin) override;

@@ -251,9 +251,11 @@ int Profiles::createProfile(const QString &adminId, const QString &adminPin, con
     return requestId;
 }
 
-void Profiles::setPin(const QString &id, const QString &oldPin, const QString &newPin)
+int Profiles::setPin(const QString &id, const QString &oldPin, const QString &newPin)
 {
-    m_backend->setPin(id, oldPin, newPin);
+    const int requestId = ++m_lastRequest;
+    m_backend->setPin(requestId, id, oldPin, newPin);
+    return requestId;
 }
 
 int Profiles::updateProfile(const QString &id, const QVariantMap &changes)
@@ -263,9 +265,11 @@ int Profiles::updateProfile(const QString &id, const QVariantMap &changes)
     return requestId;
 }
 
-void Profiles::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
+int Profiles::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
 {
-    m_backend->deleteProfile(adminId, adminPin, id);
+    const int requestId = ++m_lastRequest;
+    m_backend->deleteProfile(requestId, adminId, adminPin, id);
+    return requestId;
 }
 
 int Profiles::verifyAdmin(const QString &adminId, const QString &adminPin)
