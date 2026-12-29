@@ -2,7 +2,7 @@
 //! capabilities, button test, Routing and controller profile members. Converts types, calls the
 //! core and emits what the core announces. No rules.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -198,6 +198,52 @@ impl Shared {
                 return self.with(call);
             }
         }
+    }
+
+    /// The console profiles of the players that have a directory of controller profiles. The
+    /// directory is looked at without the router's lock.
+    async fn player_consoles(&self) -> Result<Vec<String>, Status> {
+        let store = self.with(|r| r.profile_store());
+        let all = store.list_consoles().map_err(|e| {
+            eprintln!("ruya-inputd: listing the console profiles' directories failed: {e}");
+            Status::Failed
+        })?;
+        Ok(self.with(|r| r.player_consoles(all)))
+    }
+
+    /// `StoredItems`: what any player has controls for. All of it, or "failed" and nothing.
+    async fn stored_items(&self) -> Result<BTreeSet<String>, Status> {
+        let mut items = BTreeSet::new();
+        for console in self.player_consoles().await? {
+            let theirs = self
+                .with_profiles(&console, |r| r.console_items(&console))
+                .await?;
+            items.extend(theirs);
+        }
+        Ok(items)
+    }
+
+    /// `ForgetItemControls` with profile "": the item's controls go for every player.
+    async fn forget_for_everyone(&self, item: &str) -> Status {
+        let status = self.with(|r| r.keep_engines_of(item));
+        if status != Status::Ok {
+            return status;
+        }
+        let consoles = match self.player_consoles().await {
+            Ok(consoles) => consoles,
+            Err(status) => return status,
+        };
+        let mut all = Status::Ok;
+        for console in consoles {
+            let status = self
+                .with_profiles(&console, |r| r.forget_item_controls(&console, item))
+                .await;
+            // "unknown-profile": the player was deleted meanwhile, its directory goes anyway.
+            if !matches!(status, Status::Ok | Status::UnknownProfile) {
+                all = Status::Failed;
+            }
+        }
+        all
     }
 
     /// Reads the controller profiles of `profile` on a thread of its own: storage may take its time,
@@ -535,11 +581,22 @@ impl InputIface {
     }
 
     async fn forget_item_controls(&self, profile: &str, item: &str) -> String {
-        self.shared
-            .with_profiles(profile, |r| r.forget_item_controls(profile, item))
-            .await
-            .as_str()
-            .to_owned()
+        let status = if profile.is_empty() {
+            self.shared.forget_for_everyone(item).await
+        } else {
+            self.shared
+                .with_profiles(profile, |r| r.forget_item_controls(profile, item))
+                .await
+        };
+        status.as_str().to_owned()
+    }
+
+    #[zbus(out_args("status", "items"))]
+    async fn stored_items(&self) -> (String, Vec<String>) {
+        match self.shared.stored_items().await {
+            Ok(items) => (Status::Ok.as_str().to_owned(), items.into_iter().collect()),
+            Err(status) => (status.as_str().to_owned(), Vec::new()),
+        }
     }
 
     #[zbus(out_args("status", "json", "chain"))]
@@ -1282,6 +1339,141 @@ mod reading_tests {
         rig.wait_for(|rig| rig.reads() == 1);
         rig.go = mpsc::channel().0; // hangs up: the storage panics
         assert_eq!(answer(&list), ("failed".to_owned(), 0));
+    }
+}
+
+#[cfg(test)]
+mod removed_games_tests {
+    //! `StoredItems` and `ForgetItemControls` for every player (RUY-2455): nobody is signed in.
+    use super::*;
+    use crate::accounts::FixedAccounts;
+    use crate::book::{Book, Files, MemStore, ASSIGNMENTS};
+    use crate::routing::NullBackend;
+    use futures_lite::future::block_on;
+
+    const EMU: &str = "flatpak:org.example.Emu";
+    const ROM: &str = "rom:0123456789abcdef0123456789abcdef";
+    const OTHER: &str = "rom:00000000000000000000000000000001";
+
+    /// Files in memory of which one console's cannot be read.
+    struct Broken {
+        files: MemStore,
+        unreadable: Mutex<String>,
+    }
+
+    impl ProfileStore for Broken {
+        fn read_all(&self, console: &str) -> io::Result<Files> {
+            if *locked(&self.unreadable) == console {
+                return Err(io::Error::other("no"));
+            }
+            self.files.read_all(console)
+        }
+        fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
+            self.files.write(console, name, text)
+        }
+        fn remove(&self, console: &str, name: &str) -> io::Result<()> {
+            self.files.remove(console, name)
+        }
+        fn remove_all(&self, console: &str) -> io::Result<()> {
+            self.files.remove_all(console)
+        }
+        fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
+            self.files.set_aside(console, name)
+        }
+        fn list_consoles(&self) -> io::Result<Vec<String>> {
+            self.files.list_consoles()
+        }
+    }
+
+    fn profile_of(id: &str, item: &str) -> String {
+        format!(
+            r#"{{"schema_version":1,"id":"{id}","name":"N","scope":{{"type":"game","game_id":"{item}"}}}}"#
+        )
+    }
+
+    fn assigned(item: &str, id: &str) -> String {
+        format!(r#"{{"global":{{}},"items":{{"{item}":{{"all":"{id}"}}}}}}"#)
+    }
+
+    /// p1 has a profile of the ROM (in force) and one of another ROM (not), p2 one of the
+    /// emulator, and "gone" (no account any more) a profile of its own.
+    fn served() -> (InputIface, Arc<Broken>) {
+        let files = MemStore::default()
+            .with("p1", "a.json", &profile_of("a", ROM))
+            .with("p1", "b.json", &profile_of("b", OTHER))
+            .with("p1", ASSIGNMENTS, &assigned(ROM, "a"))
+            .with("p2", "d.json", &profile_of("d", EMU))
+            .with(
+                "gone",
+                "c.json",
+                &profile_of("c", "flatpak:org.example.Gone"),
+            );
+        let store = Arc::new(Broken {
+            files,
+            unreadable: Mutex::default(),
+        });
+        let accounts = vec![("p1".into(), 1001), ("p2".into(), 1002)];
+        let mut router = Router::new(
+            Box::new(NullBackend) as DynBackend,
+            Box::new(FixedAccounts(accounts)),
+        );
+        router.set_book(Book::new(store.clone()));
+        let (shared, _notices) = Shared::new(router);
+        (InputIface::new(shared), store)
+    }
+
+    fn stored(iface: &InputIface) -> (String, Vec<String>) {
+        block_on(iface.stored_items())
+    }
+
+    fn forget(iface: &InputIface, item: &str) -> String {
+        block_on(iface.forget_item_controls("", item))
+    }
+
+    fn ok(items: &[&str]) -> (String, Vec<String>) {
+        (
+            "ok".to_owned(),
+            items.iter().map(|i| i.to_string()).collect(),
+        )
+    }
+
+    #[test]
+    fn every_players_items_are_listed_signed_in_or_not() {
+        let (iface, _) = served();
+        assert_eq!(stored(&iface), ok(&[EMU, OTHER, ROM]));
+    }
+
+    #[test]
+    fn a_removed_games_controls_go_for_every_player() {
+        let (iface, store) = served();
+        assert_eq!(forget(&iface, "quake"), "invalid");
+        assert_eq!(forget(&iface, ROM), "ok");
+        assert_eq!(forget(&iface, EMU), "ok");
+        assert_eq!(stored(&iface), ok(&[OTHER]));
+        let p1 = store.files.read_all("p1").expect("p1");
+        let names: Vec<_> = p1.profiles.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["b.json"]);
+        let gone = store.files.read_all("gone").expect("gone");
+        assert_eq!(gone.profiles.len(), 1, "no account: not this call's");
+    }
+
+    #[test]
+    fn a_directory_that_is_not_read_lists_nothing_and_the_others_are_still_forgotten() {
+        let (iface, store) = served();
+        *locked(&store.unreadable) = "p2".to_owned();
+        assert_eq!(stored(&iface), ("failed".to_owned(), Vec::new()));
+        assert_eq!(forget(&iface, ROM), "failed");
+        let p1 = store.files.read_all("p1").expect("p1");
+        assert_eq!(p1.profiles.len(), 1, "what could be read went");
+        *locked(&store.unreadable) = String::new();
+        assert_eq!(stored(&iface), ok(&[EMU, OTHER]));
+    }
+
+    #[test]
+    fn a_write_that_fails_is_told() {
+        let (iface, store) = served();
+        store.files.refuse_writes();
+        assert_eq!(forget(&iface, ROM), "failed");
     }
 }
 

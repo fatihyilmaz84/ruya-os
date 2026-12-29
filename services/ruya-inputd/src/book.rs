@@ -1173,6 +1173,21 @@ impl Book {
         (status, changed)
     }
 
+    /// The items the console profile has controls for: its profiles of a game and its assignments.
+    pub fn items(&self, console: &str) -> Result<BTreeSet<String>, Status> {
+        self.loaded(console)?;
+        let shelf = self.shelf(console);
+        let profiles = shelf.profiles.values().filter_map(|p| match &p.scope {
+            Scope::Game(item) => Some(item.clone()),
+            Scope::Builtin | Scope::Global => None,
+        });
+        let assigned = shelf.assigned.keys().filter_map(|(level, _)| match level {
+            Level::Item(item) => Some(item.clone()),
+            Level::AllGames => None,
+        });
+        Ok(profiles.chain(assigned).collect())
+    }
+
     /// `ForgetConsoleProfile` (RUY-468): the console profile's directory goes, and what was read
     /// of it; the next read finds an empty store. `console` need not be a profile account (it is
     /// gone), only a valid id ("invalid", nothing touched). A failed removal still drops the shelf:

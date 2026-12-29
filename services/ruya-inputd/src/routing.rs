@@ -445,6 +445,9 @@ struct Owner {
     pads: PadChoice,
     /// What the app runs: whose controls its pads have besides those of all games (06 §7.1).
     runs: Running,
+    /// What it runs is a removed game whose controls were forgotten: its pads keep their engines
+    /// until it ends or runs something else (RUY-2455).
+    keeps_engines: bool,
 }
 
 /// An app of the image's own installation (every `org.ruyaos.*` id, ADR-048 A15.6): a kit UI app,
@@ -1527,6 +1530,7 @@ impl<B: Backend> Router<B> {
             return false;
         };
         owner.runs = runs;
+        owner.keeps_engines = false;
         for key in self.pads.keys().copied().collect::<Vec<_>>() {
             self.renew_engine(key);
         }
@@ -1534,8 +1538,12 @@ impl<B: Backend> Router<B> {
     }
 
     /// The engine of the pad's virtual pad, made again from the profiles of the player it is for;
-    /// what the pad shows stays until its next `show`. False without a virtual pad.
+    /// what the pad shows stays until its next `show`. False without a virtual pad, and for an
+    /// owner that keeps its engines.
     fn renew_engine(&mut self, key: PadKey) -> bool {
+        if self.owner.as_ref().is_some_and(|o| o.keeps_engines) {
+            return false;
+        }
         let Some((pad, v)) = self
             .pads
             .get(&key)
@@ -1778,7 +1786,9 @@ impl<B: Backend> Router<B> {
         v.mirror_dpad = lacks_stick(&pad.info);
         // The seat's player, else the route owner (RUY-643); the seat's player owns it now.
         let who = self.seat_number(key).map_or(owner.profile, |(_, p)| p);
-        v.engine = self.engine_for_seat(&who, &family, &pad_id);
+        if !(owner.keeps_engines && v.player == who) {
+            v.engine = self.engine_for_seat(&who, &family, &pad_id);
+        }
         v.player = who;
         v.mask_held(&held);
         v.ff.clear();
@@ -2387,6 +2397,7 @@ impl<B: Backend> Router<B> {
                 kit_ui: is_kit_app(app_id),
                 pads,
                 runs,
+                keeps_engines: false,
             });
             self.prepared = Some(Prepared {
                 app_id: app_id.to_owned(),
@@ -2649,6 +2660,7 @@ impl<B: Backend> Router<B> {
                     kit_ui: is_kit_app(app_id),
                     pads,
                     runs,
+                    keeps_engines: false,
                 });
                 // Every seated pad's virtual pad is made at once, below (RUY-681), the profile's
                 // active controller (the pad that signed it in) first, so it is `pad1` and SDL
@@ -3246,6 +3258,33 @@ impl<B: Backend> Router<B> {
             self.profiles_changed(profile);
         }
         status
+    }
+
+    /// Before the controls of a removed game go (`ForgetItemControls` with profile ""): a game that
+    /// is running or held and runs `item`, itself or as the app that runs it, keeps the engines it
+    /// has (06 §7.1). "invalid" for what is no item id.
+    pub fn keep_engines_of(&mut self, item: &str) -> Status {
+        if ruya_ids::parse_item(item).is_none() {
+            return Status::Invalid;
+        }
+        let held = self.stash.as_mut().map(|s| &mut s.owner);
+        for owner in self.owner.iter_mut().chain(held) {
+            if owner.runs.levels().iter().any(|l| l.scope() == item) {
+                owner.keeps_engines = true;
+            }
+        }
+        Status::Ok
+    }
+
+    /// Those of `consoles` (the directories) that are a profile account's, signed in or not.
+    pub fn player_consoles(&self, mut consoles: Vec<String>) -> Vec<String> {
+        consoles.retain(|c| self.console_ok(c));
+        consoles
+    }
+
+    /// The items `profile` has controls for (`StoredItems`), once its profiles are read.
+    pub fn console_items(&self, profile: &str) -> Result<BTreeSet<String>, Status> {
+        self.book.items(profile)
     }
 
     /// `Input1.ForgetItemControls`: the controls of one item go, for every slot. One `ProfilesChanged`
@@ -8051,6 +8090,71 @@ mod tests {
                 "the held one's, edited"
             );
         }
+    }
+
+    const SOUTH_TAP: [(u16, i32); 2] = [(code::BTN_SOUTH, 1), (code::BTN_SOUTH, 0)];
+
+    /// Both of p1's games run in turn; the one that is gone is `gone`.
+    fn removed(r: &mut Router<Fake>, gone: &str) {
+        assert_eq!(r.keep_engines_of(gone), Status::Ok);
+        assert_eq!(r.forget_item_controls("p1", gone), Status::Ok);
+    }
+
+    /// RUY-2455: a removed game that runs keeps its controls, also on a pad bound anew, until the
+    /// run has another game.
+    #[test]
+    fn a_running_game_keeps_its_controls_when_it_is_removed() {
+        let (mut r, a) = two_games(t0());
+        assert_eq!(r.keep_engines_of("quake"), Status::Invalid);
+        emulator(&mut r, "app", ROMS[0], "xbox");
+        settle(&mut r);
+        removed(&mut r, ROMS[0]);
+        assert_eq!(south_tap_events(&mut r, a), L1_TAP, "kept");
+        let b = r.add_pad(pad("b"), t0());
+        assert_eq!(join(&mut r, b, "p1"), 1);
+        settle(&mut r);
+        assert_eq!(south_tap_events(&mut r, b), L1_TAP, "the pad it moved to");
+        emulator(&mut r, "app", ROMS[1], "xbox");
+        assert_eq!(south_tap_events(&mut r, b), R1_TAP);
+        emulator(&mut r, "app", ROMS[0], "xbox");
+        assert_eq!(south_tap_events(&mut r, b), SOUTH_TAP, "gone for the next");
+    }
+
+    #[test]
+    fn the_game_of_a_removed_app_keeps_its_controls() {
+        let (mut r, a) = two_games(t0());
+        let emu = ruya_ids::flatpak_item(OTHER);
+        assign_item(&mut r, &emu, "emu", "r1");
+        emulator(&mut r, "app", ROMS[0], "xbox");
+        settle(&mut r);
+        removed(&mut r, &emu);
+        removed(&mut r, ROMS[0]);
+        assert_eq!(south_tap_events(&mut r, a), L1_TAP);
+    }
+
+    #[test]
+    fn a_removed_game_that_does_not_run_changes_the_running_one_as_an_edit() {
+        let (mut r, a) = two_games(t0());
+        emulator(&mut r, "app", ROMS[0], "xbox");
+        settle(&mut r);
+        removed(&mut r, ROMS[1]);
+        assert_eq!(r.forget_item_controls("p1", ROMS[0]), Status::Ok);
+        assert_eq!(south_tap_events(&mut r, a), SOUTH_TAP);
+    }
+
+    #[test]
+    fn a_held_game_keeps_its_controls_when_it_is_removed() {
+        let start = t0();
+        let (mut r, a) = two_games(start);
+        emulator(&mut r, "app", ROMS[0], "xbox");
+        settle(&mut r);
+        emulator(&mut r, "overlay", ROMS[0], "xbox");
+        let status = r.prepare_pads(OTHER, ROMS[1], "p1", "xbox", start);
+        assert_eq!(status, Status::Ok);
+        removed(&mut r, ROMS[0]);
+        r.tick(start + PREPARE_TTL);
+        emulator(&mut r, "app", ROMS[0], "xbox");
+        assert_eq!(south_tap_events(&mut r, a), L1_TAP);
     }
 
     /// A guest has player 1's controls of the game, but those for one device, and follows an edit.
