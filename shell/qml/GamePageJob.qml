@@ -162,6 +162,18 @@ Item {
         }
     }
 
+    // An admin's PIN counts for the person who asked for it, nobody after them.
+    Connections {
+        target: Profiles
+        function onPersonChanged() {
+            jobs.actionPending = false
+            jobs.pinStep = "idle"
+            jobs.adminTry = 0
+            jobs.adminPin = ""
+            jobs.adminId = ""
+        }
+    }
+
     // A .play app was removed while another page covered this one.
     property bool closeWhenShown: false
     function closeUncovered() {

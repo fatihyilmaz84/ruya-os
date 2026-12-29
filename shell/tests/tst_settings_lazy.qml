@@ -214,7 +214,7 @@ Item {
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("categoryList").activeFocus, 2000)
             selectCategory("profiles")
-            for (const name of ["profilesPinPad", "profilesRenameEntry", "profilesDeleteConfirm", "profileNameEntry"])
+            for (const name of ["profilesPinPad", "profilesRenameEntry", "profilesDeleteConfirm", "profileNameEntry", "profileAddSheet"])
                 compare(find(name), null, name + " is not built with the pane")
         }
 

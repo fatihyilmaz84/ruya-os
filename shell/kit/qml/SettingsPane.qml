@@ -61,6 +61,8 @@ FocusScope {
     // Left hands the focus back as Back does (a Settings pane returns to its category list). A pane with nothing on its
     // left (a sheet, where Left and Right act only on a row that uses them) sets it false: Left then does nothing.
     property bool leftExits: true
+    // Down on the last row goes to this item (a sheet's buttons under its rows); null: it stays on the row.
+    property Item below: null
     // Handing the focus back plays the back cue. A pane that is a tab's root sets it false: nothing is left, so Back and
     // Left are silent (the ROM Manager, 04 §5.6).
     property bool exitSound: true
@@ -467,6 +469,11 @@ FocusScope {
         let current = list.findIndex(r => r.activeFocus)
         if (current < 0)
             current = 0
+        if (below && list[current].activeFocus && current + delta >= list.length) {
+            below.forceActiveFocus()
+            Sfx.navigate()
+            return
+        }
         const next = Math.min(list.length - 1, Math.max(0, current + delta))
         if (next !== current || !list[next].activeFocus) {
             list[next].forceActiveFocus()

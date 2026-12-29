@@ -29,10 +29,10 @@ public:
     int pendingReplies() const { return m_pending; }
     void switchTo(const QString &id, const QString &pin) override;
     void lock() override;
-    void createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
+    void createProfile(int requestId, const QString &adminId, const QString &adminPin, const QVariantMap &profile,
                        const QString &pin) override;
     void setPin(const QString &id, const QString &oldPin, const QString &newPin) override;
-    void updateProfile(const QString &id, const QVariantMap &changes) override;
+    void updateProfile(int requestId, const QString &id, const QVariantMap &changes) override;
     void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) override;
     void verifyAdmin(int tryId, const QString &adminId, const QString &adminPin) override;
     void askAdminLockout(const QString &adminId) override;
@@ -47,7 +47,8 @@ public:
     void setRole(const QString &id, const QString &role);
     // Tests: the profile has another name (no rule is asked), and the list is told again.
     void setName(const QString &id, const QString &name);
-    // Tests: while held, the answers to PIN tries wait; answerHeldTry gives one of them, in any order.
+    // Tests: while held, the answers to PIN tries, CreateProfile and UpdateProfile wait; answerHeldTry gives one of them,
+    // in any order.
     void setHoldTries(bool hold) { m_holdTries = hold; }
     void answerHeldTry(int tryId);
     // Tests: the next `times` calls of "createGuest", "removeGuest" or "createProfile" (RUY-1347)
@@ -72,7 +73,7 @@ private:
     };
 
     void seed();
-    // The answer to a PIN try: in a later turn, or kept while the tries are held.
+    // The answer to a call that has an id: in a later turn, or kept while the tries are held.
     void answerTry(int tryId, std::function<void()> answer);
     void refreshAfter(int ms);
     Entry *find(const QString &id);
@@ -83,6 +84,8 @@ private:
     // The single place PINs are checked; every failure counts towards lockout.
     Outcome authenticate(const QString &id, const QString &pin);
     void publishList();
+    // After the answer to a call, as over D-Bus: the shell lists again when it hears ProfilesChanged.
+    void publishListLater();
     void publishGuests();
     bool isGuest(const QString &id) const;
     // Session end (lock, a switch to another profile): every temporary guest goes.

@@ -260,6 +260,19 @@ SettingsPane {
         restoreFocus()
     }
 
+    // The admin whose PIN was right is the one who is asked and rolls back, nobody after them.
+    Connections {
+        target: Profiles
+        function onPersonChanged() {
+            if (pane.rollbackStep === "idle")
+                return
+            pane.rollbackStep = "idle"
+            pane.rollbackTry = 0
+            if (pane.rollbackConfirm?.shown)
+                pane.rollbackConfirm.close()
+        }
+    }
+
     // The PIN pad, the confirmations and the time zone picker are built when each first opens (T-349).
     Loader {
         id: padSlot

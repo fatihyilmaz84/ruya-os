@@ -125,22 +125,22 @@ void DBusProfilesBackend::lock()
     m_bus.asyncCall(QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("Lock")));
 }
 
-void DBusProfilesBackend::createProfile(const QString &adminId, const QString &adminPin,
+void DBusProfilesBackend::createProfile(int requestId, const QString &adminId, const QString &adminPin,
                                         const QVariantMap &profile, const QString &pin)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("CreateProfile"));
     msg << adminId << adminPin << profile << pin;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, requestId](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString, QString, uint, uint> reply = *w;   // status, id, attempts_left, retry_after_secs
         if (!reply.isValid()) {
-            emit createFinished(QStringLiteral("failed"), {}, 0, 0);
+            emit createFinished(QStringLiteral("failed"), {}, 0, 0, requestId);
             return;
         }
         // The list refreshes via ProfilesChanged.
         emit createFinished(reply.argumentAt<0>(), reply.argumentAt<1>(), int(reply.argumentAt<2>()),
-                            int(reply.argumentAt<3>()));
+                            int(reply.argumentAt<3>()), requestId);
     });
 }
 
@@ -163,15 +163,15 @@ void DBusProfilesBackend::setPin(const QString &id, const QString &oldPin, const
     });
 }
 
-void DBusProfilesBackend::updateProfile(const QString &id, const QVariantMap &changes)
+void DBusProfilesBackend::updateProfile(int requestId, const QString &id, const QVariantMap &changes)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("UpdateProfile"));
     msg << id << changes;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, requestId, id](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         // The list refreshes via ProfilesChanged.
-        emit updateFinished(id, ruya::dbus::statusOf(w->reply(), 1));
+        emit updateFinished(id, ruya::dbus::statusOf(w->reply(), 1), requestId);
     });
 }
 

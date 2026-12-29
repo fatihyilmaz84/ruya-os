@@ -496,6 +496,33 @@ Item {
             }
         }
 
+        // An admin's PIN was for the person who asked: when somebody else is signed in as its answer comes, nothing is installed.
+        function test_an_admins_pin_does_not_count_for_the_next_person() {
+            Store.mockPermissionsCallerAdmin(false)
+            openStore()
+            openApp("org.example.Stream")
+            keyClick(Qt.Key_Return)
+            const pad = find("detailPinPad")
+            tryVerify(() => pad.shown)
+            const page = find("page_appDetail")
+            Profiles.mockHoldTries(true)
+            pad.entered = "1234"
+            pad.submit()
+            compare(page.pinStep, "working")
+            const theirs = page.adminTry
+            const next = Profiles.activeProfile === "p3" ? "p2" : "p3"
+            Profiles.switchTo(next, "")
+            tryCompare(Profiles, "activeProfile", next)
+            compare(page.pinStep, "idle")
+            Profiles.mockHoldTries(false)
+            answers.clear()
+            Profiles.mockAnswerTry(theirs)
+            tryCompare(answers, "count", 1)
+            compare(answers.signalArguments[0][1], "ok")
+            verify(!page.working)
+            compare(Store.app("org.example.Stream").installed, false)
+        }
+
         // RUY-2315: nobody can say what the app asks for (no network): that is not "nothing".
         function test_permissions_nobody_can_read_need_the_pin_until_they_are_known() {
             Store.mockPermissionsCallerAdmin(false)

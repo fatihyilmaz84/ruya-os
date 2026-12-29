@@ -85,6 +85,21 @@ SettingsPane {
         flow.startDelete(Profiles.activeProfile, me.hasPin ?? false, id, name)
     }
 
+    // Another person, or the same one with another role: what was begun here ends, with what it holds and what it said (the pad
+    // closes itself).
+    function abandon() {
+        flow.abandon()
+        for (const modal of [confirmSlot.item as PowerConfirm, entrySlot.item as TextEntry]) {
+            if (modal?.shown)
+                modal.close()
+        }
+        report("", false)
+    }
+    Connections {
+        target: Profiles
+        function onPersonChanged() { pane.abandon() }
+    }
+
     // Each modal sits in a Loader on the overlay, which sizes it (T-349, shell/PATTERNS.md).
     Loader {
         id: padSlot

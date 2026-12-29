@@ -206,7 +206,7 @@ Item {
             // The second entry has a sentence of its own, without the name.
             keyClick(Qt.Key_1); keyClick(Qt.Key_2); keyClick(Qt.Key_3); keyClick(Qt.Key_4)
             keyClick(Qt.Key_Enter)
-            tryCompare(title, "text", "PIN'i onaylayın")          // "Confirm PIN"
+            tryCompare(title, "text", "PIN'i tekrar girin")       // "Repeat the PIN"
             pad.close()
             // Without a name the prompt is shown as given.
             pad.collect("Enter your PIN", false)

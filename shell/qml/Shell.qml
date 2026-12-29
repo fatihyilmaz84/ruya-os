@@ -541,10 +541,23 @@ FocusScope {
             focusHome()
     }
 
+    // `target`, or when a part of a dialog has closed over it (the PIN pad of a popup, whose key it is) the nearest part of that
+    // dialog that still shows: that knows where its focus is.
+    function stillOpen(target) {
+        if (!target || (target.visible && target.enabled))
+            return target
+        for (let p = target.parent; p && inDialog(p); p = p.parent) {
+            if ((p as FocusScope) && p.visible && p.enabled)
+                return p
+        }
+        return target
+    }
+
     // A dialog that kept the focus closed: back to `target` if that can still take it; with the Hub open it stays in the Hub
     // or in what lies over it (the power dialog, the notifications); else to what is on top (an app that came to the front
     // meanwhile). A dialog that closed under another one leaves the keys there and hands its `target` on.
-    function giveBack(target) {
+    function giveBack(before) {
+        const target = stillOpen(before)
         const usable = target && target.visible && target.enabled
         const under = [whosPlaying, ...notices].find(d => d.shown && hasAncestor(target, d))
         if (under) {                                        // it lay over that dialog

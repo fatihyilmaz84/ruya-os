@@ -128,7 +128,7 @@ Item {
         }
 
         // Values for the required properties of a type that has some (a theme set takes a theme's, a
-        // setting row its kind, a line box its text).
+        // setting row its kind, a line box its text, a focus return its modal).
         function requiredOf(name) {
             if (name === "SettingRow")
                 return { kind: "page" }
@@ -138,6 +138,8 @@ Item {
                 return { areaWidth: 1920, areaHeight: 1080, dpr: 1 }
             if (name === "LineBox")
                 return { line: boxedLine }
+            if (name === "FocusReturn")
+                return { owner: root }
             if (name !== "ThemeSet")
                 return {}
             const set = Themes.byKey(Themes.defaultKey)
