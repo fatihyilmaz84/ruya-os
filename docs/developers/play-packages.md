@@ -503,7 +503,7 @@ By trust tier: a `developer` (signed) package gets low and medium freely, and hi
 { "permissions": { "platform": ["lifecycle"] } }
 ```
 
-The key alone tells your game nothing: call `org.ruyaos.Platform1.Lifecycle.Register` once after start ([Lifecycle events](fullscreen-and-lifecycle.md#lifecycle-events-experimental), sample `samples/platform-demo`). You learn of a pause after it (`Resume`), not before; `Stopping` comes before the console closes you (Close app, power off).
+The key alone tells your game nothing. The short way is the library `ruya-lifecycle`, one call per frame ([its quick start](fullscreen-and-lifecycle.md#quick-start-save-when-you-are-closed)); without it, call `org.ruyaos.Platform1.Lifecycle.Register` once after start (sample `samples/platform-demo`). You learn of a pause after it (`Resume`), not before; `Stopping` comes before the console closes you (Close app, power off).
 
 The player reads it as "Is told when it is paused or closed", low risk: an unsigned package with it installs in developer mode, and an update that adds it is shown as "The update adds: ...".
 

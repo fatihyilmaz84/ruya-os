@@ -1,6 +1,6 @@
 # Engines: Unity and Godot with C#
 
-Saves, ROMs, who is playing and the seat of a controller from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
+Saves, ROMs, who is playing, "save now" when the console closes the game, and the seat of a controller, from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
 
 *Godot 4.8 with C# was run in a `.play` on RuyaOS 0.0.137, in a virtual machine ([what was proven](#what-was-proven)). Unity as a whole is not verified ([the list](#what-is-unverified)).*
 
@@ -31,8 +31,8 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Ruya;
 
-// Not a MonoBehaviour or a Node: call Load, Save, AskForRom, Update, TryAgain and
-// UpdatePlayers from yours.
+// Not a MonoBehaviour or a Node: call Start, Load, Save, AskForRom, Update, TryAgain,
+// UpdatePlayers and MustQuit from yours.
 public class Example
 {
     Saves saves;
@@ -45,6 +45,12 @@ public class Example
     readonly uint[] people = new uint[RuyaPlayers.Max]; // whose score it is; 0: nobody's yet
     public readonly int[] Scores = new int[RuyaPlayers.Max];
     public readonly List<(int Slot, int Score)> Results = new List<(int, int)>(); // of who plays no more
+
+    readonly Lifecycle life = new Lifecycle();
+    Task saved; // the last save is under way, or done
+
+    // Once, first of all: without it a SIGTERM ends a .NET program at once.
+    public void Start() => Lifecycle.CatchSigterm();
 
     public byte[] Load()
     {
@@ -125,6 +131,19 @@ public class Example
         }
     }
 
+    // Once per frame, also while you load. True: the console closes your game and all is written, so
+    // call Close and quit. `data` is what you would save now.
+    public bool MustQuit(byte[] data)
+    {
+        life.Update();
+        if (life.Stopping && saved == null)
+        {
+            Save(data);
+            saved = life.Saved(saves); // it waits for the write, not your thread
+        }
+        return saved != null && saved.IsCompleted;
+    }
+
     // Before the program ends, when the core has unloaded. It waits for a save still under way.
     public void Close()
     {
@@ -139,15 +158,17 @@ public class Example
 - **Start a new game by itself only after `NotFound`.** After another error there may be a save you did not load.
 - **Save with `saves.WriteAsync`** and look at its result: `Write` makes your thread wait for the disk. The writes and removes of one `Saves` go one after another in the order you make them, and `Read`, `List` and `Dispose` wait for them. So keep one `Saves`, and **dispose it before your program ends**: a write still under way is lost otherwise.
 - **The queue has a cost:** each `WriteAsync` keeps a copy of the data until it is written, without a limit, and `Dispose` waits for all of them. Start no new save of a slot while its last one runs: keep the newest data and write that afterwards.
-- **Close app is a `SIGTERM`** ([Stopping](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed)), and a .NET program that does not take it ends at once, without `Dispose`. Take it, save, `Dispose` and exit within 5 seconds, when the player is offered Force quit. In Godot: `PosixSignalRegistration` (.NET 6 or later; keep it in a field and set `Cancel`), then `GetTree().Quit()` on the main thread, as [`Main.cs` of the sample](../../samples/godot-saves/Main.cs) does. Unity is not verified, and that class is not in .NET Standard 2.1.
+- **When the player closes your game** ([the chapter](fullscreen-and-lifecycle.md#quick-start-save-when-you-are-closed)): keep one `Lifecycle` and call `Update` once per frame, also while you load. On `Stopping` ask for your last write, call `Saved` with every `Saves` you use, and quit when its task has ended, as `MustQuit` above does; in Godot that is `GetTree().Quit()` in `_Process` ([`Main.cs` of the sample](../../samples/godot-saves/Main.cs)). `Saved` waits for the writes, not your thread, and only then tells the console to go on. You have 5 seconds; then the player is offered Force quit. Still save when something important happens: a crash, Force quit and a power cut give no notice.
+- **Call `Lifecycle.CatchSigterm()` once, at the start.** The console also sends a `SIGTERM`, and a .NET program that does not take it ends at once, without `Dispose`. After the call it counts as `Stopping`, and your game must quit by itself. In Unity it may answer `Busy` (the engine has the signal already); that is not verified, and `Stopping` from the console arrives all the same.
+- **The console tells only a game that asks:** a `.play` with [`permissions.platform: ["lifecycle"]`](play-packages.md#asking-to-be-told-when-you-are-paused-or-closed), a Flatpak with `--system-talk-name=org.ruyaos.Platform1`. Without it only the `SIGTERM` comes.
 - **In Godot, do not leave a save for the way out.** Close app also ends the sandbox's D-Bus proxy (console image 0.0.137), and Godot's D-Bus library then ends your game at once, before `_ExitTree` has finished. A game that saved only there lost its last presses in 3 of 3 tries; the sample, which saves on each press, kept them in every try. So write when something changes.
 - **Some ROM calls may wait for a disk** (a USB drive that sleeps takes seconds): `Roms.FromPath`, `rom.Path`, `rom.Read` and `rom.Dispose`. Call them where a wait is fine, such as behind a loading picture. The others return at once, but `ask.Wait`.
 - **Who is playing** ([the chapter](players.md)): keep one `RuyaPlayers`, call `Update` once per frame and draw `All`. There is always somebody, one "Player 1" in your editor and on a PC, so you need no other branch. Compare `Person`, never `Slot` alone: another number means that another person may sit there now, who starts at zero while the old score stays as a result; somebody who comes back cannot be recognised. `Update` never waits, and makes no garbage while nothing changes.
 - **Poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
-- **Threads:** any thread may call `Roms.*` and `Pads.Seat` and use a `Saves`; use one `RomAsk`, one `Rom` or one `RuyaPlayers` in one thread at a time.
+- **Threads:** any thread may call `Roms.*` and `Pads.Seat` and use a `Saves`; use one `RomAsk`, one `Rom`, one `RuyaPlayers` or one `Lifecycle` in one thread at a time.
 - **Keep the `Rom` in a field while your core runs** (in Unity or Godot, on an object that survives a scene change); dispose it when the core has unloaded. A `Rom` you drop is closed by the garbage collector at any time, and its path dies with it. Dispose it as soon as you can: an open one blocks Eject.
 - **Scene changes:** keep `Saves`, `RomAsk` and `Rom` on a persistent object (Unity: `DontDestroyOnLoad`; Godot: an autoload). Call `Roms.Started` or `Roms.StartedOrPick` once per process, and dispose a pending ask in `OnDestroy` or `_ExitTree`.
-- **In your editor on Windows** there is no `libruya.so`: every call answers `NotOnRuyaOS` (`Pads.Seat` 0, `RuyaPlayers` one "Player 1") and nothing throws. So keep a way for your game to run without a save, or with your own file.
+- **In your editor on Windows** there is no `libruya.so`: every call answers `NotOnRuyaOS` (`Pads.Seat` 0, `RuyaPlayers` one "Player 1", `Lifecycle` no news) and nothing throws. So keep a way for your game to run without a save, or with your own file.
 - **On a Linux PC** saves work as on the console, in `$XDG_DATA_HOME/saves`. Set `XDG_DATA_HOME` before your game starts: in .NET, `Environment.SetEnvironmentVariable` does not reach the library. For the ROM door's answers there is the [developer mock](testing-and-debugging.md#testing-the-platform-api-off-the-console).
 
 What the example does not show (each returns a `RuyaResult` unless said otherwise):
@@ -168,6 +189,7 @@ What the example does not show (each returns a `RuyaResult` unless said otherwis
 | `ruya_roms_member_name`, `_read` | `rom.MemberName(member)` (a string or null), `rom.Read(member, max, out data)` | at most 128 members; `TooBig` above `max` |
 | `ruya_roms_fd` | none | use `Path` or `Read` |
 | `ruya_players_update` | `players.Update()` (a `bool`), then `players.All` and `players.Source` | 1 to 4 players, by slot, with gaps; true when something changed; `Id` and `Avatar` are planned and empty |
+| `ruya_lifecycle_update` | `life.Resumed`, `PausedMs`, `Background`, `MsLeft` | open your pause menu when `Resumed` is another number than the last time; there is no notice before a pause |
 | `ruya_input_seat` | `Pads.Seat(path)` (an `int`) | 1 to 4, or 0: not known; once for each controller, when it connects, not every frame ([Controller input](controller-input.md)) |
 
 ## Nothing happens
@@ -226,7 +248,7 @@ Godot 4.8 does not tell a game which device file a pad is: `Input.GetJoyInfo` ha
 
 ## What was proven
 
-On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.405:
+On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.405. The sample took the `SIGTERM` by itself then; it uses `Lifecycle` now, and has not been built or run with Godot since:
 
 - **The export** compiles in a container without network, after `dotnet restore`.
 - **Without `libruya.so`** the exported game reports `NotOnRuyaOS` and runs on. .NET looked only in the `data_...` folder and then where the system looks; a copy beside the program was not found.
@@ -238,8 +260,9 @@ On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.40
 - **Unity, as a whole:** nobody with a licence has tried it. `Ruya.cs` compiles as C# 9 for .NET Standard 2.1; that it works under Unity's Mono and IL2CPP is not tested.
 - **Unity's details:** where it looks for `libruya.so`, whether it calls `OnDestroy` on `SIGTERM`, and whether it tells a game which device file a pad is.
 - **The console's own screens with a Godot game:** installing it from a USB drive, starting it from Home, and Close app in the Hub.
+- **`Lifecycle` in an engine:** in Godot and in Unity. It is tested in a plain .NET 10 program against the developer mock.
 - **Godot on real hardware,** with a real controller, with two or more, and `Roms` in a Godot game. Other versions of Godot than 4.8.
 
 ## Sources
 
-Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/test-csharp.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, `sdk/ruya-players.h`, [Play packages](play-packages.md). The Godot parts were run as [What was proven](#what-was-proven) says. Nothing here was checked against Unity.
+Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/test-csharp.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, `sdk/ruya-players.h`, `sdk/ruya-lifecycle.h`, [Play packages](play-packages.md). The Godot parts were run as [What was proven](#what-was-proven) says. Nothing here was checked against Unity.
