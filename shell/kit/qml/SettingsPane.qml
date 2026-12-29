@@ -316,6 +316,10 @@ FocusScope {
         // No room for the look-ahead: a group's first row still brings its label.
         if (top < 0 && i > 0 && isLabel(list[i - 1]))
             top = place(i - 1, i)
+        // Nor for the row above: what lies under the row and is no row (its note) still comes with it. A heading,
+        // in any pane, is of the rows after it.
+        if (top < 0 && !(list[ahead] as SettingControl) && !(list[ahead] as GroupLabel))
+            top = place(i, ahead)
         if (top < 0)
             top = place(i, i)
         flick.contentY = topOf(list[top < 0 ? i : top])
