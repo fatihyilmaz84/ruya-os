@@ -24,6 +24,7 @@ fn asking(key: &str, value: &str) -> (Permissions, bool) {
         "gamemode" => p.gamemode = true,
         "realtime" => p.realtime = true,
         "devel" => p.devel = true,
+        "platform" => p.platform = vec![value.to_string()],
         other => panic!("the test does not know {other}"),
     }
     (p, false)

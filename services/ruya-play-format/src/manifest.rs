@@ -263,6 +263,8 @@ pub struct Permissions {
     pub realtime: bool,
     /// ptrace and perf.
     pub devel: bool,
+    /// Words of [`PLATFORM_WORDS`], each once, in that list's order (ADR-039 amendment 4).
+    pub platform: Vec<String>,
     /// Why each permission is asked, in the developer's words.
     pub reasons: BTreeMap<String, Localized>,
 }
@@ -277,6 +279,7 @@ impl Default for Permissions {
             gamemode: false,
             realtime: false,
             devel: false,
+            platform: Vec::new(),
             reasons: BTreeMap::new(),
         }
     }
@@ -1645,6 +1648,18 @@ impl<'a> Checker<'a> {
             if let Some(s) = self.vocab(v, "/permissions/removable_media", &REMOVABLE_MEDIA) {
                 out.removable_media = s;
             }
+        }
+        if let Some(v) = p.get("platform") {
+            let at = "/permissions/platform";
+            let words = self.string_list(v, at, MAX_PLATFORM_ENTRIES, &mut |s, item, at| {
+                s.vocab(item, at, &PLATFORM_WORDS)
+            });
+            self.no_duplicates(&words, at, codes::LIST_DUPLICATE);
+            out.platform = PLATFORM_WORDS
+                .iter()
+                .filter(|w| words.iter().any(|x| x == *w))
+                .map(|w| w.to_string())
+                .collect();
         }
         if let Some(v) = p.get("reasons") {
             if let Some(r) = self.obj(v, "/permissions/reasons") {

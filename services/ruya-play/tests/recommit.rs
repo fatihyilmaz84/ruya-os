@@ -344,6 +344,18 @@ fn a_recommit_never_adds_the_rom_door() {
     assert_eq!(generation(&installed), METADATA_GENERATION);
 }
 
+/// The same for `permissions.platform` (RUY-2365).
+#[test]
+fn a_recommit_never_adds_the_door_for_a_platform_word() {
+    let mut fx = Fx::minimal();
+    fx.manifest["permissions"] = serde_json::json!({"platform": ["lifecycle"]});
+    refused_after(
+        &fx,
+        |t| t.replace("[System Bus Policy]\norg.ruyaos.Platform1=talk\n\n", ""),
+        &["[System Bus Policy] org.ruyaos.Platform1=talk"],
+    );
+}
+
 #[test]
 fn a_recommit_that_equals_or_narrows_the_deployed_grants_goes_ahead() {
     // Equal: the fixture's own metadata (an_app_of_an_older_generation... covers it too).

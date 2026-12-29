@@ -21,6 +21,8 @@ pub mod codes {
     pub const SIZE_FAT32: &str = "size.fat32";
     /// A Windows package starts a 32-bit program without `permissions.multiarch`.
     pub const RUN_NEEDS_MULTIARCH: &str = "run.needs_multiarch";
+    /// A Windows package asks `permissions.platform`, which nothing under Wine uses.
+    pub const RUN_PLATFORM_UNUSED: &str = "run.platform_unused";
     /// `init` found files already in the folder.
     pub const INIT_NOT_EMPTY: &str = "init.not_empty";
     /// The command line is wrong.
@@ -62,6 +64,7 @@ pub mod codes {
         BUILD_OUTPUT_INSIDE,
         SIZE_FAT32,
         RUN_NEEDS_MULTIARCH,
+        RUN_PLATFORM_UNUSED,
         INIT_NOT_EMPTY,
         USAGE,
         IO,
@@ -93,6 +96,7 @@ const FIXES: &[(&str, &str)] = &[
     ("build.signature_dropped", "Run ruya-pack sign on the new package: a signature covers play.files, which the build just wrote."),
     ("build.output_inside", "Choose an output file outside the package folder with -o."),
     ("size.fat32", "Format the USB drive as exFAT: FAT32 cannot hold a file of 4 GiB or more."),
+    ("run.platform_unused", "Take permissions.platform out of play.json: nothing in a Windows game talks to the console's door, and the player is told it does."),
     ("run.needs_multiarch", "Set permissions.multiarch to true in play.json, or ship the 64-bit program: the console's sandbox kills 32-bit code without that permission."),
     ("init.not_empty", "Choose an empty or new folder, or pass --force to add the skeleton files that are missing."),
     ("usage.error", "Run ruya-pack --help for the commands and options."),

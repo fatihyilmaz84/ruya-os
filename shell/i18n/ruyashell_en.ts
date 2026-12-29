@@ -7987,6 +7987,11 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Is told when it is paused or closed</source>
+        <translation>Is told when it is paused or closed</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Asks for your own copy of a game</source>
         <translation>Asks for your own copy of a game</translation>
     </message>

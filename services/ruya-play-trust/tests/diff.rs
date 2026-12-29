@@ -113,6 +113,24 @@ fn a_pair_that_becomes_complete_is_a_high_risk_addition() {
 }
 
 #[test]
+fn an_update_that_asks_for_a_platform_word_adds_one_low_risk_request() {
+    let p = installed();
+    let mut with = installed();
+    with.platform = vec!["lifecycle".to_string()];
+    let old = assess(Tier::Developer, Asks::permissions_only(&p));
+    let new = assess(Tier::Developer, Asks::permissions_only(&with));
+    let d = diff(&old, &new);
+    assert_eq!(keys(&d.added), ["platform:lifecycle"]);
+    assert_eq!(d.added[0].risk, Risk::Low);
+    assert!(d.high_risk_added.is_empty() && d.removed.is_empty());
+    assert_eq!(
+        words(&d.added[0].key, &d.added[0].value),
+        "Is told when it is paused or closed"
+    );
+    assert_eq!(keys(&diff(&new, &old).removed), ["platform:lifecycle"]);
+}
+
+#[test]
 fn an_update_that_needs_a_rom_adds_the_door_at_low_risk() {
     // ADR-039 amendment (RUY-1937): "The update adds: Asks for your own copy of a game", no PIN.
     let p = installed();

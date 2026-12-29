@@ -111,6 +111,7 @@ QtObject {
         case "realtime": return qsTr("Asks the system to prioritise it")
         case "devel": return qsTr("Can inspect other programs")
         case "network+removable_media": return qsTr("Uses the network and reaches USB drives")
+        case "platform:lifecycle": return qsTr("Is told when it is paused or closed")
         case "requires.rom": return qsTr("Asks for your own copy of a game")
         }
         return words ?? key

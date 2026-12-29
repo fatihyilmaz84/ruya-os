@@ -431,6 +431,36 @@ fn multiarch_warnings(o: &ruya_pack::Outcome) -> Vec<(String, String)> {
 }
 
 #[test]
+fn a_windows_game_asking_for_the_door_is_a_warning() {
+    let t = tempfile::tempdir().unwrap();
+    let said = |name: &str, windows: bool, platform: serde_json::Value| {
+        let dir = t.path().join(name);
+        let edit = |m: &mut serde_json::Value| m["permissions"] = json!({ "platform": platform });
+        if windows {
+            wine_with(&dir, edit, true, true);
+        } else {
+            native(&dir);
+            let file = dir.join("play.json");
+            let mut m = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            edit(&mut m);
+            std::fs::write(&file, m.to_string()).unwrap();
+        }
+        let o = validate_folder(&dir);
+        assert_ok(&o); // a warning never changes the exit code
+        let warnings = o.json["warnings"].as_array().unwrap();
+        warnings
+            .iter()
+            .filter(|w| w["code"] == "run.platform_unused")
+            .map(|w| w["path"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let asked = json!(["lifecycle"]);
+    assert_eq!(said("wine", true, asked.clone()), ["/permissions/platform"]);
+    assert_eq!(said("empty", true, json!([])), Vec::<String>::new());
+    assert_eq!(said("native", false, asked), Vec::<String>::new());
+}
+
+#[test]
 fn a_32_bit_windows_program_without_multiarch_is_a_warning() {
     let t = tempfile::tempdir().unwrap();
     let (i386, x86_64) = (program(0x014c, 0x010b), program(0x8664, 0x020b));

@@ -301,9 +301,14 @@
         "gamemode": { "type": "boolean" },
         "realtime": { "type": "boolean" },
         "devel": { "type": "boolean" },
+        "platform": {
+          "description": "What the game asks of the console's door, org.ruyaos.Platform1 (ADR-039 amendment 4). A list that is not empty lets the game talk to the door; the door decides each call.",
+          "type": "array", "maxItems": 16, "uniqueItems": true,
+          "items": { "enum": ["lifecycle"] }
+        },
         "reasons": {
           "type": "object",
-          "propertyNames": { "enum": ["network", "input", "removable_media", "multiarch", "gamemode", "realtime", "devel"] },
+          "propertyNames": { "enum": ["network", "input", "removable_media", "multiarch", "gamemode", "realtime", "devel", "platform"] },
           "additionalProperties": { "$ref": "#/$defs/localizedReason" }
         }
       }

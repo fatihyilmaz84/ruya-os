@@ -100,6 +100,7 @@ pub fn check(source: &dyn Source, runners: &[SystemRunner], zip_bytes: u64) -> C
     licence_duty(&package, &mut out.problems);
     fat32(&package, zip_bytes, &mut out.warnings);
     needs_multiarch(source, &package, &mut out.warnings);
+    platform_unused(&package.manifest, &mut out.warnings);
     let families = package.bundled_families();
     dry_run(&package.manifest, runners, &families, &mut out);
     out.package = Some(package);
@@ -282,6 +283,18 @@ pub fn fat32(p: &Package, zip_bytes: u64, warnings: &mut Vec<Item>) {
             codes::SIZE_FAT32,
             "",
             format!("The zip file is {zip_bytes} bytes; a FAT32 drive holds files below 4 GiB. Use exFAT for the USB drive."),
+        ));
+    }
+}
+
+/// Warn about a Windows package that asks for the console's door: nothing under Wine talks to it,
+/// and the player is shown the request all the same.
+fn platform_unused(m: &Manifest, warnings: &mut Vec<Item>) {
+    if windows_runner(&m.run.runner) && !m.permissions.platform.is_empty() {
+        warnings.push(Item::new(
+            codes::RUN_PLATFORM_UNUSED,
+            "/permissions/platform",
+            "This is a Windows game, and nothing in it uses permissions.platform.".to_string(),
         ));
     }
 }

@@ -181,17 +181,20 @@ fn widened_finds_an_added_entry_or_bus_name_and_accepts_equal_and_narrower() {
     );
 }
 
-/// ADR-039 amendment (RUY-1937): the table's one system-bus line is talk to the ROM door, granted
-/// by the `requires.rom` row only, never to every app; a deployed app without it gains it at no
+/// ADR-039 amendments (RUY-1937, RUY-2365): the table's one system-bus line is talk to the
+/// console's door, granted by the `platform` and `requires.rom` rows only, never to every app; a deployed app without it gains it at no
 /// re-commit, and the parser reads the section the generator writes.
 #[test]
-fn the_rom_door_is_the_one_system_bus_line_and_a_recommit_never_adds_it() {
+fn the_door_is_the_one_system_bus_line_and_a_recommit_never_adds_it() {
     let system: Vec<(&str, &Grant)> = PERMISSIONS
         .iter()
         .flat_map(|row| row.grants.iter().map(move |g| (row.key, g)))
         .filter(|(_, g)| g.section == Section::SystemBusPolicy)
         .collect();
-    assert_eq!(system, [(ROM_REQUEST, &PLATFORM_TALK)]);
+    assert_eq!(
+        system,
+        [("platform", &PLATFORM_TALK), (ROM_REQUEST, &PLATFORM_TALK)]
+    );
     assert_eq!(
         PLATFORM_TALK.text(),
         "[System Bus Policy] org.ruyaos.Platform1=talk"
@@ -200,6 +203,10 @@ fn the_rom_door_is_the_one_system_bus_line_and_a_recommit_never_adds_it() {
         assert!(!ALWAYS.contains(&PLATFORM_TALK) && display_socket(runner) != PLATFORM_TALK);
     }
     assert_eq!(listed("requires.rom="), [Granted::from(&PLATFORM_TALK)]);
+    assert_eq!(
+        listed("platform=lifecycle"),
+        [Granted::from(&PLATFORM_TALK)]
+    );
     // An app deployed without it: the re-commit would widen it (the app stays as deployed).
     let without = metadata_sections(&ALWAYS);
     assert_eq!(

@@ -254,7 +254,8 @@ Item {
                     "input:controllers+keyboard-mouse": "Uses controllers, keyboard and mouse",
                     "network": "Uses the network", "removable_media:read": "Reads files on USB drives",
                     "multiarch": "Runs 32-bit programs", "gamemode": "Asks the system to prioritise it" } },
-                { fixture: "pixelforest.play.zip", badge: "Official", kind: "success", words: { "input:controllers": "Uses controllers" } },
+                { fixture: "pixelforest.play.zip", badge: "Official", kind: "success", words: {
+                    "input:controllers": "Uses controllers", "platform:lifecycle": "Is told when it is paused or closed" } },
                 { fixture: "homebrew", badge: "Unverified", kind: "error", words: {} },
                 { fixture: "tampered", badge: "Changed since signed", kind: "error", words: {} },
                 { fixture: "oldbad", badge: "Removed for safety", kind: "error", words: { "network": "Uses the network" } },
@@ -1476,6 +1477,25 @@ Item {
         }
 
         function settle() { wait(300) }
+
+        // RUY-2365: the package page's "This game can" with the word of permissions.platform, in both languages.
+        function test_zz_shot_platform_word_data() { return [ { tag: "en" }, { tag: "tr" } ] }
+        function test_zz_shot_platform_word(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = 1920
+            host.height = 1080
+            DeviceSettings.language = data.tag
+            start("admin")
+            openPackage("pixelforest.play.zip")
+            keyClick(Qt.Key_Down)                              // the permissions block (no screenshots row on the mock)
+            tryVerify(() => find("installPermissions").activeFocus, 3000, "the permissions block has the focus")
+            verify(findChild(find("installPermissionList"), "permission_platform:lifecycle") !== null)
+            while (Notifications.model.count > 0)
+                Notifications.dismiss(Notifications.model.get(0).toastId)
+            wait(800)
+            grabImage(tc.shell).save(shotsDir + "/134-install-platform-word-" + data.tag + ".png")
+        }
 
         function test_zz_screenshots() {
             if (!shotsDir)
