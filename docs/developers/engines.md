@@ -186,4 +186,4 @@ fn main() { println!("{}", unsafe { ruya_saves_open(std::ptr::null(), std::ptr::
 
 ## Sources
 
-Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/run.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, [Play packages](play-packages.md). Nothing here was checked against Unity or a Godot export.
+Checked on 2026-12-29 against: `sdk/csharp/Ruya.cs` and its test `sdk/csharp/tests/test-csharp.sh`, `sdk/ruya-saves.h`, `sdk/ruya-roms.h`, [Play packages](play-packages.md). Nothing here was checked against Unity or a Godot export.

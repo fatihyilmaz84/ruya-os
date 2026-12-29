@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: CC0-1.0
-// The test of Ruya.cs, a plain program; tests/run.sh says how each part is started.
+// The test of Ruya.cs, a plain program; tests/test-csharp.sh says how each part is started.
 //   layout <file>   the structs, constants and error numbers against what the C compiler says (check.py)
 //   absent          no usable libruya.so: every way in answers NotOnRuyaOS
 //   old, old-rom    a libruya.so that lacks the calls after the first (tests/stub.c): every other call
@@ -504,7 +504,7 @@ static class Program
     {
         mockProgram = mock;
 
-        // Started: run.sh has the mock launch this program with the cartridge.
+        // Started: test-csharp.sh has the mock launch this program with the cartridge.
         var rom = Taken(Roms.Started(null, out var ask), ask);
         Is(rom.Info.Id, Cart);
         Is(rom.Info.SystemId, "nes");

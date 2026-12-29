@@ -12,7 +12,7 @@ Each part is one header and one source file, named `ruya-<part>`. Copy those two
 | [`ruya-roms`](ruya-roms.h), with `ruya-bus` | The player's ROMs: the one your app was started with, a pick, one game by its SHA-1s, a list, or a file by its path; each as fds and as a path an emulator core opens (cue, m3u, gdi). Linux with threads, libsystemd loaded at run time; on Windows only a file by its path | [ROMs](../docs/developers/roms.md#quick-start) |
 | [`ruya-input`](ruya-input.h) | Which player holds a controller: one call, 1 to 4, or 0 for not known. SDL or your engine reads the controllers. Linux, no dependency; 0 on a PC and on Windows | [Controller input](../docs/developers/controller-input.md) |
 
-**C#** (Unity, Godot): copy [`csharp/Ruya.cs`](csharp/Ruya.cs) and ship `libruya.so` ([Engines](../docs/developers/engines.md)). Its test is `sh csharp/tests/run.sh` (a .NET 10 SDK, rustc and the developer mock), which fails on a call of the library that the file neither binds nor lists as left out.
+**C#** (Unity, Godot): copy [`csharp/Ruya.cs`](csharp/Ruya.cs) and ship `libruya.so` ([Engines](../docs/developers/engines.md)). Its test is `sh csharp/tests/test-csharp.sh` (a .NET 10 SDK, rustc and the developer mock), which fails on a call of the library that the file neither binds nor lists as left out.
 
 Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs), [two-players](../samples/two-players/README.md) (who holds which controller).
 

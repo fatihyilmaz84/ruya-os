@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: CC0-1.0
-"""What the test of Ruya.cs asks the C side (tests/run.sh).
+"""What the test of Ruya.cs asks the C side (tests/test-csharp.sh).
 
 check.py bindings <libruya.so>   fails unless Ruya.cs binds every call the library exports, but those left out here
 check.py layout <folder>         prints what the C compiler says of the headers' structs, constants and errors

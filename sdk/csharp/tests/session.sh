@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: CC0-1.0
 #
-# The ROM part of run.sh, inside its private bus: session.sh <mock> <Tests.dll> <work folder>.
+# The ROM part of test-csharp.sh, inside its private bus: session.sh <mock> <Tests.dll> <work folder>.
 set -eu
 
 mock=$1
