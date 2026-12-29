@@ -26,6 +26,18 @@ import RuyaShell
 // Export and import go through Input.exportProfile / importProfile (Devices1.Storage). An import (RUY-595)
 // replaces its pad's waiting change (dropped), starts only once a save in flight has ended, and holds that
 // pad's new changes in the queue until ImportFinished (an accepted import then drops them, a refused one saves them); other pads' changes are saved meanwhile.
+//
+// One game's controls (RUY-2454, 06 §7.1): `show(pad, item, app)` puts the pages on the level of a Library
+// item ("flatpak:<app id>", "rom:<entry id>"; "" is all games), and every change waiting or on its way keeps the
+// item it is for. There:
+//  - the profile that applies in this level is the one an edit changes, whatever its slot; none: a new one for
+//    This <pad>, empty. Ids mean nothing ("game-" and 16 random hex digits).
+//  - `below` is what applies without this level (GetEffectiveProfile of `app`, or of all games), asked once per
+//    page; the profile's own values lie on top. A value the player sets is always stored, also one equal to it.
+//  - "changed" means stored here. Layout "" is the one below, no `inherits`.
+//  - Applies to a wider slot saves under the id that slot has, empties the pad's narrower ones; a profile
+//    of this item left in no slot is deleted after each save (`sweepNext`; a refusal is tried again with the next).
+//  - Reset is ForgetItemControls: every pad's profiles of this item, after the save on its way.
 // Also the words the pages share: button names by family (the glyphs: Glyphs.qml), the short pad name.
 QtObject {
     id: games
@@ -46,25 +58,65 @@ QtObject {
 
     // The pad the pages are about: the id `show` was given, else the first connected one; null without one.
     property string padId: ""
-    readonly property var pad: padFor(padId)
+    readonly property var pad: padFor(padId, item)
     readonly property string padKey: pad ? pad.id + "/" + pad.family : ""
-    onPadKeyChanged: {
+    // The level: the Library item whose controls these are, "" for all games; and the app that runs it when
+    // that is another one (a ROM's emulator, an app id), "" otherwise.
+    property string item: ""
+    property string app: ""
+    // What `stored`, `doc` and `below` belong to.
+    readonly property string key: JSON.stringify([padKey, item, app])
+    onKeyChanged: {
+        if (!moving)
+            enter(false)
+    }
+    property bool moving: false         // `show` sets all three, then enters once
+    // Only the list is wanted (`list`): no page shows a pad's profile.
+    property bool listOnly: false
+
+    // Another pad or level: its newest change on its way, if any, is what it shows until its profile is here.
+    // `listing`: a fresh list follows, so what the last one says is shown and nothing is asked twice.
+    function enter(listing) {
         stored = null
-        doc = null
-        if (owner !== "" && loadState !== "loading")
+        doc = onItsWay()
+        below = null
+        belowAsked = ""
+        loadedKey = null
+        summary = null
+        if (owner === "" || loadState === "loading" || listOnly)
+            return
+        if (!listing) {
             resolve()
+            askBelow()
+            return
+        }
+        summary = applyingFor(pad, item)
+        if (item === "" && (summary === null || summary.builtin === true))
+            resolve()               // nothing to fetch
+    }
+    // Whether a waiting change is of the pad and the level shown.
+    function isShown(q) {
+        return q.padKey === padKey && q.item === item
+    }
+    function onItsWay() {
+        const waiting = queue.find(isShown)
+        return waiting ? waiting.doc : inFlight && isShown(inFlight) ? inFlight.doc : null
     }
 
     // "loading" before the first answer, "ok", or "failed" (ListProfiles or GetProfile failed).
     property string loadState: "loading"
-    // The padKey whose GetProfile has answered (or needed none), null before any (RUY-714). While it
-    // differs from `padKey` the shown pad's own profile is not known, and `stored` is null only because
+    // The `key` whose GetProfile has answered (or needed none), null before any (RUY-714). While it
+    // differs from `key` the shown pad's own profile is not known, and `stored` is null only because
     // it is on its way: an edit then would start from an empty document and drop what the profile has.
     property var loadedKey: null
     // The pad a page asked for left (RUY-701): nothing is edited until the page closes, so no change lands
     // on another pad or on controls-all.
     readonly property bool padGone: padId !== "" && pad === null
-    readonly property bool ready: loadState === "ok" && loadedKey === padKey && !padGone
+    readonly property bool ready: loadState === "ok" && loadedKey === key && !padGone
+                                  && (item === "" || (below !== null && !forgetting))
+    // What the pad has without this level (GetEffectiveProfile's document); null for all games, and until it came.
+    property var below: null
+    property string belowAsked: ""      // the `key` it was asked for
     // The last ListProfiles answer (Input1's summaries).
     property var profiles: []
     // The summary of what applies to the pad, or null when nothing is assigned that fits it.
@@ -74,15 +126,19 @@ QtObject {
     // What the pages show: `stored`, or the newest change while it is on its way.
     property var doc: null
 
-    // The save on its way: "" | "validate" | "save" | "assign" | "clear" | "delete".
+    // The save on its way: "" | "validate" | "save" | "assign" | "clear" | "delete"; for a game also "sweep"
+    // (profiles in no slot go), "drop" (a new one whose assignment was refused goes) and "forget" (Reset).
     property string phase: ""
-    property var inFlight: null         // { doc, tag, clears, padKey }
-    // The changes waiting, oldest first: the newest one per pad ({ doc, tag, clears, padKey }).
+    property var inFlight: null         // { doc, tag, clears, padKey, item }
+    // The changes waiting, oldest first: the newest one per pad and item ({ doc, tag, clears, padKey, item }).
     property var queue: []
     property string exportVolume: ""    // an export waits for the save before it
     property bool importing: false
     // A reset asked for while a save is in flight: the padKey it was asked on, run when the save ends.
     property string pendingReset: ""
+    // The games whose reset waits for a save in flight: their items. It runs whatever is shown by then.
+    property var pendingForgets: []
+    readonly property bool forgetting: pendingForgets.includes(item) || (phase === "forget" && inFlight?.item === item)
     // An import that waits for the save in flight: { volumeId, fileName, targetId, targetSlot }, else null.
     property var pendingImport: null
     // The pad whose import is waiting or running (while `importing`): its changes wait in the queue until it ends.
@@ -91,15 +147,19 @@ QtObject {
     readonly property bool busy: phase !== "" || queue.length > 0
     // The pad's "Controls in games" value: the service's word for what applies to it.
     readonly property bool changed: summary !== null && summary.changed === true
-    readonly property string layout: (doc ? doc.inherits === "nintendo"
-                                          : summary !== null && summary.layout === "nintendo") ? "nintendo" : "standard"
-    // "all" | "family" | "device"
-    readonly property string appliesTo: {
-        const m = doc ? (doc.match ?? {}) : (summary ? { family: summary.match_family, device: summary.match_device } : {})
-        return (m.device ?? "") !== "" ? "device" : (m.family ?? "") !== "" ? "family" : "all"
+    // "standard" | "nintendo"; for a game also "", the layout below.
+    readonly property string layout: {
+        const named = doc ? (doc.inherits ?? "") : (summary?.layout ?? "")
+        return named === "nintendo" ? "nintendo" : item !== "" && named === "" ? "" : "standard"
     }
-    readonly property string matchFamily: doc ? (doc.match?.family ?? "") : (summary?.match_family ?? "")
-    readonly property string matchDevice: doc ? (doc.match?.device ?? "") : (summary?.match_device ?? "")
+    // The match of what applies; a game's first edit goes to the pad shown.
+    readonly property var appliedMatch: doc ? (doc.match ?? {})
+                                        : summary ? { family: summary.match_family, device: summary.match_device }
+                                        : item !== "" && pad ? { device: pad.id } : {}
+    readonly property string matchFamily: appliedMatch.family ?? ""
+    readonly property string matchDevice: appliedMatch.device ?? ""
+    // "all" | "family" | "device"
+    readonly property string appliesTo: matchDevice !== "" ? "device" : matchFamily !== "" ? "family" : "all"
 
     signal saved(string tag)
     signal failed(string tag)
@@ -116,6 +176,9 @@ QtObject {
         phase = ""
         pendingImport = null
         pendingReset = ""
+        pendingForgets = []
+        below = null
+        belowAsked = ""
         exportVolume = ""
         importing = false       // the old owner's ImportFinished is ignored; its hold on the queue ends
         loadState = "loading"
@@ -128,12 +191,38 @@ QtObject {
         if (owner === "")
             return
         Input.listProfiles(owner)
+        askBelow()
     }
 
-    // The pages' entry: their pad (`id`, "" for the first connected one) and a fresh list.
-    function show(id) {
+    // The pages' entry: their pad (`id`, "" for the first connected one), the level (see `item` and `app`;
+    // left out: all games) and a fresh list.
+    function show(id, forItem, runBy) {
+        const before = key
+        const wasList = listOnly
+        moving = true
+        listOnly = false
         padId = String(id ?? "")
+        item = String(forItem ?? "")
+        app = String(runBy ?? "")
+        moving = false
+        if (key !== before || wasList)
+            enter(true)
         refresh()
+    }
+
+    // The entry of a page that shows values only (`profiles`): one ListProfiles, no pad's profile.
+    function list() {
+        listOnly = true
+        enter(true)
+        refresh()
+    }
+
+    // Asked once per pad and level: no save of this level changes it.
+    function askBelow() {
+        if (item === "" || listOnly || padGone || belowAsked === key)
+            return
+        belowAsked = key
+        Input.getEffectiveProfile(owner, pad ? pad.id : "", app, "")
     }
 
     // ---- the slots (06 §7, RUY-545) ---------------------------------------------------------------
@@ -143,19 +232,39 @@ QtObject {
         const family = m?.family ?? ""
         return device !== "" ? "device:" + device : family !== "" ? "family:" + family : ""
     }
-    // Whether a summary is of a profile in force for all games: a game's own (its scope is "game") has
-    // the same slots, and is none of these pages'.
-    function forAllGames(r) {
-        return r.assigned === true && r.scope !== "game"
+    // Whether a summary is of a profile stored for a level (an item, "" for all games), and in force there: a
+    // game's own (its scope is "game") has the same slots as those for all games.
+    function isOf(r, level) {
+        return level === "" ? r.scope !== "game" : r.scope === "game" && r.scope_id === level
+    }
+    function inForce(r, level) {
+        return r.assigned === true && isOf(r, level)
+    }
+    // `profiles` as the save on its way leaves it (the next list says the same): the next change, which may
+    // start before that list is here, asks it what is assigned and what is in no slot.
+    function noteSaved(d, level) {
+        const slot = slotOf(d.match)
+        const old = profiles.find(r => r.id === d.id)
+        const row = Object.assign({ name: d.name, builtin: false, changed: false }, old,
+                                  { id: d.id, scope: level === "" ? "global" : "game", scope_id: level, slot: slot,
+                                    match_family: d.match?.family ?? "", match_device: d.match?.device ?? "",
+                                    assigned: old !== undefined && inForce(old, level) && old.slot === slot })
+        profiles = profiles.filter(r => r.id !== d.id).concat([row])
+    }
+    function noteAssigned(level, slot, profileId) {
+        profiles = profiles.map(r => isOf(r, level) && r.slot === slot ? Object.assign({}, r, { assigned: r.id === profileId }) : r)
+    }
+    function noteDeleted(profileId) {
+        profiles = profiles.filter(r => r.id !== profileId)
     }
     function slotRank(slot) {
         return slot.startsWith("device:") ? 2 : slot.startsWith("family:") ? 1 : 0
     }
-    // The summary of the profile that applies to pad `p` ({ id, family }, or null for no pad): its
-    // device's slot, else its family's, else all controllers', looking only below `below` (a rank;
-    // 3 looks at every slot); null when none.
-    function applyingFor(p, below) {
-        const limit = below === undefined ? 3 : below
+    // The summary of the profile that applies in a level (an item, "" for all games) to pad `p` ({ id,
+    // family }, or null for no pad): its device's slot, else its family's, else all controllers', looking
+    // only below `rank` (left out: at every slot); null when none.
+    function applyingFor(p, level, rank) {
+        const limit = rank === undefined ? 3 : rank
         const fits = s => (s.match_family === "" || (p !== null && s.match_family === p.family))
                           && (s.match_device === "" || (p !== null && s.match_device === p.id))
         const slots = []
@@ -166,7 +275,7 @@ QtObject {
         if (limit > 0)
             slots.push("")
         for (const slot of slots) {
-            const s = profiles.find(r => forAllGames(r) && r.slot === slot && fits(r))
+            const s = profiles.find(r => inForce(r, level) && r.slot === slot && fits(r))
             if (s)
                 return s
         }
@@ -174,13 +283,13 @@ QtObject {
     }
     // A pad's "Controls in games" value (the controller page, Settings > Controllers).
     function changedFor(p) {
-        const s = applyingFor(p ?? null)
+        const s = applyingFor(p ?? null, "")
         return s !== null && s.changed === true
     }
 
     // What applies to the pad now; its stored profile is fetched.
     function resolve() {
-        const s = applyingFor(pad)
+        const s = applyingFor(pad, item)
         summary = s
         if (s && s.builtin !== true) {
             Input.getProfile(owner, s.id)
@@ -189,7 +298,7 @@ QtObject {
         stored = null
         if (phase === "" && queue.length === 0)
             doc = null
-        loadedKey = padKey
+        loadedKey = key
         loadState = "ok"
     }
 
@@ -201,8 +310,11 @@ QtObject {
         return input === "left_trigger" || input === "right_trigger"
     }
 
-    // What the layout makes of an input before the profile's own mappings (the built-in preset).
+    // What an input is before the profile's own mappings: what the layout makes of it (the built-in
+    // preset), and for a game what lies below, under the layout the game names (it places the face buttons only).
     function presetTarget(source) {
+        if (item !== "" && (layout === "" || !["south", "east", "west", "north"].includes(source)))
+            return mappedTarget((below?.mappings ?? []).find(m => m.from === source)) || source
         if (layout !== "nintendo")
             return source
         const swap = { south: "east", east: "south", west: "north", north: "west" }
@@ -211,19 +323,23 @@ QtObject {
     function ownMapping(source) {
         return (doc?.mappings ?? []).find(m => m.from === source) ?? null
     }
-    // The input a source now acts as ("none" when it is off).
-    function targetOf(source) {
-        const m = ownMapping(source)
+    // The input a mapping gives, "none" when it switches its source off, "" when it is none or not applied.
+    function mappedTarget(m) {
         if (m && (m.mode === undefined || m.mode === "press") && m.to) {
             if (m.to.type === "none")
                 return "none"
             if ((m.to.type === "button" || m.to.type === "axis") && m.to.code)
                 return m.to.code
         }
-        return presetTarget(source)
+        return ""
     }
+    // The input a source now acts as ("none" when it is off).
+    function targetOf(source) {
+        return mappedTarget(ownMapping(source)) || presetTarget(source)
+    }
+    // Differs from the layout; for a game: is stored here.
     function isChanged(source) {
-        return targetOf(source) !== presetTarget(source)
+        return item !== "" ? ownMapping(source) !== null : targetOf(source) !== presetTarget(source)
     }
     // What games see of the shown pad's face buttons (RUY-500, 06 §7): the pad's buttons ("south" |
     // "east", the position, printed by its family) that reach the virtual pad's south (A) and east (B)
@@ -278,11 +394,17 @@ QtObject {
     // ---- the sticks ------------------------------------------------------------------------------
     readonly property var stickDefaults: ({ inner_deadzone: 0.08, outer_deadzone: 0.02, anti_deadzone: 0,
                                             sensitivity: 1, curve: "linear", invert_x: false, invert_y: false })
-    // The settings a stick ("left" | "right") has: the defaults with the profile's own on top.
+    // The settings a stick ("left" | "right") has: the defaults, for a game what lies below, then the profile's
+    // own. Dead zones of two levels can fill the whole way: the outer one gives way (06 §7.1).
     function stick(side) {
-        return Object.assign({}, stickDefaults, doc?.settings?.[side + "_stick"] ?? {})
+        const name = side + "_stick"
+        const s = Object.assign({}, stickDefaults, below?.settings?.[name] ?? {}, doc?.settings?.[name] ?? {})
+        s.outer_deadzone = Math.min(s.outer_deadzone, 0.99 - s.inner_deadzone)
+        return s
     }
     function stickChanged(side) {
+        if (item !== "")
+            return Object.keys(doc?.settings?.[side + "_stick"] ?? {}).length > 0
         const s = stick(side)
         for (const k in stickDefaults) {
             if (typeof s[k] === "number" ? Math.abs(s[k] - stickDefaults[k]) > 1e-9 : s[k] !== stickDefaults[k])
@@ -310,15 +432,33 @@ QtObject {
         const base = doc ?? stored
         if (base)
             return JSON.parse(JSON.stringify(base))
-        const d = { schema_version: 1, id: "", name: "Controls in games", scope: { type: "global" } }
+        const d = { schema_version: 1, id: "", name: "Controls in games", scope: scopeOf(item) }
         if (summary && summary.builtin && summary.layout === "nintendo")
             d.inherits = "nintendo"
         return d
     }
-    // The pad's own profile to change: what applies when it is the pad's own (its device's slot,
+    function scopeOf(level) {
+        return level === "" ? { type: "global" } : { type: "game", game_id: level }
+    }
+    function newId() {
+        let id = "game-"
+        for (let i = 0; i < 16; ++i)
+            id += Math.floor(Math.random() * 16).toString(16)
+        return id
+    }
+    // A game's profile to change: the one that applies, whatever its slot, else a new one for This <pad>.
+    // For all games, the pad's own profile to change: what applies when it is the pad's own (its device's slot,
     // its family's, `allId`, or anything without a pad), else a copy of it for This <pad>.
     function editable() {
         const d = current()
+        if (item !== "") {
+            if (d.id === "") {
+                d.id = newId()
+                if (pad)
+                    d.match = { device: pad.id }
+            }
+            return d
+        }
         if (!pad) {
             if (d.id === "")
                 d.id = allId
@@ -331,21 +471,25 @@ QtObject {
         return d
     }
 
+    // "standard" | "nintendo"; for a game, which stores either, also "": the layout below.
     function setLayout(value) {
-        if (!ready)
+        if (!ready || (item !== "" && value === layout))
             return
         const d = editable()
         if (value === "nintendo")
             d.inherits = "nintendo"
+        else if (item !== "" && value === "standard")
+            d.inherits = "default"
         else
             delete d.inherits
         change(d, "layout", false)
     }
 
     // The layout in the pad's own device slot only (RUY-503, the pairing step): a profile of
-    // all controllers or of a family is copied for this pad and never changed. False without a pad.
+    // all controllers or of a family is copied for this pad and never changed. False without a pad, and
+    // on a game's level: pairing is about all games.
     function setOwnLayout(value) {
-        if (!pad || !ready)
+        if (!pad || !ready || item !== "")
             return false
         const d = current()
         if (!(d.id !== "" && slotOf(d.match) === "device:" + pad.id)) {
@@ -365,7 +509,8 @@ QtObject {
                                            : appliesTo === "family" ? "family:" + matchFamily : "all"
     // The pad's settings go to that slot under its id (replacing what it held); a wider slot than
     // now also empties this pad's narrower ones, so the pad takes it. Another pad's own profile is
-    // never rewritten.
+    // never rewritten. A game's profile goes under the id the slot has, else a new one, so the one it
+    // had stays for the other pads (narrower) or is in no slot any more (wider; sweepNext deletes it).
     function setAppliesTo(value) {
         const v = String(value)
         if (v === appliesValue || !ready)
@@ -384,9 +529,11 @@ QtObject {
             d.id = allId
             delete d.match
         }
+        if (item !== "")
+            d.id = profiles.find(r => inForce(r, item) && r.slot === slot)?.id ?? newId()
         const clears = []
         if (pad) {
-            const mine = profiles.filter(forAllGames).map(r => r.slot)
+            const mine = profiles.filter(r => inForce(r, item)).map(r => r.slot)
             if (doc)
                 mine.push(slotOf(doc.match))
             for (const s of ["device:" + pad.id, "family:" + pad.family]) {
@@ -398,13 +545,14 @@ QtObject {
     }
 
     // The source now acts as `target`. False (and nothing saved) when it already does: pressing the
-    // same button maps it to itself, which is no change.
+    // same button maps it to itself, which is no change. For a game only when this profile says so already:
+    // what the pad has from below can be another pad's change.
     function setTarget(source, target) {
-        if (!ready || targetOf(source) === target)
+        if (!ready || (item !== "" ? mappedTarget(ownMapping(source)) : targetOf(source)) === target)
             return false
         const d = editable()
         d.mappings = (d.mappings ?? []).filter(m => m.from !== source)
-        if (target !== presetTarget(source))
+        if (item !== "" || target !== presetTarget(source))
             d.mappings.push({ from: source, to: { type: isAxis(target) ? "axis" : "button", code: target } })
         if (d.mappings.length === 0)
             delete d.mappings
@@ -419,7 +567,7 @@ QtObject {
         const name = side + "_stick"
         const settings = d.settings ?? {}
         const s = settings[name] ?? {}
-        const same = typeof value === "number" ? Math.abs(value - stickDefaults[key]) < 1e-9 : value === stickDefaults[key]
+        const same = item !== "" ? false : typeof value === "number" ? Math.abs(value - stickDefaults[key]) < 1e-9 : value === stickDefaults[key]
         if (same)
             delete s[key]
         else
@@ -438,6 +586,10 @@ QtObject {
     function resetStick(side) {
         if (!ready)
             return
+        if (item !== "" && !stickChanged(side)) {
+            saved("resetStick:" + side)     // nothing of it is stored here
+            return
+        }
         const d = editable()
         if (d.settings) {
             delete d.settings[side + "_stick"]
@@ -450,8 +602,12 @@ QtObject {
     // `clears`: the slots to empty once `d` is saved and assigned (Applies to).
     function change(d, tag, debounce, clears) {
         doc = d
-        // It replaces this pad's waiting change; another pad's waits on (RUY-545 round 2).
-        queue = queue.filter(q => q.padKey !== padKey).concat([{ doc: d, tag: tag, clears: clears ?? [], padKey: padKey }])
+        // It replaces this pad's waiting change; another pad's waits on (RUY-545 round 2). The slots that one
+        // was to empty are still to be emptied, unless this one is as narrow.
+        const rank = slotRank(slotOf(d.match))
+        const waiting = (queue.find(isShown)?.clears ?? []).filter(s => slotRank(s) > rank && !(clears ?? []).includes(s))
+        queue = queue.filter(q => !isShown(q)).concat([{ doc: d, tag: tag, clears: (clears ?? []).concat(waiting),
+                                                         padKey: padKey, item: item }])
         if (debounce) {
             debounceTimer.restart()
         } else {
@@ -469,7 +625,7 @@ QtObject {
         if (phase !== "" || owner === "")
             return
         // The pad being imported into waits for ImportFinished (RUY-595).
-        const at = queue.findIndex(q => !(importing && q.padKey === importPad))
+        const at = queue.findIndex(q => !(importing && q.item === "" && q.padKey === importPad))
         if (at < 0)
             return
         inFlight = queue[at]
@@ -484,6 +640,7 @@ QtObject {
         inFlight = null
         saved(tag)
         refresh()
+        runPendingForget()
         if (pendingImport !== null) {
             pendingReset = ""       // the import replaces the pad's controls anyway
             startImport()
@@ -504,53 +661,81 @@ QtObject {
         pendingReset = ""
         if (asked === "")
             return
-        if (asked === padKey)
+        if (asked === padKey && item === "")
             resetAll()
         else
-            showRefusedToast(asked)
+            showRefusedToast(asked, "")
     }
 
-    // "Could not save the change", or "Not saved for <pad>" when the pad is not the shown one (RUY-586, RUY-1712).
-    function showRefusedToast(forPadKey) {
+    // "Could not save the change", or "Not saved for <pad>" when the pad is not the shown one (RUY-586, RUY-1712);
+    // for a full store or a profile that is too big, what helps or why (`refusedReason`).
+    function showRefusedToast(forPadKey, status) {
+        if (status === "full") {
+            Notifications.show(qsTr("No room for more controls"), "error", "", "", refusedReason(status))
+            return
+        }
+        const detail = status === "too-large" ? refusedReason(status) : NamedToasts.tryAgain
         const id = String(forPadKey).split("/")[0]
         const other = forPadKey !== padKey ? ControllerPads.controllers().find(p => p.id === id) : null
         if (other)
-            Notifications.showNamed(NamedToasts.notSavedFor, shortName(other.nameBase, other.nameTail), "error", "", "", NamedToasts.tryAgain)
+            Notifications.showNamed(NamedToasts.notSavedFor, shortName(other.nameBase, other.nameTail), "error", "", "", detail)
         else
-            Notifications.show(qsTr("Could not save the change"), "error", "", "", qsTr("Try again."))
+            Notifications.show(qsTr("Could not save the change"), "error", "", "", detail)
     }
 
     // After the save and the assignment: the next slot to empty, else done.
     function clearNext() {
         const clears = inFlight ? inFlight.clears : []
         if (clears.length === 0) {
+            sweepNext([])
+            return
+        }
+        inFlight = Object.assign({}, inFlight, { clears: clears.slice(1) })
+        phase = "clear"
+        Input.assignProfile(owner, scopeArg(inFlight.item), clears[0], "")
+    }
+    // AssignProfile's scope for a level.
+    function scopeArg(level) {
+        return level === "" ? "global" : level
+    }
+
+    // A game's profiles in no slot go: 256 fit, and their ids say nothing. All games' keep theirs. A
+    // refusal is no failure of the change: the profile is there for the next one's sweep. `tried`: this one's.
+    function sweepNext(tried) {
+        const level = inFlight.item
+        const spare = level === "" ? undefined
+            : profiles.find(r => isOf(r, level) && r.assigned !== true && !tried.includes(r.id)
+                                 && !queue.some(q => q.doc.id === r.id))
+        if (!spare) {
             done()
             return
         }
-        inFlight = { doc: inFlight.doc, tag: inFlight.tag, clears: clears.slice(1), padKey: inFlight.padKey }
-        phase = "clear"
-        Input.assignProfile(owner, "global", clears[0], "")
+        inFlight = Object.assign({}, inFlight, { tried: tried.concat([spare.id]) })
+        phase = "sweep"
+        Input.deleteProfile(owner, spare.id)
     }
 
-    function fail() {
+    function fail(status) {
         const tag = inFlight ? inFlight.tag : ""
         const failedPad = inFlight ? inFlight.padKey : padKey
+        const failedItem = inFlight ? inFlight.item : item
         phase = ""
         inFlight = null
-        // Only this pad's waiting change goes with the refusal; another pad's is saved next.
-        queue = queue.filter(q => q.padKey !== failedPad)
+        // Only this pad's waiting change goes with the refusal; another pad's or item's is saved next.
+        queue = queue.filter(q => q.padKey !== failedPad || q.item !== failedItem)
         if (queue.length === 0)
             debounceTimer.stop()
-        if (!queue.some(q => q.padKey === padKey))
+        if (!queue.some(isShown))
             doc = stored        // every row shows what the service has again
         if (exportVolume !== "") {
             exportVolume = ""
             Notifications.show(qsTr("Could not save to the USB drive"), "error", "", "", qsTr("Try again."))
         } else {
-            showRefusedToast(failedPad)
+            showRefusedToast(failedPad, status)
         }
         failed(tag)
         refresh()
+        runPendingForget()
         if (pendingImport !== null) {
             pendingReset = ""
             startImport()
@@ -564,11 +749,15 @@ QtObject {
     // Everything back to the default for the pad (and the pads of its slot): its own stored
     // profile goes (and its assignment with it) when nothing changed would apply in its place;
     // otherwise its own profile is saved with nothing in it (a copy for This <pad> when what applies
-    // is not its own), so no other slot's pads are touched.
+    // is not its own), so no other slot's pads are touched. A game: `forget`.
     function resetAll() {
         if (!ready)
             return
-        queue = queue.filter(q => q.padKey !== padKey)
+        if (item !== "") {
+            forget(item)
+            return
+        }
+        queue = queue.filter(q => q.padKey !== padKey || q.item !== "")
         if (queue.length === 0)
             debounceTimer.stop()
         if (phase !== "") {
@@ -577,9 +766,9 @@ QtObject {
         }
         const d = editable()
         const own = stored !== null && d.id === stored.id
-        const below = applyingFor(pad, slotRank(slotOf(d.match)))
-        if (own && !(below && below.changed === true)) {
-            inFlight = { doc: null, tag: "reset", clears: [], padKey: padKey }
+        const wider = applyingFor(pad, "", slotRank(slotOf(d.match)))
+        if (own && !(wider && wider.changed === true)) {
+            inFlight = { doc: null, tag: "reset", clears: [], padKey: padKey, item: "" }
             phase = "delete"
             doc = null
             Input.deleteProfile(owner, stored.id)
@@ -596,10 +785,33 @@ QtObject {
         change(empty, "reset", false)
     }
 
+    // Every profile of a game goes, whatever its pad or slot, and every change of it that waits; a save
+    // on its way ends first, or it would come back.
+    function forget(level) {
+        queue = queue.filter(q => q.item !== level)
+        if (queue.length === 0)
+            debounceTimer.stop()
+        if (phase !== "") {
+            pendingForgets = pendingForgets.filter(l => l !== level).concat([level])
+            return
+        }
+        inFlight = { doc: null, tag: "reset", clears: [], padKey: padKey, item: level }
+        phase = "forget"
+        Input.forgetItemControls(owner, level)
+    }
+    function runPendingForget() {
+        if (pendingForgets.length === 0)
+            return
+        const level = pendingForgets[0]
+        pendingForgets = pendingForgets.slice(1)
+        forget(level)
+    }
+
     // ---- export and import -----------------------------------------------------------------------
-    // The profile goes to the volume as one file; one that is not stored yet is saved first.
+    // The profile goes to the volume as one file; one that is not stored yet is saved first. For all games
+    // only: a game's are RUY-688.
     function exportTo(volumeId) {
-        if (!ready)
+        if (!ready || item !== "")
             return
         exportVolume = volumeId
         if (!stored && phase === "" && queue.length === 0) {
@@ -616,14 +828,14 @@ QtObject {
     }
 
     function importFrom(volumeId, fileName) {
-        if (importing || !ready)
+        if (importing || !ready || item !== "")
             return
         importing = true
         // Into the slot this page edits (RUY-572): the pad's own profile, else a copy for This <pad>.
         const target = pad ? editable() : { id: allId }
         // The import replaces this pad's waiting change; a save in flight ends first (RUY-595).
         importPad = padKey
-        queue = queue.filter(q => q.padKey !== padKey)
+        queue = queue.filter(q => q.padKey !== padKey || q.item !== "")
         if (queue.length === 0)
             debounceTimer.stop()
         pendingImport = { volumeId: volumeId, fileName: fileName, targetId: target.id, targetSlot: slotOf(target.match) }
@@ -647,7 +859,25 @@ QtObject {
                 return
             }
             games.profiles = profiles
-            games.resolve()
+            if (games.listOnly)
+                games.loadState = "ok"
+            else
+                games.resolve()
+        }
+        // What lies below a game: only the answer for the pad and the app shown.
+        function onEffectiveProfileFetched(profile, deviceId, appId, item, status, json, chain) {
+            if (profile !== games.owner || item !== "" || games.belowAsked !== games.key
+                    || appId !== games.app || deviceId !== (games.pad ? games.pad.id : ""))
+                return
+            try {
+                games.below = status === "ok" ? JSON.parse(json) : null
+            } catch (e) {
+                games.below = null
+            }
+            if (games.below === null) {
+                games.belowAsked = ""       // the next list asks again
+                games.loadState = "failed"
+            }
         }
         function onProfileFetched(profile, profileId, status, json) {
             if (profile !== games.owner || !games.summary || profileId !== games.summary.id)
@@ -668,14 +898,14 @@ QtObject {
             // so another pad's save running does not hide this pad's profile).
             if ((games.phase === "" && games.queue.length === 0) || games.doc === null)
                 games.doc = parsed
-            games.loadedKey = games.padKey
+            games.loadedKey = games.key
             games.loadState = "ok"
         }
         function onProfileValidated(status, errors) {
             if (games.phase !== "validate")
                 return
             if (status !== "ok") {
-                games.fail()
+                games.fail(status)
                 return
             }
             games.phase = "save"
@@ -685,37 +915,79 @@ QtObject {
             if (games.phase !== "save" || profile !== games.owner)
                 return
             if (status !== "ok") {
-                games.fail()
+                games.fail(status)
                 return
             }
             const d = games.inFlight.doc
-            if (games.inFlight.padKey === games.padKey)
+            const level = games.inFlight.item
+            if (games.isShown(games.inFlight))
                 games.stored = d
             const slot = games.slotOf(d.match)
-            if (games.profiles.some(p => p.id === profileId && games.forAllGames(p) && p.slot === slot)) {
+            games.noteSaved(d, level)
+            if (games.profiles.some(p => p.id === profileId && games.inForce(p, level) && p.slot === slot)) {
                 games.clearNext()
                 return
             }
             games.phase = "assign"
-            Input.assignProfile(games.owner, "global", slot, profileId)
+            Input.assignProfile(games.owner, games.scopeArg(level), slot, profileId)
         }
         function onProfileAssigned(profile, scope, scopeId, profileId, status) {
             if ((games.phase !== "assign" && games.phase !== "clear") || profile !== games.owner)
                 return
-            if (status !== "ok") {
-                games.fail()
+            if (status === "ok") {
+                games.noteAssigned(games.inFlight.item, scopeId, profileId)
+                games.clearNext()
                 return
             }
-            games.clearNext()
+            // A game's new profile that got no slot goes again; what applied before is read again.
+            if (games.phase === "assign" && games.inFlight.item !== "") {
+                if (games.isShown(games.inFlight)) {
+                    games.stored = null
+                    games.loadedKey = null
+                }
+                games.inFlight = Object.assign({}, games.inFlight, { refused: status })
+                games.phase = "drop"
+                Input.deleteProfile(games.owner, games.inFlight.doc.id)
+                return
+            }
+            games.fail(status)
         }
         function onProfileDeleted(profile, profileId, status) {
-            if (games.phase !== "delete" || profile !== games.owner)
+            if (!["delete", "sweep", "drop"].includes(games.phase) || profile !== games.owner)
                 return
+            if (status === "ok" || status === "unknown-profile")
+                games.noteDeleted(profileId)
+            if (games.phase === "sweep") {
+                games.sweepNext(games.inFlight.tried)
+                return
+            }
+            if (games.phase === "drop") {
+                games.fail(games.inFlight.refused)
+                return
+            }
             if (status !== "ok") {
-                games.fail()
+                games.fail(status)
                 return
             }
             games.stored = null
+            games.done()
+        }
+        function onItemControlsForgotten(profile, item, status) {
+            if (games.phase !== "forget" || profile !== games.owner || item !== games.inFlight.item)
+                return
+            // "failed" can have left a part: the list that follows says what.
+            if (games.item === item) {
+                games.stored = null
+                games.doc = null
+                games.summary = null
+                if (status !== "ok")
+                    games.loadedKey = null
+            }
+            if (status !== "ok") {
+                games.fail(status)
+                return
+            }
+            games.profiles = games.profiles.filter(r => !games.isOf(r, item))
             games.done()
         }
         function onProfilesChanged(profile) {
@@ -740,7 +1012,7 @@ QtObject {
             // An accepted import replaces the pad's controls: what was edited meanwhile was built on the
             // document from before it and is dropped; after a refusal it is saved as usual.
             if (status === "ok") {
-                games.queue = games.queue.filter(q => q.padKey !== games.importPad)
+                games.queue = games.queue.filter(q => q.padKey !== games.importPad || q.item !== "")
                 if (games.queue.length === 0)
                     games.debounceTimer.stop()
             }
@@ -755,13 +1027,13 @@ QtObject {
                 return
             }
             Notifications.show(status === "full" ? qsTr("No room for more controls") : qsTr("That file can't be used"), "error", "", "",
-                               games.importReason(status))
+                               games.refusedReason(status))
             games.importRefused(fileName, status)
         }
     }
 
-    // Why an import was refused, in words (never a path or a field: those are in the journal).
-    function importReason(status) {
+    // Why the service refused a file or a change, in words (never a path or a field: those are in the journal).
+    function refusedReason(status) {
         switch (status) {
         case "full": return qsTr("Reset the controls of a game you no longer play, then try again.")
         case "too-large": return qsTr("It is too big for a controls file.")
@@ -775,10 +1047,10 @@ QtObject {
 
     // ---- words -----------------------------------------------------------------------------------
     // The pad the pages are about: the one asked for (exactly: null once it is gone), "" the first connected
-    // one (null without one).
-    function padFor(id) {
+    // one (null without one); on a game's level (`level`) "" is none: the first one can be a guest's.
+    function padFor(id, level) {
         const list = ControllerPads.controllers()
-        return id === "" ? list[0] ?? null : list.find(p => p.id === id) ?? null
+        return id === "" ? ((level ?? "") === "" ? list[0] ?? null : null) : list.find(p => p.id === id) ?? null
     }
     // "DualSense 2": the pad's name without " Wireless Controller", the name at most 30 characters with its
     // number (`tail`, " 2" or "") kept whole after it (RUY-743).

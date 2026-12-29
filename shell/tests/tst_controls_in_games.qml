@@ -1180,7 +1180,7 @@ Item {
             tryCompare(GameControls, "ready", true)
             Input.mockRemoveDevice(ds)
             tryCompare(tc.shell, "currentPage", "settings")
-            tryCompare(GameControls, "loadedKey", "")       // the lists are read again for no pad
+            tryVerify(() => GameControls.loadedKey === GameControls.key)       // the lists are read again for no pad
             verify(GameControls.padGone, "the shown pad is gone")
             verify(!GameControls.ready, "not ready to edit")
             const before = Input.mockProfileCalls().length
