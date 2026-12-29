@@ -3266,7 +3266,7 @@ game_controls_save
 [ "$GC_BUG" = lost ] && rm -f "$dir"/*
 game_controls_check
 SHIMEOF
-gc_run() { rm -rf "$gc/state"; GC_BUG="$1" bash "$gc/run.sh" "$gc/state" "$gc/block.sh" 2>&1; }
+gc_run() { rm -rf "$gc/state"; GC_BUG="$1" fixture_ns=test.fixture bash "$gc/run.sh" "$gc/state" "$gc/block.sh" 2>&1; }
 out="$(gc_run "")"
 expect_contains "game controls: the game's stand on the emulator's" "$out" "PASS: after the restart the game's controls stand on its emulator's"
 expect_contains "game controls: only the game's go" "$out" "PASS: the game has its emulator's controls again"

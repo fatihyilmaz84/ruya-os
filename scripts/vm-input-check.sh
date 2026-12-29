@@ -389,7 +389,7 @@ profiles_check() {
 # Controls for one game (RUY-2452, 06 section 7.1), over busctl: a ROM's profile over its emulator's, assigned to the
 # item (game_controls_save), kept over a restart and gone with ForgetItemControls (game_controls_check). On a live pad:
 # `check` (vm-input-probe.py).
-game_app=test.ruyaos.fixture.Emu
+game_app=${fixture_ns}.Emu
 game_rom=rom:0123456789abcdef0123456789abcdef
 input1() { busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1; }
 game_controls_save() {
