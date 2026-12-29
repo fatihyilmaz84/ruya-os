@@ -706,6 +706,7 @@ printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-platform\nExecStart=/x\n' 
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-library\nExecStart=/x\n' > "$sec/units/ruya-library.service"
 # RUY-1384, RUY-2196: ruya-gamedata, a follower as its own user, hears Devices1's VolumesChanged and Connected (the shipped Devices1.conf).
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-gamedata\nExecStart=/x\n' > "$sec/units/ruya-gamedata.service"
+# RUY-2362: ruya-platform hears Input1's PlayersChanged (the shipped Input1.conf).
 # RUY-2208: ruya-platform, the saves door, hears Saves1's GamesChanged and JobChanged (the shipped Saves1.conf).
 cat > "$sec/baseline.json" <<'JSONEOF'
 {"units": {"ruya-aaa.service": {"max_exposure": 1.1, "reason": "t"}, "ruya-bbb@.service": {"max_exposure": 2.0, "reason": "t"},
@@ -724,6 +725,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
    {"sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledAppsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-saves.service", "name": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "GamesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-saves.service", "name": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-inputd.service", "name": "org.ruyaos.Input1", "path": "/org/ruyaos/Input1", "interface": "org.ruyaos.Input1", "member": "PlayersChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"},
    {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Network", "member": "Connected", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"}]},
  "ports": [{"port": "tcp:any:22", "reason": "sshd"}, {"port": "udp:any:68", "reason": "dhcp"}, {"port": "tcp:loopback:53", "reason": "stub"}, {"port": "udp:loopback:323", "reason": "chronyd"}],
@@ -731,7 +733,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
  "setid": [{"path": "/usr/bin/passwd", "reason": "t"}],
  "accounts": [{"name": "root", "reason": "t"}],
  "xwayland_domains": [{"domain": "xserver_t", "reason": "t"}],
- "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage", "org.ruyaos.Platform1.SavesManage"]}}
+ "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Players", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage", "org.ruyaos.Platform1.SavesManage"]}}
 JSONEOF
 cat > "$sec/bin/systemd-analyze" <<'SHIMEOF'
 #!/bin/sh
@@ -929,10 +931,10 @@ mkdir -p "$sec/units-dropin/ruya-platform.service.d"; cp "$sec/units/"* "$sec/un
 out="$(UNITS="$sec/units-dropin" runsec)"
 expect_contains "a drop-in that makes the door root: FAIL" "$out" "FAIL: unit ruya-platform.service runs as root, the baseline says ruya-platform"
 # RUY-157, RUY-1357, RUY-1390: the one public door (ADR-022): every user hears the signals of Platform1.Lifecycle,
-# Platform1.Roms and Platform1.RomsManage, nothing else of it (Manage's AccessRequested, AccessClosed,
+# Platform1.Players, Platform1.Roms and Platform1.RomsManage, nothing else of it (Manage's AccessRequested, AccessClosed,
 # ManageRequested and ManageClosed reach root and ruya-shell only)
 out="$(runsec)"
-expect_contains "the shipped Platform1 policy: a door for Lifecycle, Roms and RomsManage only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle, org.ruyaos.Platform1 org.ruyaos.Platform1.Roms, org.ruyaos.Platform1 org.ruyaos.Platform1.RomsManage"
+expect_contains "the shipped Platform1 policy: a door for Lifecycle, Players, Roms and RomsManage only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle, org.ruyaos.Platform1 org.ruyaos.Platform1.Players, org.ruyaos.Platform1 org.ruyaos.Platform1.Roms, org.ruyaos.Platform1 org.ruyaos.Platform1.RomsManage"
 sed 's/"public_bus_doors": {[^}]*}/"public_bus_doors": {}/' "$sec/baseline.json" > "$sec/baseline-nodoor.json"
 out="$(SEC_BASELINE="$sec/baseline-nodoor.json" SEC_BUSPOLICY="$busgood" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="$sec/units" SEC_PASSWD="$sec/passwd" SEC_SHADOW="$sec/shadow" PATH="$sec/bin:$PATH" bash "$here/vm-security-check.sh" 2>&1)"
 expect_contains "a default receive allow for a name that is no door: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Platform1.conf: unexpected receive rule allow for org.ruyaos.Platform1 in policy default"

@@ -3229,6 +3229,8 @@ mod tests {
         assert_eq!(shown(), "1 away, 2");
         assert_eq!(m.switch("p2"), Status::Ok);
         assert_eq!(shown(), "1", "another one signed in");
+        assert_eq!(join(2, "p1"), Status::Ok, "on an empty table");
+        assert_eq!(shown(), "1, 2");
     }
 
     /// A scenario's players sit there at start, each in the colour Profiles1 would list.
