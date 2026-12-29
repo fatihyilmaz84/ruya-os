@@ -287,6 +287,60 @@ QtObject {
         return s !== null && s.changed === true
     }
 
+    // ---- one game (06 §7.1) ------------------------------------------------------------------------
+    // Whether the game shown has a profile of its own, for whichever controller (Reset has something to do).
+    readonly property bool hasProfile: item !== "" && profiles.some(r => isOf(r, item))
+    // The controller the player holds: the one that navigates, else the last one used, else (a keyboard) the
+    // first one of player 1 or of nobody; null when there is none. Never a guest's or another player's: the
+    // signed-in profile's controls for one device do not reach those.
+    readonly property var padInHand: {
+        const own = ControllerPads.controllers().filter(p => holderOf(p.id) === "" || holderOf(p.id) === owner)
+        return own.find(p => p.id === Input.navigator) ?? own.find(p => p.id === Input.activeDevice) ?? own[0] ?? null
+    }
+    function holderOf(padId) {
+        return String(Input.devices.find(d => d.id === padId)?.profile ?? "")
+    }
+    // Whether a summary of a game's or an app's profile holds a value of `part`: "layout" | "remap" | "left" |
+    // "right", "" any.
+    function holds(s, part) {
+        switch (part) {
+        case "layout": return (s?.layout ?? "") !== ""
+        case "remap": return (s?.remapped ?? 0) > 0
+        case "left": return s?.left_stick_changed === true
+        case "right": return s?.right_stick_changed === true
+        }
+        return s?.changed === true
+    }
+    // Whether the app that runs the game (an app id, "" for none) has its own for pad `p`.
+    function appHolds(p, runBy, part) {
+        return runBy !== "" && holds(applyingFor(p, "flatpak:" + runBy), part)
+    }
+    // What pad `p` has where the game itself says nothing.
+    function belowText(p, runBy, runByName, part) {
+        return appHolds(p, runBy, part) ? qsTr("Same as %1", "A game's controls: as set for the app that runs it").arg(runByName)
+                                        : qsTr("Same as all games")
+    }
+    // The value of a game's row, for pad `p`.
+    function valueText(p, level, runBy, runByName) {
+        return holds(applyingFor(p, level), "") ? qsTr("Changed") : belowText(p, runBy, runByName, "")
+    }
+    // Another connected controller has another profile of the game shown than its pad, or none, and one of
+    // the two sets something. A guest's counts, by the guest's rule (no profile for one device); the pad of
+    // another player with a profile has that player's controls.
+    readonly property bool otherPadDiffers: {
+        if (item === "")
+            return false
+        const own = applyingFor(pad, item)
+        return ControllerPads.controllers().some(p => {
+            const holder = holderOf(p.id)
+            const guest = Profiles.guests.some(g => g.id === holder)
+            if (p.id === pad?.id || (holder !== "" && holder !== owner && !guest))
+                return false
+            const other = applyingFor({ id: guest ? "" : p.id, family: p.family }, item)
+            return own?.id !== other?.id && (holds(own, "") || holds(other, ""))
+        })
+    }
+
     // What applies to the pad now; its stored profile is fetched.
     function resolve() {
         const s = applyingFor(pad, item)

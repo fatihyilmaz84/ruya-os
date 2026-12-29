@@ -11,6 +11,12 @@ import RuyaShell
 // drive (the drive's label) and Import from USB drive (ControlsImportPicker), or "Plug in a USB
 // drive first." without a drive, and Reset to default (a dialog). Every change saves at once
 // (GameControls). Back (or Left) closes the page.
+//
+// For one game (params `item`, PadControlsPage; from its options page, RUY-2454, 06 §7.1) it is "Buttons and sticks": the
+// intro names the game; a line under Applies to says when another connected controller has other controls here; Button
+// layout starts with the layout below ("Same as all games" or "Same as <app>"), which is also the value of a row with
+// nothing set; no Export and Import (RUY-688); Reset is there only while the game has a profile, and its question names
+// what applies then.
 PadControlsPage {
     id: page
 
@@ -18,12 +24,10 @@ PadControlsPage {
     readonly property var drive: Storage.volumes.find(v => v.removable && v.mounted && !v.readOnly)
                                  ?? Storage.volumes.find(v => v.removable && v.mounted) ?? null
 
-    title: qsTr("Controls in games")
+    title: ofGame ? qsTr("Buttons and sticks") : qsTr("Controls in games")
     hints: body.hints
 
     PadGone { page: page; padId: page.padId }
-
-    Component.onCompleted: GameControls.show(padId)
 
     // Applies to: the choices the pad allows, and the stored one when it is for another pad.
     readonly property var appliesOptions: {
@@ -40,11 +44,30 @@ PadControlsPage {
         return out
     }
 
-    readonly property var layoutOptions: [{ value: "standard", label: qsTr("By position") },
-                                          { value: "nintendo", label: qsTr("Nintendo labels") }]
+    readonly property var layoutOptions: (ofGame ? [{ value: "", label: unsetText("layout") }] : [])
+        .concat([{ value: "standard", label: qsTr("By position") }, { value: "nintendo", label: qsTr("Nintendo labels") }])
 
     function stickValue(side) {
-        return GameControls.stickChanged(side) ? qsTr("Changed") : qsTr("Default")
+        return GameControls.stickChanged(side) ? qsTr("Changed") : unsetText(side)
+    }
+
+    function askReset() {
+        resetSlot.active = true
+        const dialog = resetConfirm
+        if (!ofGame) {
+            dialog.customTitle = qsTr("Reset controls in games?")
+            dialog.detail = qsTr("Every button, stick and curve goes back to the default.")
+        } else if (runsGames) {
+            dialog.customTitle = qsTr("Reset controls for %1?").arg(itemTitle)
+            dialog.detail = qsTr("%1 and the games it runs then use your controls for all games. Games with their own controls keep them.").arg(itemTitle)
+        } else {
+            dialog.customTitle = qsTr("Reset controls for this game?")
+            dialog.detail = GameControls.appHolds(pad, runBy, "")
+                ? qsTr("This game then uses the controls of %1, on every controller.").arg(runByName)
+                : qsTr("This game then uses your controls for all games, on every controller.")
+        }
+        dialog.customConfirmName = qsTr("Reset controls")
+        dialog.open("custom")
     }
 
     ControlsIntro {
@@ -52,6 +75,8 @@ PadControlsPage {
         u: page.u
         family: page.family
         model: page.pad ? page.pad.model : ""
+        itemTitle: page.itemTitle
+        runsGames: page.runsGames
     }
 
     SettingsPane {
@@ -71,6 +96,12 @@ PadControlsPage {
             onEdited: v => GameControls.setAppliesTo(v)
         }
         Binding { target: appliesRow; property: "value"; value: GameControls.appliesValue }
+        SettingNote {
+            objectName: "otherPadNote"
+            u: page.u
+            visible: page.ofGame && GameControls.otherPadDiffers
+            text: qsTr("Another connected controller is set separately for this game.")
+        }
 
         ChoiceRow {
             id: layoutRow
@@ -101,8 +132,8 @@ PadControlsPage {
             kind: "page"
             u: page.u
             label: qsTr("Remap buttons")
-            value: GameControls.remapCount > 0 ? qsTr("%n changed", "", GameControls.remapCount) : qsTr("Default")
-            onActivated: page.openRequested("controlsRemap", ({ id: page.padId }))
+            value: GameControls.remapCount > 0 ? qsTr("%n changed", "", GameControls.remapCount) : page.unsetText("remap")
+            onActivated: page.openRequested("controlsRemap", page.samePlace({}))
         }
 
         SettingRow {
@@ -111,7 +142,7 @@ PadControlsPage {
             u: page.u
             label: qsTr("Left stick")
             value: page.stickValue("left")
-            onActivated: page.openRequested("controlsStick", ({ id: page.padId, side: "left" }))
+            onActivated: page.openRequested("controlsStick", page.samePlace({ side: "left" }))
         }
 
         SettingRow {
@@ -120,13 +151,13 @@ PadControlsPage {
             u: page.u
             label: qsTr("Right stick")
             value: page.stickValue("right")
-            onActivated: page.openRequested("controlsStick", ({ id: page.padId, side: "right" }))
+            onActivated: page.openRequested("controlsStick", page.samePlace({ side: "right" }))
         }
 
         SettingRow {
             objectName: "rowExport"
             kind: "action"
-            visible: page.drive !== null
+            visible: !page.ofGame && page.drive !== null
             u: page.u
             label: qsTr("Export to USB drive")
             value: page.drive ? page.drive.label : ""
@@ -136,7 +167,7 @@ PadControlsPage {
         SettingRow {
             objectName: "rowImport"
             kind: "action"
-            visible: page.drive !== null
+            visible: !page.ofGame && page.drive !== null
             u: page.u
             label: qsTr("Import from USB drive")
             onActivated: {
@@ -148,7 +179,7 @@ PadControlsPage {
         SettingRow {
             objectName: "rowNoDrive"
             kind: "info"
-            visible: page.drive === null
+            visible: !page.ofGame && page.drive === null
             enabled: false                       // an unavailable line (04 §5): its label is the message
             u: page.u
             label: qsTr("Plug in a USB drive first.")
@@ -158,15 +189,9 @@ PadControlsPage {
             objectName: "rowReset"
             kind: "action"
             u: page.u
-            label: qsTr("Reset to default")
-            onActivated: {
-                resetSlot.active = true
-                const dialog = page.resetConfirm
-                dialog.customTitle = qsTr("Reset controls in games?")
-                dialog.detail = qsTr("Every button, stick and curve goes back to the default.")
-                dialog.customConfirmName = qsTr("Reset controls")
-                dialog.open("custom")
-            }
+            visible: !page.ofGame || GameControls.hasProfile
+            label: page.ofGame ? qsTr("Reset these controls") : qsTr("Reset to default")
+            onActivated: page.askReset()
         }
     }
 

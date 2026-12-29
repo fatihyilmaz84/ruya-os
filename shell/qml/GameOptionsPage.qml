@@ -20,7 +20,10 @@ import RuyaShell
 //  - Controller in this game (GameOptions.controller, RUY-2303): Automatic, Match my controller or Xbox, for the
 //    signed-in profile (ControllerChoice: its note says what the game sees and why). Stored at once; a running game
 //    keeps the pads it started with. An emulator's or a launcher's row counts for everything it starts and is
-//    called "Controller in its games".
+//    called "Controller in its games". A ROM has none: a line says on which app's page it is set.
+//  - Buttons and sticks (GameOptions.controlsItem, RUY-2454): the Controls in games pages for this game alone, or for
+//    an emulator or a launcher and what it runs. Its value is for the controller in the player's hand
+//    (GameControls.padInHand). One ListProfiles when the page opens.
 // Back (or Left) returns to the page below, whose focus is back on the button that opened this one (from the Store or
 // the Compatibility page, on the row that opened it). The same when the item stops qualifying while the page is open
 // (`noRows`: it has no row left): the page goes back by itself (RUY-1711).
@@ -111,9 +114,26 @@ Page {
         runPads: appId !== "" && page.appRunPads !== null ? page.appRunPads(appId) : ""
     }
 
+    // Buttons and sticks: the item ("" no row), and for a ROM the app Play starts it with ("" while Library1 has not
+    // answered, or nothing is chosen).
+    readonly property string controlsItem: GameOptions.controlsItem(item)
+    readonly property string romApp: isRom ? playWith.currentApp : ""
+    readonly property string romAppName: romApp !== "" ? playWith.nameOf(romApp) : ""
+    readonly property bool controlsFailed: GameControls.loadState === "failed"
+    onControlsItemChanged: Qt.callLater(page.listControls)
+    // The list has every item; a page over this one asks for itself.
+    property bool controlsListed: false
+    function listControls() {
+        if (controlsItem === "" || controlsListed || !enabled)
+            return
+        controlsListed = true
+        GameControls.list()
+    }
+
     Component.onCompleted: {
         if (lastTitle === "")
             lastTitle = itemTitle
+        Qt.callLater(page.listControls)
         playWith.load()
         askRunnerChoice()
         hadRows = !noRows
@@ -226,6 +246,36 @@ Page {
             visible: controllerRow.visible && text !== ""
             text: page.controller.error
             color: Theme.errorText
+        }
+        SettingNote {
+            objectName: "romControllerNote"
+            u: page.u
+            visible: page.romApp !== ""
+            text: qsTr("The controller is set on %1's page.").arg(page.romAppName)
+        }
+
+        // The game's own buttons and sticks (RUY-2454).
+        SettingRow {
+            objectName: "gameControlsRow"
+            u: page.u
+            visible: page.controlsItem !== ""
+            kind: "page"
+            dimmed: page.controlsFailed
+            label: qsTr("Buttons and sticks")
+            value: page.controlsFailed ? qsTr("Not available")
+                 : GameControls.loadState !== "ok" || (page.isRom && !page.playWith.ready) ? ""
+                 : GameControls.valueText(GameControls.padInHand, page.controlsItem, page.romApp, page.romAppName)
+            onActivated: {
+                if (page.controlsFailed) {                          // A says why, and asks again
+                    Sfx.back()
+                    Notifications.show(qsTr("Controllers can't be read right now"), "warning")
+                    GameControls.list()
+                    return
+                }
+                page.openRequested("controls", ({ id: GameControls.padInHand?.id ?? "", item: page.controlsItem,
+                                                  app: page.romApp, appName: page.romAppName, title: page.title,
+                                                  runsGames: page.item.runsGames === true }))
+            }
         }
     }
 

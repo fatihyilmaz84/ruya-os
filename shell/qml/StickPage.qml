@@ -28,8 +28,6 @@ PadControlsPage {
     PadGone { id: padGone; page: page; padId: page.padId }
     readonly property bool gone: padGone.gone
 
-    Component.onCompleted: GameControls.show(padId)
-
     function centre() {
         stickX = 0
         stickY = 0

@@ -3,13 +3,16 @@ import RuyaShell
 
 // The left column of Controls in games and Remap buttons (RUY-465, 02 §1.2): the pad's silhouette (its model, else its family's)
 // at `cardIconSize` (the controller page's literal, 04 §5), "Changes here reach games only. Menus
-// keep their buttons." and the console profile the controls belong to. Not focusable.
+// keep their buttons." and the console profile the controls belong to. Not focusable. For one game (`itemTitle`, RUY-2454)
+// the sentence names it, and says for an emulator or a launcher (`runsGames`) that the games it runs have them too.
 Column {
     id: intro
 
     property real u: 1
     property string family: ""
     property string model: ""
+    property string itemTitle: ""
+    property bool runsGames: false
 
     width: 470 * u
     spacing: Theme.spaceM * u
@@ -23,7 +26,10 @@ Column {
     Text {
         objectName: "controlsGamesOnly"
         width: parent.width
-        text: qsTr("Changes here reach games only. Menus keep their buttons.")
+        textFormat: Text.PlainText          // a game's own name
+        text: intro.itemTitle === "" ? qsTr("Changes here reach games only. Menus keep their buttons.")
+            : intro.runsGames ? qsTr("Changes here count for %1 and the games it runs. Menus keep their buttons.").arg(intro.itemTitle)
+            : qsTr("Changes here count for %1 only. Menus keep their buttons.").arg(intro.itemTitle)
         color: Theme.text
         font.pixelSize: Theme.typeBody * intro.u
         wrapMode: Text.Wrap

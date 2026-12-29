@@ -5,7 +5,7 @@ import RuyaShell
 // Controls in games -> Remap buttons (RUY-465, 06 §7). Opened with params { id } (the pad shown;
 // none: the first connected one). Left: ControlsIntro. Right, one row per remappable input of the
 // pad's family in GameControls.sources' order: the button's glyph in the icon slot, its name, and
-// what it acts as now (a glyph and a name, DemiBold when it differs from the layout). Accept opens
+// what it acts as now (a glyph and a name, DemiBold when it differs from the layout, for a game when it is set there). Accept opens
 // RemapCapture; the first press on the pad becomes the target, the row updates in place and keeps
 // the focus, and once the change is saved a toast says "<name> now acts as <target>". Pressing the
 // button it already acts as changes nothing. No pad: the rows are dimmed and Accept says "Connect a
@@ -17,8 +17,6 @@ PadControlsPage {
     hints: body.hints
 
     PadGone { page: page; padId: page.padId }
-
-    Component.onCompleted: GameControls.show(padId)
 
     // The toasts of the changes on their way, by GameControls' tag: { title, detail }.
     property var pendingToasts: ({})
@@ -107,6 +105,8 @@ PadControlsPage {
         u: page.u
         family: page.family
         model: page.pad ? page.pad.model : ""
+        itemTitle: page.itemTitle
+        runsGames: page.runsGames
     }
 
     SettingsPane {
