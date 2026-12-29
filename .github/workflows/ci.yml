@@ -77,6 +77,8 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-test-parts.ps1
           pwsh -NoProfile -File scripts/lint-test-parts.ps1 -SelfTest
+      - name: Looks lint (the avatars of looks.toml, their files, licence and contrast, RUY-2359)
+        run: pwsh -NoProfile -File scripts/lint-looks.ps1 -SelfTest
       - name: Icon lint
         run: pwsh -NoProfile -File scripts/lint-icons.ps1
       - name: Spec lint (components named in 04)
