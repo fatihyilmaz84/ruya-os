@@ -912,6 +912,7 @@ mod tests {
         let bare = of("bare", r#""settings":{}"#);
         let document = Resolved::merge([&below, &bare]).document(&bare, "default");
         assert_eq!(document.layers.unwrap().len(), 2);
+        assert_eq!(document.chords, below.chords);
         assert_eq!(document.macros, below.macros);
     }
 
