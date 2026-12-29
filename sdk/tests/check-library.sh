@@ -15,10 +15,13 @@ major=${version%%.*}
 library=build/libruya.so.$version
 [ -f "$library" ] || fail "no $library"
 
+# ruya-bus.h is what the parts share: no game sees it.
+headers=$(ls ruya-*.h | grep -vxF ruya-bus.h)
+
 soname=$(readelf -d "$library" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')
 [ "$soname" = "libruya.so.$major" ] || fail "the soname is '$soname', VERSION $version wants libruya.so.$major"
 # Text that names the version, or another soname, would be a second place to change it.
-for header in ruya-*.h; do
+for header in $headers; do
     line=$(grep -E 'SDK version:' "$header" || true)
     [ "$line" = " * SDK version: $version" ] || fail "$header: its version line must be ' * SDK version: $version', it has '$line'"
 done
@@ -34,7 +37,7 @@ calls_of() {
     echo "$text" | grep -oE '\bruya_[a-z0-9_]+ *\(' | tr -d ' ('
 }
 declared=
-for header in ruya-*.h; do
+for header in $headers; do
     calls=$(calls_of "$header")
     declared="$declared $calls"
 done
@@ -51,7 +54,7 @@ for name in sys.argv[2:]:
     getattr(library, name)' "./$library" $declared || fail "$library does not load"
 # A C++ game: each header alone, and every call it declares linked by its C name.
 mkdir -p build/cxx
-for header in ruya-*.h; do
+for header in $headers; do
     program=build/cxx/${header%.h}
     {
         printf '#include "%s"\n' "$header"

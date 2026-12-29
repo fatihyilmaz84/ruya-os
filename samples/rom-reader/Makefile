@@ -5,17 +5,17 @@ PREFIX ?= /app
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra
 
-# The ROM helper, built from the SDK. An app of your own has its two files beside its own, or links libruya.
+# The ROM library, built from the SDK. An app of your own has these files beside its own, or links libruya.
 SDK ?= ../../sdk
 
 all: rom-reader
 
-# sd-bus is libsystemd's D-Bus client (the freedesktop runtime has it).
-rom-reader: src/rom-reader.c $(SDK)/ruya-rom-set.c src/sha1.c
->$(CC) $(CFLAGS) -I$(SDK) $(shell pkg-config --cflags libsystemd) -o $@ $^ $(shell pkg-config --libs libsystemd)
+# The library loads libsystemd by itself; it is linked here for the covers (sd-bus, in the freedesktop runtime).
+rom-reader: src/rom-reader.c src/sha1.c src/sha1.h $(SDK)/ruya-roms.c $(SDK)/ruya-roms.h $(SDK)/ruya-bus.c $(SDK)/ruya-bus.h
+>$(CC) $(CFLAGS) -I$(SDK) $(shell pkg-config --cflags libsystemd) -o $@ $(filter %.c,$^) $(shell pkg-config --libs libsystemd)
 
 # The reader against the developer mock on a private bus, with no service at all and with the player
-# saying no (tests/run.sh). The helper's own test is the SDK's (`make -C ../../sdk test`).
+# saying no (tests/run.sh). The library's own test is the SDK's (`make -C ../../sdk test`).
 test: rom-reader
 >sh tests/run.sh
 

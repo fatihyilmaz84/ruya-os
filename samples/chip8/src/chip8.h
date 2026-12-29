@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 /*
  * The CHIP-8 machine: a pure module (no SDL, no bus, no file, no clock), so a test runs it on any
- * host with a C compiler. The window, the controller and the save state are src/main.c, the ROM door
- * is src/door.c.
+ * host with a C compiler. The window, the controller and the save state are src/main.c, the ROM
+ * comes through ruya-roms (sdk/).
  *
  * The quirk choices (the ones ROMs disagree on) are written in the README.
  */

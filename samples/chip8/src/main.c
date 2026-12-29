@@ -6,12 +6,11 @@
  *  - full screen, drawn for 1920x1080 and scaled, inside the safe area;
  *  - a controller (any SDL gamepad, hot-plugged) through SDL's gamepad API, the keyboard as a
  *    fallback; it never sees the Guide button (the console pauses the game itself);
- *  - the ROM from the door: the one it was started with, else a pick of the player (only when
- *    nothing is held: a held read that fails ends it with its sentence);
+ *  - the ROM through ruya-roms (sdk/): the one it was started with, else a pick of the player;
  *  - one save state per ROM, through ruya-saves (sdk/), named by the record's SHA-1;
  *  - Platform1.Lifecycle: it registers, saves and answers SaveDone on Stopping; SIGTERM saves too.
  *
- *     chip8                  the ROM it was started with (--held), else ask the player (--pick)
+ *     chip8                  the ROM it was started with, else ask the player
  *     chip8 --pick           ask the player to pick one ROM of chip8
  *     chip8 --held           only the ROM it was started with
  *     chip8 --rom PATH       play the ROM in that file, or in /proc/self/fd/<n>: what a .play port
@@ -21,8 +20,8 @@
  *                            hash and exit; N = -1 runs until Stopping or SIGTERM (what the tests
  *                            of tests/session.sh use)
  *
- * It talks to the system bus, as an app does on a console (through its one permission,
- * --system-talk-name=org.ruyaos.Platform1). Off the console, `make test` points the system bus at
+ * Its own bus code is Platform1.Lifecycle alone. It talks to the system bus, as an app does on a console
+ * (through its one permission, --system-talk-name=org.ruyaos.Platform1). Off the console, `make test` points the system bus at
  * a private bus with the developer mock on it (DBUS_SYSTEM_BUS_ADDRESS).
  *
  * Exit status: 0, also when there is no ROM to play (no service, the player chose none, a ROM that
@@ -42,8 +41,8 @@
 #include <systemd/sd-bus.h>
 
 #include "chip8.h"
-#include "door.h"
 #include "ask-replace.h"
+#include "ruya-roms.h"
 #include "ruya-saves.h"
 
 #define PLATFORM "org.ruyaos.Platform1"
@@ -51,7 +50,7 @@
 #define LIFECYCLE "org.ruyaos.Platform1.Lifecycle"
 
 #define SYSTEM_ID "chip8" /* the systems.toml id */
-#define HELD_WAIT_MS 5000 /* how long a started app waits for HeldChanged before it asks the player */
+#define MESSAGE 160
 #define SAFE_Y 54.0f      /* 5 % of the 1080 rows stay free at the top and bottom (docs/specs/04) */
 #define PIXEL 24.0f       /* one CHIP-8 pixel is 24 x 24 of the 1920 x 1080 canvas */
 #define FRAME_NS (1000000000ull / 60)
@@ -135,6 +134,15 @@ static void lifecycle_save_done(sd_bus *bus)
     sd_bus_message_unref(reply);
 }
 
+/* What is kept of the player's ROM: the file is closed once it is read. */
+struct rom {
+    char id[33];     /* the console's entry id: random, so never the name of a save */
+    char sha1[41];   /* the record's: the name of its saves; "" for a ROM from a path */
+    char title[256];
+    uint8_t bytes[4096 - 0x200]; /* what CHIP-8's memory has room for */
+    size_t len;
+};
+
 /* --- The save: one state per ROM -------------------------------------------------------------- */
 
 /* It is a state, not a save: a copy of the whole machine, which only a build with the same layout can
@@ -145,7 +153,7 @@ static void lifecycle_save_done(sd_bus *bus)
 /* The states of this ROM. The name is the record's SHA-1, never the entry id (random) and never a hash
  * made here (the record's leaves a copier header out). A ROM from a path has no record: its folder is
  * the app's own id for it, the CRC-32 of its bytes. */
-static int open_states(const struct door_rom *rom, const Chip8 *m, ruya_saves **saves)
+static int open_states(const struct rom *rom, const Chip8 *m, ruya_saves **saves)
 {
     static const char *const accepts[] = {COMPAT, NULL};
     const ruya_saves_options options = {.accepts = accepts};
@@ -173,7 +181,7 @@ static int load_state(ruya_saves *saves, Chip8 *m)
     return r;
 }
 
-static void save_state(ruya_saves *saves, const struct door_rom *rom, const Chip8 *m, const char *why)
+static void save_state(ruya_saves *saves, const struct rom *rom, const Chip8 *m, const char *why)
 {
     uint8_t buf[CHIP8_SAVE_SIZE];
     size_t n = chip8_serialise(m, buf, sizeof buf);
@@ -254,33 +262,9 @@ static int wait_events(struct app *a, const char *line)
             handle_pad_event(a, &e);
         }
         draw_message(a, line);
+        SDL_Delay(10); /* also without vsync the wait takes no whole core */
     }
     return !g_terminate && !g_stopping;
-}
-
-/* Called while the player has not answered. */
-static int keep_waiting(void *arg)
-{
-    return wait_events(arg, "Choose a game to play on the card the console shows.");
-}
-
-/* Called while the console has not given the app its game yet (door_held_wait). The first call
- * says so on the log, once: the tests start the mock's late Launch after that line. */
-struct held_wait {
-    struct app *app;
-    const char *message; /* the last answer of door_held */
-    int told;
-};
-
-static int keep_held(void *arg)
-{
-    struct held_wait *w = arg;
-    if (!w->told) {
-        printf("chip8: %s (waiting up to %d s for the console to give one)\n", w->message, HELD_WAIT_MS / 1000);
-        fflush(stdout);
-        w->told = 1;
-    }
-    return wait_events(w->app, "Waiting for the console.");
 }
 
 /* Shows a plain sentence until a button, a key, SIGTERM or 15 s, then returns: the app leaves
@@ -338,32 +322,114 @@ static int ask_replace(struct app *a, ruya_saves *saves, int err)
     return answer == ASK_REPLACE;
 }
 
-/* The ROM, from the door. 0 with the ROM, 1 with `message`. */
-static int get_rom(struct app *a, enum mode mode, struct door_rom *rom, char *message, size_t cap)
+static void pump_bus(sd_bus *bus, int *alive)
 {
-    if (!a->bus) {
-        snprintf(message, cap, "There is no console to ask for a game, so there is nothing to play.");
+    int r;
+    if (!bus || !*alive)
+        return;
+    while ((r = sd_bus_process(bus, NULL)) > 0)
+        ;
+    if (r < 0) {
+        printf("lost the bus (%s): running without lifecycle events\n", strerror(-r));
+        *alive = 0;
+    }
+}
+
+/* The game's one file into `rom`, and what its save is named by. 0, or 1 with `message`. */
+static int load_rom(ruya_rom *from, struct rom *rom, char *message, size_t cap)
+{
+    const ruya_rom_info *info = ruya_roms_info(from);
+    void *data = NULL;
+    size_t len = 0;
+    int r;
+    if (info->members != 1) {
+        snprintf(message, cap, "That is not a single CHIP-8 file, so it cannot be played.");
         return 1;
     }
-    if (mode == MODE_HELD)
-        return door_held(a->bus, SYSTEM_ID, rom, message, cap) != 0;
-    if (mode != MODE_PICK) {
-        /* The console may bind the ROM the player started us with a moment after we start
-         * (docs/developers/roms.md, "Started to play a ROM"): its launch record follows the
-         * console's identify of our scope (about 1 s) and its call (up to 2 s), and it then sends
-         * HeldChanged, which door_held_wait follows (one more ListRoms per signal, not a retry
-         * loop). A launch without a ROM never gets the signal, so the wait is bounded; then the
-         * player is asked. Only then: a read that failed (rate-limited, busy, no answer) ends
-         * chip8 with its sentence, and asks nothing. */
-        struct held_wait waiting = {a, message, 0};
-        int r = door_held_wait(a->bus, SYSTEM_ID, HELD_WAIT_MS, keep_held, &waiting, rom, message, cap);
-        if (r == 0)
-            return 0;
-        if (r != DOOR_NOTHING_HELD)
-            return 1; /* stopped, or the console failed: `message` says why */
-        printf("chip8: %s\n", message); /* nothing was given: ask */
+    r = ruya_roms_read(from, 0, sizeof rom->bytes, &data, &len);
+    if (r == -EFBIG)
+        snprintf(message, cap, "That game is too big for CHIP-8 (%zu bytes at most).", sizeof rom->bytes);
+    else if (r < 0)
+        snprintf(message, cap, "The game could not be read: %s.", strerror(-r));
+    else if (len == 0)
+        snprintf(message, cap, "That game is empty.");
+    if (r < 0 || len == 0) {
+        free(data);
+        return 1;
     }
-    return door_pick(a->bus, SYSTEM_ID, keep_waiting, a, rom, message, cap);
+    memcpy(rom->bytes, data, len);
+    rom->len = len;
+    free(data);
+    if (info->id)
+        snprintf(rom->id, sizeof rom->id, "%s", info->id);
+    else /* from a path: made of its content, since a path or an fd number says nothing about the game */
+        snprintf(rom->id, sizeof rom->id, "%08x%024x", (unsigned)chip8_crc32(rom->bytes, len), 0u);
+    snprintf(rom->sha1, sizeof rom->sha1, "%s", info->sha1 ? info->sha1 : "");
+    snprintf(rom->title, sizeof rom->title, "%s", info->title ? info->title : "");
+    return 0;
+}
+
+/* Why the console gave no ROM, for the player. */
+static const char *no_rom(int err)
+{
+    switch (err) {
+    case -ENOSYS: return "There is no console to ask for a game, so there is nothing to play.";
+    case -ECANCELED: return "No game was chosen, so there is nothing to play.";
+    case -ENOENT: return "No CHIP-8 game was given to this app.";
+    case -ENODEV: return "That game is on a drive that is not connected, or the drive no longer has it.";
+    case -EBUSY: return "The console is busy; try again shortly.";
+    case -EACCES: return "The console did not give this app that game.";
+    case -EPERM: return "The console does not know this app as one that a player started, so it gives it no game.";
+    default: return "The console did not answer, so there is no game to play.";
+    }
+}
+
+/* The ROM from the console: ruya-roms asks, and the window lives on meanwhile. 0 with the ROM, 1 with `message`. */
+static int get_rom(struct app *a, enum mode mode, struct rom *rom, char *message, size_t cap)
+{
+    ruya_roms_ask *ask = NULL;
+    ruya_rom *from = NULL;
+    int alive = a->bus != NULL;
+    int r = mode == MODE_HELD   ? ruya_roms_started(SYSTEM_ID, &ask)
+            : mode == MODE_PICK ? ruya_roms_pick(SYSTEM_ID, &ask)
+                                : ruya_roms_started_or_pick(SYSTEM_ID, &ask);
+    while (r == 0) {
+        pump_bus(a->bus, &alive); /* the console may stop us while we wait */
+        if (!wait_events(a, "Loading")) {
+            ruya_roms_ask_free(ask); /* the console closes its card */
+            snprintf(message, cap, "Stopped before a game was chosen.");
+            return 1;
+        }
+        r = a->headless ? ruya_roms_wait(ask, 100) : ruya_roms_poll(ask);
+    }
+    if (r > 0)
+        r = ruya_roms_take(ask, &from);
+    ruya_roms_ask_free(ask);
+    if (r < 0) {
+        snprintf(message, cap, "%s", no_rom(r));
+        return 1;
+    }
+    r = load_rom(from, rom, message, cap);
+    ruya_roms_close(from); /* its bytes are ours now, and an open ROM would block the player's Eject */
+    return r;
+}
+
+/* The ROM from a file. The ask is over at once. */
+static int get_file(const char *path, struct rom *rom, char *message, size_t cap)
+{
+    ruya_roms_ask *ask = NULL;
+    ruya_rom *from = NULL;
+    int r = ruya_roms_from_path(path, &ask);
+    if (r == 0)
+        r = ruya_roms_take(ask, &from);
+    ruya_roms_ask_free(ask);
+    if (r < 0) {
+        snprintf(message, cap, "Cannot open %s: %s.", path, strerror(-r));
+        return 1;
+    }
+    r = load_rom(from, rom, message, cap);
+    ruya_roms_close(from);
+    return r;
 }
 
 /* --- Input: the controller and the keyboard to CHIP-8's 16 keys ------------------------------ */
@@ -476,19 +542,6 @@ static void beep_frame(struct app *a)
 
 /* --- The two loops --------------------------------------------------------------------------- */
 
-static void pump_bus(sd_bus *bus, int *alive)
-{
-    int r;
-    if (!bus || !*alive)
-        return;
-    while ((r = sd_bus_process(bus, NULL)) > 0)
-        ;
-    if (r < 0) {
-        printf("lost the bus (%s): running without lifecycle events\n", strerror(-r));
-        *alive = 0;
-    }
-}
-
 /* No window, no SDL: `frames` frames of 60 Hz (-1: until Stopping or SIGTERM, paced in real
  * time), then the display's hash. What a test compares. */
 static void run_headless(struct app *a, Chip8 *m, long frames)
@@ -543,7 +596,7 @@ static int run_window(struct app *a, Chip8 *m)
         while (acc >= FRAME_NS && frames < MAX_CATCH_UP) {
             int err = chip8_frame(m);
             if (err != CHIP8_OK) {
-                char line[DOOR_MESSAGE];
+                char line[MESSAGE];
                 snprintf(line, sizeof line, "The game stopped: %s.", chip8_error_text(err));
                 show_message(a, line);
                 return 1;
@@ -566,10 +619,10 @@ int main(int argc, char **argv)
 {
     enum mode mode = MODE_DEFAULT;
     struct app app;
-    struct door_rom *rom = calloc(1, sizeof *rom);
+    struct rom *rom = calloc(1, sizeof *rom);
     ruya_saves *saves = NULL;
     Chip8 *m = malloc(sizeof *m);
-    char message[DOOR_MESSAGE];
+    char message[MESSAGE];
     long frames = 0;
     const char *rom_path = NULL;
     struct sigaction sa;
@@ -600,14 +653,10 @@ int main(int argc, char **argv)
     }
     if (!rom || !m)
         return 1;
-    if (rom_path) {
-        /* The file first: a port that cannot read its ROM fails before it opens a window. Its id here
-         * is made from the file's content (a path or an fd number says nothing about the game). */
-        if (door_file(rom_path, rom, message, sizeof message) != 0) {
-            fprintf(stderr, "chip8: %s\n", message);
-            return 1;
-        }
-        snprintf(rom->id, sizeof rom->id, "%08x%024x", (unsigned)chip8_crc32(rom->bytes, rom->len), 0u);
+    /* The file first: a port that cannot read its ROM fails before it opens a window. */
+    if (rom_path && get_file(rom_path, rom, message, sizeof message) != 0) {
+        fprintf(stderr, "chip8: %s\n", message);
+        return 1;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     memset(&sa, 0, sizeof sa);
@@ -650,7 +699,7 @@ int main(int argc, char **argv)
     }
     printf("ROM %s: %zu bytes\n", rom->id, rom->len);
     chip8_reset(m, app.headless ? 1u : (uint32_t)time(NULL) ^ (uint32_t)getpid());
-    if (chip8_load(m, rom->bytes, rom->len) != 0) { /* the door's size check keeps this from happening */
+    if (chip8_load(m, rom->bytes, rom->len) != 0) { /* load_rom's size check keeps this from happening */
         show_message(&app, "That game is not a CHIP-8 program.");
         goto out;
     }

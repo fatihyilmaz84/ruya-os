@@ -2,13 +2,84 @@
 
 The console keeps one ROM collection for every profile (ADR-048): the player imports games from a USB drive once, and every emulator or recomp they allow reads them from there. Your app never sees the collection's folders. It asks the player through `org.ruyaos.Platform1.Roms` (*experimental*, Since 0; `api/dbus/org.ruyaos.Platform1.xml`), and gets each ROM it was given as read-only file descriptors. Everything here may still change before the first release ([The public surface](api-surface.md)).
 
-What you need:
+## Quick start
+
+`ruya-roms` (C, CC0, *experimental*) does what an emulator or a port needs of this page: it asks for a ROM, lists them, opens one and gives it a path. Box art is not in it. Copy `ruya-roms.c`, `ruya-roms.h`, `ruya-bus.c` and `ruya-bus.h` from [`sdk/`](../../sdk/README.md) into your program and compile them with it (`-pthread`; there is nothing to link, it loads libsystemd by itself), or link `libruya` (a plugin that carries it stays in memory after it is unloaded, because of the library's thread). Your app carries the library; the console does not provide it (ADR-072). In your Flatpak manifest: `--system-talk-name=org.ruyaos.Platform1`. For an emulator also this entry inside `<custom>` of its metainfo, with the systems it plays, so that the console offers it in "Play with" and starts it with a ROM ([AppStream metadata](appstream-metadata.md)): `<value key="x-ruya-systems">snes</value>`.
+
+This is a whole program ([`sdk/examples/roms.c`](../../sdk/examples/roms.c)); compile it as C, also when the rest of your program is C++. For a program of your own keep `play()` and call it as `play(argc > 1 ? argv[1] : NULL)`. A program with a window does not wait in a loop: it calls `ruya_roms_poll(ask)` from its frame loop, and `ruya_roms_ask_free(ask)` when it quits.
+
+```c
+/* sample: sdk/examples/roms.c (whole) */
+#include <stdio.h>
+#include <string.h>
+
+#include "ruya-roms.h"
+
+static int play(const char *file)
+{
+    ruya_roms_ask *ask = NULL;
+    ruya_rom *rom = NULL;
+    const char *path = NULL;
+
+    int r = file ? ruya_roms_from_path(file, &ask) : ruya_roms_started_or_pick("snes", &ask);
+    while (r == 0)
+        r = ruya_roms_wait(ask, 16); /* a game with a window: draw "Loading" and call ruya_roms_poll(ask) */
+    if (r > 0)
+        r = ruya_roms_take(ask, &rom);
+    ruya_roms_ask_free(ask);
+
+    if (r == 0)
+        r = ruya_roms_path(rom, &path);
+    if (r == 0)
+        printf("example: play %s\n", path); /* core_load(path), and core_unload() before the close */
+    else
+        printf("example: no ROM (%s)\n", strerror(-r)); /* your start page; ask again only when a button is pressed */
+    ruya_roms_close(rom);
+    return r;
+}
+
+int main(int argc, char **argv)
+{
+    return play(argc > 1 ? argv[1] : NULL) < 0;
+}
+```
+
+It is an emulator: the ROM the player started it with, or else the console's picker; and a file named on the command line for a PC or a `.play` port's `${rom}`. On a PC without a file it ends with `-ENOSYS`, as there is no console to ask: to see the picker's side there, run it with the [developer mock](testing-and-debugging.md#testing-the-platform-api-off-the-console). For C# there is no binding yet. The [header](../../sdk/ruya-roms.h) describes every call.
+
+| You are writing | Call |
+|---|---|
+| an emulator without a list of its own | `ruya_roms_started_or_pick("snes", &ask)` at the start, `ruya_roms_pick("snes", &ask)` for a button "Choose a game" |
+| an emulator with a start page | show the page at once and poll `ruya_roms_started(NULL, &ask)` beside it; it can take 8 seconds to know that there was none |
+| an emulator that shows the player's games | `ruya_roms_list("snes", 0, &ask)`; after `-EACCES` the same with `1`, only when the player presses a button; then `ruya_roms_take_list(ask, &list, &count)`, `ruya_roms_open(&list[i], &ask2)` for the one the player chooses, and `ruya_roms_list_free(list, count)` |
+| a port or a recomp of one game | `ruya_roms_hash("n64", sha1s, count, &ask)` with every dump you can use, each hash without a copier header ([Which hash to list](play-packages.md#which-hash-to-list)) |
+
+- **Never stop your frame loop for the console.** An ask only starts here; poll it once per frame. A question to the player can take 10 minutes. Show "Loading", never "answer the question": there may be none on the screen. Freeing the ask closes the console's card.
+- **Close the ROM as soon as you are done.** An emulator that has read a cartridge into memory closes it at once: an open ROM blocks the player's Eject. After the close its path is gone.
+- **Give your core the path as it is**, never `realpath` it, and write no save beside it. Name a save by `info->sha1` (`ruya_saves_open_rom`), never by `info->id`. A ROM from a path has no `sha1`: a port of one game uses `ruya_saves_open(NULL, ...)`, an emulator an id of its own made from the content, as [`samples/chip8`](../../samples/chip8/README.md) does.
+- `RUYA_DEBUG=1` prints each call to the console and its answer to stderr.
+
+| Error | What it means for the player | The door's word |
+|---|---|---|
+| `-ENOSYS` | not on RuyaOS, or the manifest lacks the permission: offer your own way to open a file | no service |
+| `-ECANCELED` | no ROM was given; not always the player's no, so never store it and never ask again by yourself | `cancelled` |
+| `-ENOENT` | the app was started without a ROM, or this ROM is gone | `not-found` |
+| `-ENODEV` | its drive is not connected, or no longer has it: offer "Try again", which is `ruya_roms_open(ruya_roms_ask_info(ask), &again)` before you free `ask`; its `title` is for your sentence ([Games on a drive](#games-on-a-drive)) | `unavailable` |
+| `-EACCES` | no permission for this now, or another player is signed in | `not-allowed` |
+| `-EPERM` | the console does not see a sandboxed app of a signed-in player | `not-an-app` |
+| `-EBUSY` | one of your questions is open already, or the console stayed busy (the library asks again for 15 seconds first) | `busy`, `rate-limited` |
+| `-EMFILE` | your program has too many files open | |
+| `-EINVAL` | an argument the call does not take | `invalid-argument` |
+| `-EIO` | the console or the disk failed | `failed`, any other |
+
+The rest of this page is the door itself: what the library does for you, and what you need for another language or D-Bus library.
+
+## What your app needs
 
 - The one bus permission every console app uses: `--system-talk-name=org.ruyaos.Platform1` in your manifest's `finish-args`. No `--filesystem` entry: a ROM never comes to you as a path in the collection. A `.play` package has no `finish-args`: it gets this one line from `requires.rom` in its `play.json` (*experimental*, [Ports that need the player's ROM](play-packages.md#ports-that-need-the-players-rom)). A `.play` port can also leave the door to the console: with `${rom}` in its command, the launcher asks the door for it (with the port's own identity, this page's calls and card) and hands it the ROM as a path.
 - Your profile must be the signed-in one. Your app is identified from its connection (its sandbox's app id and instance), never from an argument.
 - The player's answer. What they allow is stored per profile as the `rom.<sha1>`, `roms.<system>` and `roms.all` permissions ([Permissions and sandbox](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)); "Only this time" lasts until your app's instance ends. A stored answer holds for updates by the same maker; an unsigned app is asked about again after every new build ([An answer is for your app](permissions-and-sandbox.md#the-consoles-own-permissions-per-profile)), so handle `not-allowed` from a call that worked before by asking again.
 
-The sample [`samples/rom-reader`](../../samples/rom-reader/README.md) (C, sd-bus, CC0) does all of it: it asks for one ROM, lists its record, reads every member through its fd, prints each member's name, size and SHA-1 and makes the folder an emulator core opens. The sample [`samples/chip8`](../../samples/chip8/README.md) (C, SDL3, sd-bus, CC0) is an emulator that plays what it gets: a tiny CHIP-8 machine whose ROM is one file, so it reads the one member's fd whole, plays it with a controller, keeps a save state per ROM, named by the record's SHA-1 ([Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental)), and answers `Stopping`; its `src/door.c` is the door's client cut down to that case, to copy. CHIP-8 is the system `chip8` (`.ch8`) of the console's `systems.toml`; the sample's test ROM is text in its folder and is never in the console's image.
+The sample [`samples/rom-reader`](../../samples/rom-reader/README.md) (C, CC0) asks for one ROM with `ruya-roms`, reads every file through its fd, prints each file's name, size and SHA-1, shows the folder an emulator core opens, and gets the cover with sd-bus code of its own. The sample [`samples/chip8`](../../samples/chip8/README.md) (C, SDL3, CC0) is an emulator that plays what it gets: a tiny CHIP-8 machine whose ROM is one file, so it reads it whole and closes it, plays it with a controller, keeps a save state per ROM, named by the record's SHA-1 ([Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental)), and answers `Stopping`; its own bus code is the lifecycle alone. CHIP-8 is the system `chip8` (`.ch8`) of the console's `systems.toml`; the sample's test ROM is text in its folder and is never in the console's image.
 
 ## Asking for ROMs
 
@@ -45,7 +116,7 @@ A `hash` made **after** the record came is answered the same way, without the wa
 - If your app names several `sha1s`, check which ids came back: a request for two different ROMs can end as `ok` with one id, the started one or the only one the player allowed. Ask again for the other, naming only that game's `sha1`s.
 - If your app wants another copy than the one the player started, or a second, different ROM, name only the `sha1`s of that copy or that game in a `hash`: the started ROM does not fit them, so the player's choices decide. Or call `pick` once `ListRoms("held")` has the first ROM: the record is there then, so the picker opens.
 
-While it waits the request is open: another one answers `busy`, `CancelRomAccess` ends it, and its 600 s run. `RequestRomAccess` itself replies at once; the answer comes within 600 s, so give your own timeout for it a little more (the samples wait 660 s). `system` and `all` never wait: a ROM the player started is no answer for a library.
+While it waits the request is open: another one answers `busy`, `CancelRomAccess` ends it, and its 600 s run. `RequestRomAccess` itself replies at once; the answer comes within 600 s, so give your own timeout for it a little more (`ruya-roms` waits 660 s). `system` and `all` never wait: a ROM the player started is no answer for a library.
 
 Keep drawing a loading screen meanwhile. Do not tell the player to answer a card: none may come.
 
@@ -101,26 +172,18 @@ A game can live on a drive that the player unplugs (*experimental*). It stays in
 - Keep the game in your list and show that it cannot be opened now: the grant and the entry id stay.
 - **Off the console** the mock's [`SetDriveLocation`](testing-and-debugging.md#testing-the-platform-api-off-the-console) puts an entry on a drive and takes it away. The mock does not end fds that are open, so it cannot show what a pull does to them.
 
-The sample reads the record of what it holds with one `ListRoms("held", 0, 500)`, then opens each entry once. An fd that arrives in a message belongs to the message: duplicate it, with close-on-exec, before you let the message go:
+An fd that arrives in a message belongs to the message: duplicate it, with close-on-exec (`F_DUPFD_CLOEXEC`), before you let the message go. Check what arrives before you use it as a file name or open it: `read_rom()` in [`sdk/ruya-roms.c`](../../sdk/ruya-roms.c) refuses a name that is not a plain one and an fd that is not a regular file.
 
-```c
-/* sample: samples/rom-reader/src/rom-reader.c */
-    r = sd_bus_message_enter_container(reply, 'a', "(sh)");
-    while (r >= 0 && (r = sd_bus_message_read(reply, "(sh)", &name, &fd)) > 0) {
-        /* ... */
-        out[n].fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-```
+Read a member from its fd with `pread` or `read`. The record's hashes are of the bytes from its `header` on (0 for a set and for most files).
 
-Read a member from its fd with `pread` or `read`; the sample hashes every member from the record's `header` (0 for a set and for most files) and compares the file's size and that SHA-1 with the record.
-
-The covers come in one call for all the entries on screen: the sample asks for up to 32 whose record has an `art`, and reads each fd before it lets the message go (duplicate the ones you keep, as above):
+The covers come in one call for up to 32 entries. `ruya-roms` has no covers, so the sample does it by hand, and reads each fd before it lets the message go (duplicate the ones you keep, as above):
 
 ```c
 /* sample: samples/rom-reader/src/rom-reader.c */
         r = sd_bus_message_open_container(call, 'a', "s");
-            r = sd_bus_message_append(call, "s", entries[*at].id);
+        r = sd_bus_message_append(call, "s", ids[i]);
     /* ... */
-    r = sd_bus_message_enter_container(reply, 'a', "(ssh)");
+        r = sd_bus_message_enter_container(reply, 'a', "(ssh)");
     while (r >= 0 && (r = sd_bus_message_read(reply, "(ssh)", &id, &token, &fd)) > 0) {
 ```
 
@@ -130,7 +193,7 @@ The covers come in one call for all the entries on screen: the sample asks for u
 
 | Your library | `max_fds` |
 |---|---|
-| sd-bus, GDBus, zbus | 128: they have no limit of their own. The `rom-reader` and `chip8` samples use sd-bus |
+| sd-bus, GDBus, zbus | 128: they have no limit of their own. `ruya-roms` uses sd-bus and passes 128 |
 | libdbus, QtDBus, as they come | 16. A set of more than 16 files (a disc image with many tracks) is then `too-many-fds`. The record's `members` in `ListRoms` has the count beforehand |
 | libdbus, QtDBus, after your app raised the limit (one line, below) | 128 |
 
@@ -171,7 +234,7 @@ Every status is a stable string ([`org.ruyaos.Platform1.xml`](../../api/dbus/org
 | `OpenRomArt` | `ok` (the covers there are, perhaps none), `not-an-app`, `invalid-argument` (no id, more than 32, or one that is no entry id), `not-allowed` (your instance has no ROM grant), `busy` (it has an art call in flight), `rate-limited`, `failed`; none but `ok` carries an fd; identified before the ids are checked, as `OpenRom` |
 | `HeldChanged` (signal) | none: no arguments, sent to your instance's connections only when a ROM it was started with is granted after its first call, or taken back when that launch ends |
 
-Each connection and each instance has a budget of calls (a burst of 10, then 2 a second); beyond it a call is `rate-limited` and changes nothing. The Roms calls and Lifecycle's `Register` and `SaveDone` draw on the same per-instance budget, so an app that starts, reads and stops quickly spends it on all of them. An entry id is not promised to stay the same when the player deletes an entry and imports it again; a save keyed on it (as [`samples/chip8`](../../samples/chip8/README.md) does) is then not found, and the app starts a new game.
+Each connection and each instance has a budget of calls (a burst of 10, then 2 a second); beyond it a call is `rate-limited` and changes nothing. The Roms calls and Lifecycle's `Register` and `SaveDone` draw on the same per-instance budget, so an app that starts, reads and stops quickly spends it on all of them. An entry id is not promised to stay the same when the player deletes an entry and imports it again; a save keyed on it would then not be found, so name saves by the SHA-1 as [`samples/chip8`](../../samples/chip8/README.md) does.
 
 ## Sets: multi-disc and multi-track games
 
@@ -188,44 +251,32 @@ How a game changes discs is your app's job (owner, 2026-11-29): the console hand
 
 ## Opening a set by path
 
-An emulator core usually wants a path, and a cue or an m3u names its other files by name, next to itself. The members do not sit side by side anywhere your app can see, and their fds have no names you could pass along. `ruya_rom_materialise_set()` builds a folder where they do: one symbolic link per member, named as the member, to `/proc/self/fd/<fd>`, in `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>/` (0700), and gives you the path of the first member's link. It never reads or parses a descriptor, so it works the same for every format.
+An emulator core usually wants a path, and a cue or an m3u names its other files by name, next to itself. The members do not sit side by side anywhere your app can see, and their fds have no names you could pass along. `ruya_roms_path()` builds a folder where they do: one symbolic link per member, named as the member, to `/proc/self/fd/<fd>`, in `$XDG_RUNTIME_DIR/ruya-roms/<entry-id>.<pid>.<n>/` (0700), and gives you the path of the first member's link. It never reads or parses a descriptor, so it works the same for every format, and a single file is there under its real name too. A `Roms` type for QML apps is *planned* (ADR-048 A11 point 7).
 
-The function is a CC0 C file of the [SDK](../../sdk/README.md), [`sdk/ruya-rom-set.c`](../../sdk/ruya-rom-set.c) with its header: copy the two into your app, or build `libruya` and ship it with your app. The console does not provide it (ADR-072). A `Roms` type for QML apps is *planned* (ADR-048 A11 point 7).
+Each open ROM has a folder of its own, also when the same one is open twice. `ruya_roms_close()` closes its fds and removes its links and the folder. Call it when nothing opens the ROM any more: your core has closed the game, and a child process that got the fds has ended.
 
-```c
-/* sample: samples/rom-reader/src/rom-reader.c */
-    err = ruya_rom_materialise_set(e->id, members, (size_t)n, path, sizeof path);
-```
+The library removes only its own links (links to `/proc/self/fd/<n>`) and never follows a link. A file your app or a core wrote into the folder stays, and the folder with it, so do not keep saves there. When your instance ends without a close (a crash, a kill), a Flatpak sandbox's runtime folder goes with the sandbox (Flatpak's behaviour, not checked on a console here); run outside a sandbox, the folder of dead links stays until the session ends.
 
-Each call builds the folder afresh: a new folder is filled, then put in place of the old one, so no link of an earlier call survives. When you are done with the set, `ruya_rom_release_set()` ends it: it closes every member's fd, then removes the links and `ruya-roms/<entry-id>/`. Call it when nothing opens the set any more: your core has closed the game, and a child process that got the fds has ended. The folder belongs to the entry id, not to one set: **release the earlier set before you make the same entry again** (an emulator that loads a game anew). Else the folder holds the newer set's links, and releasing the earlier one afterwards removes them, so the newer path stops resolving.
-
-```c
-/* sample: samples/rom-reader/src/rom-reader.c */
-    err = ruya_rom_release_set(e->id, members, (size_t)n);
-```
-
-The helper removes only its own links (links to `/proc/self/fd/<n>`) and never follows a link. A file your app or a core wrote into the folder stays: the release then answers `-ENOTEMPTY`, and a later `ruya_rom_materialise_set()` moves the old folder aside, to `$XDG_RUNTIME_DIR/ruya-roms/.<entry-id>.<random>`. The helper never removes a folder moved aside: it stays until your app removes it, or the runtime folder itself goes. Do not keep saves there. When your instance ends without a release (a crash, a kill), a Flatpak sandbox's runtime folder goes with the sandbox (Flatpak's behaviour, not checked on a console here); run outside a sandbox, the folder stays until the session ends, and the next `ruya_rom_materialise_set()` of that entry replaces it.
-
-`ruya_rom_materialise_set()` refuses (`-EINVAL`) an entry id that is not 32 lowercase hex, no member or more than 128, and a member name that is empty, `.`, `..`, has a `/` or is there twice; `-EBADF` for an fd that is not open; `-ENOENT` without `XDG_RUNTIME_DIR`.
+`ruya_roms_path()` fails with `-EIO` when the folder cannot be made (no `XDG_RUNTIME_DIR`, or a `ruya-roms` in it that is not your user's alone). For a ROM from `ruya_roms_from_path()` the path is the one you gave.
 
 The rules your app keeps:
 
 - **Open the path you are given, as it is. Never canonicalise it** (`realpath`, `readlink -f`, a framework's "absolute path"): the links point into `/proc/self/fd`, and next to the real file the other members are not there, so a cue's `FILE` lines would not resolve. The sample's test shows it with members in different folders and deleted after they were opened.
-- **`/proc/self` is the opener's.** The links work for the process that holds the fds. A core in a child process must inherit them: clear close-on-exec on each fd and keep the same numbers.
-- **Keep the fds open while the set is in use.** After you close them the links point nowhere: release the set only when you are done with it.
+- **`/proc/self` is the opener's.** The links work for the process that holds the fds. A core in a child process must inherit them: clear close-on-exec on each fd (`ruya_roms_fd()`) and keep the same numbers.
+- **Keep the fds open while the set is in use.** After you close them the links point nowhere: close the ROM only when you are done with it.
 - **Members are plain names.** A descriptor that names a file in a sub-folder (`sub/track.bin`) or by an absolute path cannot resolve in the folder; the console's importer refuses such sets.
 - **Opening a link opens the member's file again**, read-only (a new open, not your fd). That works because the collection keeps its files readable (mode 0644); write nothing to them.
 
 ## Started to play a ROM
 
-*Experimental*; built in the service (RUY-1414) and in the shell's Play (RUY-1416). When the player plays a ROM game with your emulator (an app whose metainfo lists the game's system in `x-ruya-systems`, see [AppStream metadata](appstream-metadata.md), and that the player chose for that system or game; the choice holds for updates by the same maker, and a new build of an unsigned app is chosen again), the console starts your app and grants that one ROM to the instance it started, and to no other (ADR-048 A15.4, RUY-1455): the console sends its launch record once it has identified your instance's scope, which can be after your first call. Only an instance the console started holds it; a second instance of your app, or one started outside the console, holds nothing. You get no launch argument: call `org.ruyaos.Platform1.Lifecycle.Register`, then `ListRoms("held")`, and open the one entry it lists with `OpenRom` (`rom-reader`, with no argument or `--held`, reads what is held once; [`samples/chip8`](../../samples/chip8/README.md) also waits, below). The record can bind after your first call, so an empty `ListRoms("held")` is not the end: the console then sends the unicast signal `org.ruyaos.Platform1.Roms.HeldChanged` (experimental, no arguments: it tells your instance that what it holds changed). Call `ListRoms("held")` again when it comes; do not poll. The ROM is yours for that run only: when the console's run of your app ends (its run unit or your instance's scope ends first, RUY-1630), the launch ROM is taken back, even while a process of your instance is still there, and your instance gets `HeldChanged` again with `ListRoms("held")` no longer listing it (`OpenRom` of it then answers `not-allowed`); a ROM you were given otherwise (a pick, or the same ROM picked again) stays until your instance ends. Files you already opened stay readable. Set up your handler for it **before** your first `ListRoms`, so a record that binds between the two is not missed (the signal is addressed to your connection, so it reaches you with or without a bus match rule of yours; your client library still needs a handler for it, which the sample sets up with `sd_bus_match_signal`). `HeldChanged` may never come: your app was started some other way than by the console, or the launch was of your app without a ROM. The console's record has no time limit: it waits for your first call however late it comes. If the console's platform service restarts while your app runs, it holds nothing of your instance until the console sends the record again, which it does at once (RUY-1640): so after an owner change of `org.ruyaos.Platform1` call `ListRoms("held")` again: it can still read empty for a moment, and then `HeldChanged` comes when the record is back (only if your instance has called already: otherwise your next call binds it and no signal comes). So wait for the signal a bounded few seconds (the sample waits 5 s), then ask the player with `RequestRomAccess`. The sample's `door_held_wait()` in `samples/chip8/src/door.c` is exactly that: handler, first read, wait for the signal and read again, give up after the bound. Ask the player only when the read found nothing held. A held read that fails (`ListRoms` or `OpenRom` answers another status, such as `rate-limited` or `busy`, or the call gets no answer) is no such answer: the sample then says its sentence and ends, and asks nothing. In the developer mock, `org.ruyaos.Platform1Mock.Launch(app, rom_id)` is the console's launch of a scenario app with that ROM: the app holds it, and gets `HeldChanged` when it had called already; `org.ruyaos.Platform1Mock.EndLaunch(app)` is the end of that run (the launch ROM goes, `HeldChanged` again). Being the only installed emulator for a system is not enough: the player is asked first and the choice is stored. When your app already runs for the profile, the console does not start a second instance, and the running one is not granted the new ROM.
+*Experimental*; built in the service (RUY-1414) and in the shell's Play (RUY-1416). When the player plays a ROM game with your emulator (an app whose metainfo lists the game's system in `x-ruya-systems`, see [AppStream metadata](appstream-metadata.md), and that the player chose for that system or game; the choice holds for updates by the same maker, and a new build of an unsigned app is chosen again), the console starts your app and grants that one ROM to the instance it started, and to no other (ADR-048 A15.4, RUY-1455): the console sends its launch record once it has identified your instance's scope, which can be after your first call. Only an instance the console started holds it; a second instance of your app, or one started outside the console, holds nothing. You get no launch argument: call `org.ruyaos.Platform1.Lifecycle.Register`, then `ListRoms("held")`, and open the one entry it lists with `OpenRom` (`ruya_roms_started()` does all of this but the `Register`). The record can bind after your first call, so an empty `ListRoms("held")` is not the end: the console then sends the unicast signal `org.ruyaos.Platform1.Roms.HeldChanged` (experimental, no arguments: it tells your instance that what it holds changed). Call `ListRoms("held")` again when it comes; do not poll. The ROM is yours for that run only: when the console's run of your app ends (its run unit or your instance's scope ends first, RUY-1630), the launch ROM is taken back, even while a process of your instance is still there, and your instance gets `HeldChanged` again with `ListRoms("held")` no longer listing it (`OpenRom` of it then answers `not-allowed`); a ROM you were given otherwise (a pick, or the same ROM picked again) stays until your instance ends. Files you already opened stay readable. Set up your handler for it **before** your first `ListRoms`, so a record that binds between the two is not missed (the signal is addressed to your connection, so it reaches you with or without a bus match rule of yours; your client library still needs a handler for it). `HeldChanged` may never come: your app was started some other way than by the console, or the launch was of your app without a ROM. The console's record has no time limit: it waits for your first call however late it comes. If the console's platform service restarts while your app runs, it holds nothing of your instance until the console sends the record again, which it does at once (RUY-1640): so after an owner change of `org.ruyaos.Platform1` call `ListRoms("held")` again: it can still read empty for a moment, and then `HeldChanged` comes when the record is back (only if your instance has called already: otherwise your next call binds it and no signal comes). So wait for the signal 8 seconds at most, or ask the player at once with a `pick` or a `hash`, which waits those seconds [in the console](#the-wait-for-the-launch-record) and answers with the started ROM when it comes: that is what `ruya_roms_started()` and `ruya_roms_started_or_pick()` do. A held read that fails (another status, or no answer) does not say that nothing is held: do not ask the player because of it. In the developer mock, `org.ruyaos.Platform1Mock.Launch(app, rom_id)` is the console's launch of a scenario app with that ROM: the app holds it, and gets `HeldChanged` when it had called already; `org.ruyaos.Platform1Mock.EndLaunch(app)` is the end of that run (the launch ROM goes, `HeldChanged` again). Being the only installed emulator for a system is not enough: the player is asked first and the choice is stored. When your app already runs for the profile, the console does not start a second instance, and the running one is not granted the new ROM.
 
 ## The player's side, and testing
 
 The player's side is *experimental* for every scope: the card for `hash`, `system` and `all` (RUY-1738) and the shell's picker for `pick` and for a `hash` that several of the player's games match (RUY-1766). A request that needs the player's answer is asked with a card over your app, and only while your app is in front: while the player is at Home, in the Hub or in another app the request waits, still open, and the card shows when your app is in front again, within the request's 600 s (a request that is still waiting then ends as `cancelled`). Your app is **not frozen** while the card is up: it keeps running and drawing behind it, but it gets no controller input until the card closes (the card takes the keys; the Guide button still opens the Hub). One card is up at a time: while your app is in front its own oldest request shows first, so a request of an app that is not in front never holds yours; two of your own requests (a ROM request and a ROM Manager request too) show oldest first. The card offers Don't allow, Only this time and Always allow (a guest has no Always allow); Back is a cancel. For a `hash` the card names the one game that matches and nothing else; when nothing matches it says so and offers only Cancel. A `pick` shows the player's games of that system in a list (with a search above 12 games); the game picked is the answer, with no second question, and it counts only this time; with `several` the player chooses up to 256 and shares them together. A `hash` that several of the player's games match shows those games only, and the one picked counts only this time: your app is asked again the next time. Back, and the Guide button, end the picker as `cancelled`. With no game of the system the picker says so and offers only Cancel. A request also ends when your profile leaves the active seat; a stored Don't allow ends at once; a stored Always shows no card, but a `hash` first waits for the launch record ([above](#the-wait-for-the-launch-record)).
 
-Off the console, the developer mock serves the door over the collection your scenario file lists, and you answer as the player would with `ruya-platform-mock answer` ([Testing and debugging](testing-and-debugging.md#testing-the-platform-api-off-the-console)). The sample's `make test` does exactly that: the folder helper's own test first (no bus), then the reader with no service (it says so and exits 0), a pick answered "only this time" and read whole with its cover, the same instance reading what it holds, a new cover (`ruya-platform-mock deliver-cover <id>`: the token changes, `OpenRomArt` serves the cover), and another app the player says no to. A scenario entry's `art` (`{"file": ...}` or `{"text": ...}`) is its cover from the start; without one its `art` is `""` until `deliver-cover`; `deliver-cover <id> <text>` gives the new cover those bytes instead, so a test can tell the new cover from the old. `bash scripts/conformance.sh` runs the console's conformance cases for the door, a set of 128 members included.
+Off the console, the developer mock serves the door over the collection your scenario file lists, and you answer as the player would with `ruya-platform-mock answer` ([Testing and debugging](testing-and-debugging.md#testing-the-platform-api-off-the-console)). The sample's `make test` does exactly that: the reader with no service (it says so and exits 0), a pick answered "only this time" and read whole with its cover, the same instance reading what it holds (a new process of it), a new cover (`ruya-platform-mock deliver-cover <id>`: the token changes, `OpenRomArt` serves the cover), and another app the player says no to. A scenario entry's `art` (`{"file": ...}` or `{"text": ...}`) is its cover from the start; without one its `art` is `""` until `deliver-cover`; `deliver-cover <id> <text>` gives the new cover those bytes instead, so a test can tell the new cover from the old. `bash scripts/conformance.sh` runs the console's conformance cases for the door, a set of 128 members included.
 
 ## Sources
 
-Written on 2026-12-05 for RUY-1308 against: `api/dbus/org.ruyaos.Platform1.xml` (the Roms interface, its statuses and the member order) and `api/dbus/org.ruyaos.GameData1.xml` (the Entry record); `docs/specs/00-overview.md` ADR-048 A10, A11 (point 1, the probe rule; point 7 and its amendment, the member order and the helper) and A15; `services/ruya-platform/src/roms.rs`, `src/roms_dbus.rs` and `src/mock.rs` (the scenario's set order); `services/ruya-romimport/src/sets.rs` (the order the importer gives a set); `samples/rom-reader` (its `make test`, the Fedora samples job). The ROM door section of [Permissions and sandbox](permissions-and-sandbox.md) moved here (it was written on 2026-11-29 for RUY-1357, and the launch paragraph for RUY-1414). Box art (`OpenRomArt`, the privacy section, the mock's covers) was added on 2026-12-17 for RUY-1798 against `api/dbus/org.ruyaos.Platform1.xml` and `org.ruyaos.Platform1Mock.xml`, `services/ruya-platform/src/roms.rs` (`open_rom_art`), `src/mock.rs`, ADR-048 A14 point 3 as built (what a cover fetch sends) and `samples/rom-reader`; built and unit-tested on Windows. `OpenRomArt` for up to 32 entries was written on 2026-12-22 for RUY-2140 against the same files and ADR-048 A33. `max_fds` and the libraries' limits were written on 2026-12-22 for RUY-2164 against ADR-048 A34 and measurements on Fedora 44 (libdbus 1.16.2, QtDBus 6.11.3, sd-bus 259, GLib 2.88.4, zbus 5.19). The `samples/chip8` paragraph was added on 2026-12-06 for RUY-1315 against `samples/chip8` (`make test` run in the Fedora 44 WSL distribution, headless against the developer mock; the player's window, the controller and the sound were not run) and `image/rootfs/usr/share/ruyaos/systems.toml` (the `chip8` system). The release of a set, the no-argument start of rom-reader and what a failed held read does were written on 2026-12-23 for RUY-1529 and RUY-1647 against `samples/rom-reader` (its `make test-libraries` run in the Fedora 44 WSL distribution), `samples/chip8` (`make test`, the same) and `services/ruya-platform/src/roms.rs` (the refusal rule). *Games on a drive* was written on 2026-12-25 for RUY-2239 against ADR-048 A42.1, `services/ruya-platform/src/roms.rs` (its tests) and the conformance case `a-game-on-an-absent-drive-is-unavailable`; the run with a real drive (`vm-roms-check.sh drive-door`) is pending.
+Written on 2026-12-05 for RUY-1308 against: `api/dbus/org.ruyaos.Platform1.xml` (the Roms interface, its statuses and the member order) and `api/dbus/org.ruyaos.GameData1.xml` (the Entry record); `docs/specs/00-overview.md` ADR-048 A10, A11 (point 1, the probe rule; point 7 and its amendment, the member order and the helper) and A15; `services/ruya-platform/src/roms.rs`, `src/roms_dbus.rs` and `src/mock.rs` (the scenario's set order); `services/ruya-romimport/src/sets.rs` (the order the importer gives a set); `samples/rom-reader` (its `make test`, the Fedora samples job). The ROM door section of [Permissions and sandbox](permissions-and-sandbox.md) moved here (it was written on 2026-11-29 for RUY-1357, and the launch paragraph for RUY-1414). Box art (`OpenRomArt`, the privacy section, the mock's covers) was added on 2026-12-17 for RUY-1798 against `api/dbus/org.ruyaos.Platform1.xml` and `org.ruyaos.Platform1Mock.xml`, `services/ruya-platform/src/roms.rs` (`open_rom_art`), `src/mock.rs`, ADR-048 A14 point 3 as built (what a cover fetch sends) and `samples/rom-reader`; built and unit-tested on Windows. `OpenRomArt` for up to 32 entries was written on 2026-12-22 for RUY-2140 against the same files and ADR-048 A33. `max_fds` and the libraries' limits were written on 2026-12-22 for RUY-2164 against ADR-048 A34 and measurements on Fedora 44 (libdbus 1.16.2, QtDBus 6.11.3, sd-bus 259, GLib 2.88.4, zbus 5.19). The `samples/chip8` paragraph was added on 2026-12-06 for RUY-1315 against `samples/chip8` (`make test` run in the Fedora 44 WSL distribution, headless against the developer mock; the player's window, the controller and the sound were not run) and `image/rootfs/usr/share/ruyaos/systems.toml` (the `chip8` system). The release of a set, the no-argument start of rom-reader and what a failed held read does were written on 2026-12-23 for RUY-1529 and RUY-1647 against `samples/rom-reader` (its `make test-libraries` run in the Fedora 44 WSL distribution), `samples/chip8` (`make test`, the same) and `services/ruya-platform/src/roms.rs` (the refusal rule). *Games on a drive* was written on 2026-12-25 for RUY-2239 against ADR-048 A42.1, `services/ruya-platform/src/roms.rs` (its tests) and the conformance case `a-game-on-an-absent-drive-is-unavailable`; the run with a real drive (`vm-roms-check.sh drive-door`) is pending. The quick start, the error table and what `ruya-roms` does in the other sections were written on 2026-12-28 for RUY-2458 against `sdk/ruya-roms.c`, `sdk/ruya-bus.c` and their tests (`make -C sdk test` on Fedora 44 and Ubuntu 24.04, the path test on Windows too) and both samples' `make test` against the developer mock; on a console it has not run yet (`vm-platform-check.sh rom-reader` and `chip8` pending).

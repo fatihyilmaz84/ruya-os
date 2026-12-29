@@ -7,7 +7,8 @@
 #     whole runner.json (format, family and kind) api/play/runner.schema.json (RUY-898);
 #   - a fenced `c` block whose first line is `/* sample: <repo path> */` (a `qml` block:
 #     `// sample: <repo path>`; a `python`, `sh` or `bash` block: `# sample: <repo path>`) is the sample's code: each of its lines must be in that file,
-#     in order (a line that is only `...` or `/* ... */` is a gap);
+#     in order (a line that is only `...` or `/* ... */` is a gap); a `c` block `/* sample: <repo path> (whole) */` is
+#     the whole file but for the comments and defines above its first #include, so it compiles when it is pasted;
 #   - a sample Flatpak manifest (samples/<name>/*.json) with an org.ruyaos.* add-extensions entry must match
 #     the image (RUY-36): the runner point and branch of services/ruya-play/src/service/commit.rs
 #     (subdirectories, no-autodownload), and an id <point>.<Name> needs a folder image/play/runners/<Name>;
@@ -310,12 +311,23 @@ foreach ($f in $files) {
 # in order (a line that is only `...` or `/* ... */` is a gap). Returns the finding, or $null.
 function Test-SampleBlock($b) {
     $first = ($b.body | Where-Object { $_.Trim() } | Select-Object -First 1)
-    $re = if ($b.lang -eq 'c') { '^\s*/\*\s*sample:\s*(\S+)\s*\*/\s*$' } elseif ($b.lang -eq 'qml') { '^\s*//\s*sample:\s*(\S+)\s*$' } else { '^\s*#\s*sample:\s*(\S+)\s*$' }
+    $re = if ($b.lang -eq 'c') { '^\s*/\*\s*sample:\s*(\S+)(\s+\(whole\))?\s*\*/\s*$' } elseif ($b.lang -eq 'qml') { '^\s*//\s*sample:\s*(\S+)\s*$' } else { '^\s*#\s*sample:\s*(\S+)\s*$' }
     if ($first -notmatch $re) { return $null }
     $rel = $Matches[1]
+    $whole = [bool]$Matches[2]
     $src = Join-Path $Repo $rel
     if (-not (Test-Path $src)) { return "sample file $rel does not exist" }
     $srcLines = @([IO.File]::ReadAllText($src, $Utf8) -split "`r?`n" | ForEach-Object { $_.TrimEnd() })
+    if ($whole) {
+        $code = @($srcLines | Where-Object { $_ })
+        $start = 0
+        while ($start -lt $code.Count -and $code[$start] -notmatch '^#include') { $start++ }
+        $here = @($b.body | Where-Object { $_.Trim() } | Select-Object -Skip 1 | ForEach-Object { $_.TrimEnd() })
+        for ($k = 0; $k -lt [Math]::Max($here.Count, $code.Count - $start); $k++) {
+            if ($here[$k] -cne $code[$start + $k]) { return "is not the whole of $rel from its first #include on: '$($here[$k])' where the file has '$($code[$start + $k])'" }
+        }
+        return $null
+    }
     $pos = 0
     foreach ($l in ($b.body | Select-Object -Skip 1)) {
         $t = $l.TrimEnd()
