@@ -104,9 +104,29 @@ FocusScope {
     readonly property real keySize: 120         // token-ok: component-local, 04 PIN pad
     readonly property real keySpacing: 20       // token-ok: component-local, 04 PIN pad
 
-    // The message's room, in pixels and never fitted: two lines of its text in a plate, always reserved.
+    // The message's room, in pixels and never fitted: one line of its text, always reserved, so at the default safe area
+    // the keys at a large UI size stay at least as large as at 100 % (04 §5.15). Two lines only where the window is too
+    // narrow for the longest sentence the pad words in this language: the window and the language decide, never the
+    // message that is up, so no key moves. The plate's `spaceXxs` above and below lies in the column's gaps.
+    readonly property real titleCap: width * (1 - 2 * Theme.safeArea)      // the title's and the message's widest
+    readonly property real messageChrome: (3 * Theme.spaceS + messageGlyph) * u     // the plate around the sentence
     readonly property real messageLine: Math.round(Theme.typeCaption * Theme.lineFactor * u)
-    readonly property real messageRoom: 2 * (messageLine + Theme.spaceXxs * u)
+    readonly property int messageLines: {
+        const size = messageMetrics.font.pixelSize      // read: advanceWidth() alone would not be evaluated again
+        const sentences = ["wrong-pin", "pin-required", "unknown-profile", "not-allowed", "failed"]     // all a PIN try answers
+            .map(status => ProfileStatus.describe(status, 9, 0))
+        sentences.push(lockoutText(999), qsTr("PINs don't match"), qsTr("Could not sign in (%1).").arg("failed"))
+        return size > 0 && sentences.some(s => messageMetrics.advanceWidth(s) > titleCap - messageChrome) ? 2 : 1
+    }
+    readonly property real messageRoom: messageLines * messageLine
+
+    function lockoutText(secs) {
+        return qsTr("Too many attempts. Try again in %1 s.").arg(secs)
+    }
+    FontMetrics {
+        id: messageMetrics
+        font.pixelSize: Theme.typeCaption * pad.u
+    }
 
     // The pad's height at `u` without that room, from the same numbers it is drawn with; `du` is `u` times what makes
     // the whole fit. `keysHeight` is the drawn height of the keys step.
@@ -507,7 +527,6 @@ FocusScope {
         // inside it), so the instruction stays whatever the language puts after the name ("%1 için PIN
         // girin"): `frameMetrics` measures the sentence around an empty name and `nameMetrics` fits the name
         // into what is left. A Turkish sentence puts no suffix on "%1". The accessible name is the whole title.
-        readonly property real titleCap: pad.width * (1 - 2 * Theme.safeArea)
         function titled(name) { return pad.titleSentence.replace("%1", () => name) }   // an empty name too: never a bare "%1"
 
         TextMetrics {
@@ -519,7 +538,7 @@ FocusScope {
             id: nameMetrics
             font: pinTitle.font
             elide: Text.ElideRight
-            elideWidth: Math.max(0, content.titleCap - frameMetrics.advanceWidth)
+            elideWidth: Math.max(0, pad.titleCap - frameMetrics.advanceWidth)
             text: pad.titleName
         }
 
@@ -552,7 +571,7 @@ FocusScope {
             id: pinTitle
             objectName: "pinTitle"
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(implicitWidth, content.titleCap)
+            width: Math.min(implicitWidth, pad.titleCap)
             height: titleProbe.implicitHeight * pad.fit
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight          // a prompt from a caller, which has no name to cut
@@ -660,20 +679,20 @@ FocusScope {
                 Text {
                     id: pinMessage
                     objectName: "pinMessage"
-                    readonly property real room: content.titleCap - x - messagePlate.inset
+                    readonly property real room: pad.titleCap - x - messagePlate.inset
                     x: messagePlate.inset + (pad.messageGlyph + Theme.spaceS) * pad.u
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(Math.ceil(implicitWidth), room)
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    maximumLineCount: 2
+                    maximumLineCount: pad.messageLines
                     elide: Text.ElideRight
                     lineHeight: pad.messageLine
                     lineHeightMode: Text.FixedHeight
                     verticalAlignment: Text.AlignVCenter
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
-                    text: pad.locked ? qsTr("Too many attempts. Try again in %1 s.").arg(pad.lockSecs) : pad.message
+                    text: pad.locked ? pad.lockoutText(pad.lockSecs) : pad.message
                     color: Theme.text
                     font.pixelSize: Theme.typeCaption * pad.u
                 }

@@ -186,7 +186,7 @@ Item {
             compare(keys.mapToItem(tc.pad, 0, 0).y, y0)
             const line = findChild(tc.pad, "pinMessageLine")
             const dots = findChild(tc.pad, "pinDots")
-            verify(line.height >= 36 * tc.pad.u - 0.5, "the line is 36 u while empty")
+            fuzzyCompare(line.height, Math.round(Theme.typeCaption * Theme.lineFactor * tc.pad.u), 0.5, "one line while empty")
             // The Column really leaves the room: the keys start a whole line below the dots (a bare Text
             // left at y 0 by the Column took no room while empty).
             verify(keys.y >= dots.y + dots.height + line.height, "the keys sit below the empty line: " + keys.y + " vs " + dots.y + "/" + line.height)
@@ -280,7 +280,8 @@ Item {
             const message = findChild(screen.pad, "pinMessage")
             tryCompare(message, "lineCount", 2)
             const plate = findChild(screen.pad, "pinMessagePlate")
-            verify(plate.height <= plate.parent.height, "inside its room: " + plate.height + " of " + plate.parent.height)
+            verify(plate.height <= plate.parent.height + 2 * Theme.spaceXxs * screen.pad.u + 0.5,
+                   "its lines inside the room: " + plate.height + " of " + plate.parent.height)
             compare(keys.mapToItem(screen, 0, 0).y, before)
         }
 
