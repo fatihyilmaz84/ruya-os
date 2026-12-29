@@ -314,6 +314,26 @@ Item {
             compare(target(xbox, row.item, "r1"), "north")
         }
 
+        // The profile goes with the first change, and the second one, which waits, stores it again.
+        function test_applies_to_there_and_back_at_once() {
+            given(racer, "own", "device:" + ds, { mappings: [to("l1", "west")] })
+            enter(ds, racer)
+            Input.mockHoldSaves(true)
+            GameControls.setAppliesTo("all")
+            tryCompare(GameControls, "phase", "save")
+            GameControls.setAppliesTo("device:" + ds)
+            GameControls.setTarget("r1", "north")
+            Input.mockHoldSaves(false)
+            settled()
+            compare(GameControls.appliesValue, "device:" + ds)
+            compare(target(ds, racer, "l1"), "west")
+            compare(target(ds, racer, "r1"), "north")
+            compare(target(xbox, racer, "l1"), "west", "the wide one stays")
+            compare(target(xbox, racer, "r1"), "r1")
+            compare(stored(racer).filter(r => r.assigned).length, 2)
+            compare(stored(racer).length, 2)
+        }
+
         function test_a_refused_removal_is_tried_with_the_next_edit() {
             given(racer, "own", "device:" + ds, { mappings: [to("l1", "west")] })
             enter(ds, racer)

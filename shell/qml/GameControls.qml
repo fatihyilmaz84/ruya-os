@@ -766,12 +766,12 @@ QtObject {
     }
 
     // A game's profiles in no slot go: 256 fit, and their ids say nothing. All games' keep theirs. A
-    // refusal is no failure of the change: the profile is there for the next one's sweep. `tried`: this one's.
+    // refusal is no failure of the change: the profile is there for the next one's sweep. `tried`: this one's. A
+    // waiting change of a profile that goes here stores it again whole.
     function sweepNext(tried) {
         const level = inFlight.item
         const spare = level === "" ? undefined
-            : profiles.find(r => isOf(r, level) && r.assigned !== true && !tried.includes(r.id)
-                                 && !queue.some(q => q.doc.id === r.id))
+            : profiles.find(r => isOf(r, level) && r.assigned !== true && !tried.includes(r.id))
         if (!spare) {
             done()
             return
