@@ -190,7 +190,7 @@ private:
     // What AddLocation answers, "ok" also for a drive that is a location already.
     QString addStatus(const QString &volume, const QString &owner) const;
     void announceLocations();
-    void announceEntries();
+    void announceEntries(const QStringList &removed = {}, const QStringList &changed = {});
     // A location's name: its drive's label.
     QString nameOf(const DriveLocation &location) const;
     // What the old owner of the name leaves behind: no scan, and its running job interrupted.

@@ -300,7 +300,8 @@ void DBusLibraryBackend::listImageApps()
         // Not "ok": nothing new is known, and what is known stays.
         if (!ok || out.at(0).toString() != QLatin1String("ok"))
             return;
-        QStringList apps;
+        QStringList all;
+        QStringList image;
         const auto rows = out.at(1).value<QDBusArgument>(); // a(ssss): id, installation, commit, maker
         rows.beginArray();
         while (!rows.atEnd()) {
@@ -308,11 +309,12 @@ void DBusLibraryBackend::listImageApps()
             rows.beginStructure();
             rows >> id >> installation >> commit >> maker;
             rows.endStructure();
+            all.append(id);
             if (installation == QLatin1String("image"))
-                apps.append(id);
+                image.append(id);
         }
         rows.endArray();
-        deliverImageApps(request, apps);
+        deliverInstalledApps(request, all, image);
     });
 }
 

@@ -53,6 +53,7 @@ Library::Library(std::unique_ptr<LibraryBackend> backend, QObject *parent)
         m_imageApps = appIds;
         findConsoleApps();
     });
+    connect(m_backend.get(), &LibraryBackend::installedAppsListed, this, &Library::installedAppsListed);
     // The choice answers are the signed-in profile's: one asked for (or changed for) a profile that is not
     // in front any more is dropped, as NotificationCentre drops another profile's list.
     connect(m_backend.get(), &LibraryBackend::runnerChoiceAnswered, this,

@@ -480,7 +480,7 @@ void MockGameDataBackend::deleteEntries(quint64 call, const QStringList &ids)
             }
         }
         if (!removed.isEmpty())
-            announceEntries();
+            announceEntries(removed);
     }
     later([this, call, status, removed] { emit deleteFinished(call, status, removed); });
 }
@@ -1069,7 +1069,7 @@ void MockGameDataBackend::nextStep()
         m_placed += step.placed;
         job->record = step.record;
         if (!step.placed.isEmpty())
-            announceEntries();
+            announceEntries({}, step.placed);
     }
     emit jobChanged(GameDataJob(*job));
     if (!m_holdJob && !m_steps.isEmpty())
@@ -1241,9 +1241,9 @@ void MockGameDataBackend::announceLocations()
     QTimer::singleShot(0, this, [this] { emit locationsChanged(); });
 }
 
-void MockGameDataBackend::announceEntries()
+void MockGameDataBackend::announceEntries(const QStringList &removed, const QStringList &changed)
 {
-    QTimer::singleShot(0, this, [this] { emit entriesChanged(); });
+    QTimer::singleShot(0, this, [this, removed, changed] { heardEntriesChanged({}, removed, changed, {}); });
 }
 
 QString MockGameDataBackend::nameOf(const DriveLocation &location) const
@@ -1378,15 +1378,18 @@ void MockGameDataBackend::removeLocation(quint64 call, const QString &location)
                                          [&location](const DriveLocation &l) { return l.id == location; });
             // Its games leave the list with it, and stay on the drive.
             QList<QVariantMap> &left = m_left[it->volume];
-            m_records.removeIf([this, &location, &left](const QVariantMap &record) {
+            QStringList removed;
+            m_records.removeIf([this, &location, &left, &removed](const QVariantMap &record) {
                 const bool isThere = placeOf(record.value(QStringLiteral("id")).toString()) == location;
-                if (isThere)
+                if (isThere) {
                     left.append(record);
+                    removed.append(record.value(QStringLiteral("id")).toString());
+                }
                 return isThere;
             });
             m_locations.erase(it);
             m_places.removeIf([&location](const auto &at) { return at.value() == location; });
-            announceEntries();
+            announceEntries(removed);
             announceLocations();
         }
     }
