@@ -11707,7 +11707,7 @@ sys.exit(0 if need["system"] == "chip8" and got == [(hashlib.sha1(rom).hexdigest
 grep -q '"--rom"' "$here/../samples/hello-recomp/package/play.json" && grep -q 'printf("ROM %s: %zu bytes\\n"' "$here/../samples/chip8/src/main.c" \
     && grep -q '"no system bus: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" \
     && grep -q '"no Platform service: running without lifecycle events\\n"' "$here/../samples/chip8/src/main.c" && grep -q '"--pick"' "$here/../samples/chip8/src/main.c" \
-    && grep -qF '"%08x%024x", (unsigned)chip8_crc32(rom->bytes, rom->len), 0u)' "$here/../samples/chip8/src/main.c" \
+    && grep -qF '"%08x%024x", (unsigned)chip8_crc32(rom->bytes, len), 0u)' "$here/../samples/chip8/src/main.c" \
     && pass "rom-door reads the lines samples/chip8 prints (ROM, no system bus, no Platform service) and starts it with options it has" || fail "rom-door and samples/chip8 disagree on an option or a line"
 # The line the check wants is the one the trust crate grants for requires.rom (its golden file), and the parse keeps it.
 line="$(sed -n "s/^ROM_DOOR_LINE='\(.*\)'$/\1/p" "$here/vm-play-check.sh")"
