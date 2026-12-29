@@ -267,6 +267,14 @@ pub trait X11Os {
     fn read_instance_id(&mut self, max: usize) -> io::Result<Vec<u8>>;
     /// Waits for the child to end (it is reaped then).
     fn wait_child(&mut self, pid: u32) -> io::Result<End>;
+    /// From now on a SIGTERM to app-run is noted (`stop_age`) and does not end it. A child started
+    /// later has the default action again (a handler does not survive an exec).
+    fn hold_stop(&mut self);
+    /// How long ago the first SIGTERM came since `hold_stop`; `None`: none did.
+    fn stop_age(&self) -> Option<Duration>;
+    /// Has a scope of the app `app_id` in our user manager a process
+    /// (`ruya_flatpak::scope::is_app_scope`: its children's scopes too, they use our server)?
+    fn app_lives(&self, app_id: &str) -> bool;
     /// Sends `message` as one datagram to the service manager's notify socket (`NOTIFY_SOCKET`: a
     /// path, or an abstract name after `@`).
     fn notify_manager(&mut self, socket: &str, message: &str) -> io::Result<()>;
@@ -613,6 +621,8 @@ pub use linux::LinuxOs;
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{End, FileId, X11Os};
+    use crate::steam_probe::own_app_slice;
+    use ruya_flatpak::scope::is_app_scope;
     use std::collections::HashMap;
     use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
     use std::io::{self, Read, Write};
@@ -622,9 +632,51 @@ mod linux {
     use std::os::unix::io::AsRawFd;
     use std::os::unix::net::{SocketAddr, UnixDatagram};
     use std::os::unix::process::{CommandExt, ExitStatusExt};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::{Child, Command, ExitStatus, Stdio};
+    use std::sync::atomic::{AtomicI64, Ordering};
     use std::time::{Duration, Instant};
+
+    /// When the first SIGTERM came, on the monotonic clock in milliseconds; 0: none did.
+    static STOPPED_AT: AtomicI64 = AtomicI64::new(0);
+
+    fn monotonic_ms() -> i64 {
+        // SAFETY: an all-zero timespec is a valid one.
+        let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: clock_gettime(2) writes only `now`; it is async-signal-safe.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+        now.tv_sec * 1000 + now.tv_nsec / 1_000_000
+    }
+
+    extern "C" fn note_stop(_signal: libc::c_int) {
+        let _ =
+            STOPPED_AT.compare_exchange(0, monotonic_ms(), Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// `X11Os::app_lives` in the user manager's `slice` folder. A scope that cannot be read counts
+    /// as gone when it is not there, and as alive otherwise (the caller's wait is bounded).
+    fn app_lives_in(slice: &Path, app_id: &str) -> bool {
+        let Ok(entries) = std::fs::read_dir(slice) else {
+            return false;
+        };
+        entries
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|name| is_app_scope(app_id, name))
+            })
+            .any(|e| {
+                match std::fs::read_to_string(e.path().join("cgroup.events")) {
+                    Ok(events) => events.lines().any(|line| line == "populated 1"),
+                    // ENODEV: the cgroup went between the open and the read.
+                    Err(err) => {
+                        err.kind() != io::ErrorKind::NotFound
+                            && err.raw_os_error() != Some(libc::ENODEV)
+                    }
+                }
+            })
+    }
 
     #[derive(Default)]
     pub struct LinuxOs {
@@ -868,6 +920,27 @@ mod linux {
             };
             Ok(end_of(child.wait()?))
         }
+        fn hold_stop(&mut self) {
+            // SAFETY: the zeroed sigaction is a valid one (no flags, an empty mask); the handler
+            // reads a clock and stores to an atomic, both async-signal-safe.
+            unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = note_stop as extern "C" fn(libc::c_int) as libc::sighandler_t;
+                action.sa_flags = libc::SA_RESTART;
+                libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
+            }
+        }
+        fn stop_age(&self) -> Option<Duration> {
+            let at = STOPPED_AT.load(Ordering::Relaxed);
+            (at != 0).then(|| {
+                Duration::from_millis(u64::try_from(monotonic_ms() - at).unwrap_or_default())
+            })
+        }
+        fn app_lives(&self, app_id: &str) -> bool {
+            own_app_slice().is_some_and(|slice| {
+                app_lives_in(&PathBuf::from(format!("/sys/fs/cgroup{slice}")), app_id)
+            })
+        }
         fn notify_manager(&mut self, socket: &str, message: &str) -> io::Result<()> {
             manager_socket(socket)?.send(message.as_bytes())?;
             Ok(())
@@ -1052,6 +1125,49 @@ mod linux {
                 .expect("spawn");
             assert_eq!(os.read_instance_id(22).expect("read"), b"42");
             os.wait_child(pid).expect("wait");
+        }
+
+        #[test]
+        fn a_held_stop_is_noted_and_does_not_reach_a_child() {
+            let mut os = LinuxOs::default();
+            assert_eq!(os.stop_age(), None);
+            os.hold_stop();
+            // SAFETY: the handler `hold_stop` set only stores to an atomic.
+            unsafe { libc::raise(libc::SIGTERM) };
+            assert!(os
+                .stop_age()
+                .is_some_and(|age| age < Duration::from_secs(60)));
+            let pid = os
+                .spawn_app(&sh("kill -TERM $$; exit 0"), &[])
+                .expect("spawn");
+            assert_eq!(
+                os.wait_child(pid).expect("wait"),
+                End::Signal(libc::SIGTERM)
+            );
+        }
+
+        #[test]
+        fn an_app_lives_while_one_of_its_own_scopes_has_a_process() {
+            let slice = tempfile::tempdir().expect("tempdir");
+            let scope = |name: &str, events: &str| {
+                let dir = slice.path().join(name);
+                std::fs::create_dir_all(&dir).expect("scope");
+                std::fs::write(dir.join("cgroup.events"), events).expect("events");
+            };
+            let lives = || app_lives_in(slice.path(), "org.x.App");
+            assert!(!lives(), "no scope");
+            scope("app-flatpak-org.x.App-1.scope", "populated 0\nfrozen 0\n");
+            scope("app-flatpak-org.x.Apple-2.scope", "populated 1\nfrozen 0\n");
+            scope(
+                "ruya-app-ruya-p1-org.x.App.service",
+                "populated 1\nfrozen 0\n",
+            );
+            assert!(
+                !lives(),
+                "its scope is empty, the others are not its scopes"
+            );
+            scope("app-flatpak-org.x.App-3.scope", "populated 1\nfrozen 0\n");
+            assert!(lives(), "a second scope of the app (a portal's child)");
         }
 
         #[test]

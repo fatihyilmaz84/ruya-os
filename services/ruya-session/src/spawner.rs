@@ -1803,7 +1803,9 @@ pub fn launch_command_in(
         "--property=TimeoutStartSec={}",
         crate::app_run::START_TIMEOUT_SECS
     ));
-    args.push("--property=KillMode=control-group".to_owned());
+    // A stop's SIGTERM is for app-run alone: it ends the app's X server after the app (RUY-2491,
+    // `app_run`). The app is in its scope, which is stopped with the unit.
+    args.push("--property=KillMode=mixed".to_owned());
     args.push(format!("--machine={user}@.host"));
     args.push(format!("--unit={}", unit_name(user, app_id)));
     args.push(format!("--description={}", unit_description(item)));
@@ -2784,7 +2786,7 @@ mod tests {
                 "--property=Type=notify",
                 "--property=NotifyAccess=main",
                 "--property=TimeoutStartSec=90",
-                "--property=KillMode=control-group",
+                "--property=KillMode=mixed",
                 "--machine=ruya-p1@.host",
                 "--unit=ruya-app-ruya-p1-org.ruyaos.Racer.service",
                 "--description=ruya-item flatpak:org.ruyaos.Racer",
@@ -2939,7 +2941,7 @@ mod tests {
                 "--property=Type=notify",
                 "--property=NotifyAccess=main",
                 "--property=TimeoutStartSec=90",
-                "--property=KillMode=control-group",
+                "--property=KillMode=mixed",
                 "--machine=ruya-p1@.host",
                 "--unit=ruya-app-ruya-p1-io.github.divVerent.aaaaxy.service",
                 "--description=ruya-item flatpak:io.github.divVerent.aaaaxy",

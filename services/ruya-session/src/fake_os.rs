@@ -107,6 +107,16 @@ pub(crate) struct Fake {
     pub(crate) barrier_times_out: bool,
     /// The barrier cannot be sent.
     pub(crate) barrier_fails: bool,
+    /// The SIGTERM comes to app-run while it waits for the run (which dies of its own).
+    pub(crate) stop_in_run: bool,
+    /// app-run notes a SIGTERM (`hold_stop`) instead of ending on it.
+    pub(crate) holds_stop: bool,
+    /// The time since that SIGTERM; `sleep` moves it.
+    pub(crate) stop_age: Option<Duration>,
+    /// The app in its scope ends this long after the SIGTERM; `None`: with the run.
+    pub(crate) app_lives_for: Option<Duration>,
+    /// `stop_age` when the satellite was stopped.
+    pub(crate) age_at_server_stop: Option<Duration>,
     /// The app app-run runs (its X server's instance directory is named by it).
     pub(crate) app: &'static str,
 }
@@ -253,6 +263,7 @@ impl X11Os for Fake {
     }
     fn stop_child(&mut self, pid: u32, _grace: Duration) {
         if self.procs.remove(&pid).is_some() {
+            self.age_at_server_stop = self.stop_age;
             self.log.push(format!("stop {pid}"));
         }
         // Xwayland ends with its satellite (EOF on its Wayland connection), without removing
@@ -323,8 +334,23 @@ impl X11Os for Fake {
         }
         self.procs.remove(&pid);
         self.app_ended = true;
+        if self.stop_in_run {
+            assert!(self.holds_stop, "the SIGTERM ends app-run");
+            self.stop_age = Some(Duration::ZERO);
+        }
         self.app_end
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+    }
+    fn hold_stop(&mut self) {
+        self.log.push("hold stop".to_owned());
+        self.holds_stop = true;
+    }
+    fn stop_age(&self) -> Option<Duration> {
+        self.stop_age
+    }
+    fn app_lives(&self, app_id: &str) -> bool {
+        assert_eq!(app_id, self.app);
+        self.app_lives_for > self.stop_age
     }
     fn notify_manager(&mut self, socket: &str, message: &str) -> io::Result<()> {
         self.log.push(format!("notify {socket}"));
@@ -390,7 +416,11 @@ impl X11Os for Fake {
         self.log.push(format!("signal {pid} {hard}"));
         self.procs.remove(&pid);
     }
-    fn sleep(&mut self, _d: Duration) {}
+    fn sleep(&mut self, d: Duration) {
+        if let Some(age) = &mut self.stop_age {
+            *age += d;
+        }
+    }
     fn log(&mut self, line: &str) {
         self.log.push(format!("log {line}"));
     }
