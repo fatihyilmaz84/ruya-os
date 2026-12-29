@@ -31,7 +31,7 @@ A save game or a save state in ten lines of C, with two files to copy into your 
 
 Before your game saves by itself, see [Do not save over what you could not load](#do-not-save-over-what-you-could-not-load).
 
-A power cut in the middle of a write leaves the old save. [Save slots](#save-slots-with-ruya-saves-experimental) has the rest: states, pictures, the list for your load screen, the errors.
+For C#, in Unity or Godot, see [Engines](engines.md). A power cut in the middle of a write leaves the old save. [Save slots](#save-slots-with-ruya-saves-experimental) has the rest: states, pictures, the list for your load screen, the errors.
 
 This page is where your game writes things, and what the console does with them. The short version: **use the XDG directories, save atomically, save and exit within 5 s of `SIGTERM` (Stop sends `SIGTERM`; the service sends `SIGKILL` after up to 30 s; the player can Force quit from 5 s on, a console choice that may change), keep rebuildable stuff out of the saves.** Games that do this get safe updates and a clean uninstall, and later older versions and backup. Games that do not are still handled safely (see "If your app does not follow this").
 

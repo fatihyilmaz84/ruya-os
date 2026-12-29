@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: CC0-1.0
+// The test of Ruya.cs, a plain program; tests/run.sh says how each part is started.
+//   layout <file>   the structs, constants and error numbers against what the C compiler says (check.py)
+//   absent          no usable libruya.so: every way in answers NotOnRuyaOS
+//   old, old-rom    a libruya.so that lacks the calls after the first (tests/stub.c): every other call
+//   saves           against the real library; XDG_DATA_HOME is an empty folder
+//   roms <mock>     against the developer mock on a private bus
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Ruya;
+using Path = System.IO.Path;
+
+static class Program
+{
+    static int Main(string[] args)
+    {
+        switch (args[0])
+        {
+            case "layout": Layout(args[1]); break;
+            case "absent": Absent(); break;
+            case "old": Old(); break;
+            case "old-rom": OldRom(); break;
+            case "saves": SavesTest(); break;
+            case "roms": RomsTest(args[1]); break;
+            default: throw new ArgumentException(args[0]);
+        }
+        Console.WriteLine($"ruya-csharp {args[0]}: ok");
+        return 0;
+    }
+
+    static void Check(bool ok, [CallerLineNumber] int line = 0, [CallerArgumentExpression("ok")] string what = null)
+    {
+        if (!ok)
+            throw new Exception($"line {line}: {what}");
+    }
+
+    static void Is<T>(T got, T want, [CallerLineNumber] int line = 0, [CallerArgumentExpression("got")] string what = null)
+    {
+        if (!EqualityComparer<T>.Default.Equals(got, want))
+            throw new Exception($"line {line}: {what} is {got}, not {want}");
+    }
+
+    static void Throws<T>(Action call, [CallerLineNumber] int line = 0) where T : Exception
+    {
+        try
+        {
+            call();
+        }
+        catch (T)
+        {
+            return;
+        }
+        throw new Exception($"line {line}: no {typeof(T).Name}");
+    }
+
+    // ---- Layout.
+
+    static void Layout(string file)
+    {
+        var structs = new[]
+        {
+            typeof(Native.ruya_saves_options), typeof(Native.ruya_save_info), typeof(Native.ruya_save_item),
+            typeof(Native.ruya_rom_info),
+        }.ToDictionary(t => t.Name);
+        var fields = structs.Keys.ToDictionary(n => n, n => 0);
+        var errors = new Dictionary<string, RuyaResult>
+        {
+            ["EPERM"] = RuyaResult.NotAnApp, ["ENOENT"] = RuyaResult.NotFound, ["EIO"] = RuyaResult.Io,
+            ["ENOMEM"] = RuyaResult.NoMemory, ["EACCES"] = RuyaResult.NotAllowed, ["EBUSY"] = RuyaResult.Busy,
+            ["ENODEV"] = RuyaResult.Unavailable, ["EISDIR"] = RuyaResult.IsFolder, ["EINVAL"] = RuyaResult.Invalid,
+            ["EMFILE"] = RuyaResult.TooManyFiles, ["EFBIG"] = RuyaResult.TooBig, ["ENOSPC"] = RuyaResult.NoSpace,
+            ["ENOSYS"] = RuyaResult.NotOnRuyaOS, ["EBADMSG"] = RuyaResult.Damaged,
+            ["ENOTSUP"] = RuyaResult.Unsupported, ["ECANCELED"] = RuyaResult.Canceled,
+        };
+        var constants = new Dictionary<string, long>
+        {
+            ["RUYA_SAVE_MAX_BYTES"] = Saves.MaxSaveBytes, ["RUYA_STATE_MAX_BYTES"] = Saves.MaxStateBytes,
+            ["RUYA_PICTURE_MAX_BYTES"] = Saves.MaxPictureBytes, ["RUYA_SAVES_MAX_SLOTS"] = Saves.MaxSlots,
+            ["RUYA_ROMS_MAX_SHA1S"] = Roms.MaxSha1s, ["RUYA_ROMS_MAX_MEMBERS"] = Roms.MaxMembers,
+            ["RUYA_SAVE"] = (long)SaveKind.Save, ["RUYA_STATE"] = (long)SaveKind.State,
+        };
+        var seenStructs = new HashSet<string>();
+        int seenErrors = 0, seenConstants = 0;
+        foreach (var line in File.ReadAllLines(file))
+        {
+            var word = line.Split(' ');
+            switch (word[0])
+            {
+                case "struct":
+                    Check(structs.ContainsKey(word[1]));
+                    Is($"{word[1]} {Marshal.SizeOf(structs[word[1]])}", $"{word[1]} {word[2]}");
+                    seenStructs.Add(word[1]);
+                    break;
+                case "field":
+                    Check(structs[word[1]].GetField(word[2]) != null, what: line);
+                    Is($"{word[1]}.{word[2]} {Marshal.OffsetOf(structs[word[1]], word[2])}",
+                       $"{word[1]}.{word[2]} {word[3]}");
+                    Is($"{word[2]} {Marshal.SizeOf(Field(structs[word[1]], word[2]))}", $"{word[2]} {word[4]}");
+                    fields[word[1]]++;
+                    break;
+                case "errno":
+                    Is($"{word[1]} {-(int)errors[word[1]]}", $"{word[1]} {word[2]}");
+                    seenErrors++;
+                    break;
+                case "const":
+                    Is($"{word[1]} {constants[word[1]]}", $"{word[1]} {word[2]}");
+                    seenConstants++;
+                    break;
+                case "again":
+                    Is(Native.Again, -int.Parse(word[1]));
+                    break;
+                default:
+                    throw new Exception(line);
+            }
+        }
+        Is(seenStructs.Count, structs.Count);
+        foreach (var s in structs)
+            Is($"{s.Key} {fields[s.Key]}", $"{s.Key} {s.Value.GetFields().Length}");
+        Is(seenErrors, errors.Count);
+        Is(seenConstants, constants.Count);
+        // Every named error was compared.
+        Is(errors.Values.Distinct().Count(), Enum.GetValues(typeof(RuyaResult)).Cast<int>().Count(v => v < 0));
+    }
+
+    static Type Field(Type type, string name)
+    {
+        return type.GetField(name).FieldType;
+    }
+
+    // ---- Without the library.
+
+    static void Absent()
+    {
+        Is(Saves.Open(null, out var saves), RuyaResult.NotOnRuyaOS);
+        Check(saves == null);
+        Is(Saves.OpenRom(new string('a', 40), "nes", out saves), RuyaResult.NotOnRuyaOS);
+        Check(saves == null);
+        var asks = new (string, Func<(RuyaResult, RomAsk)>)[]
+        {
+            ("started", () => (Roms.Started(null, out var a), a)),
+            ("started or pick", () => (Roms.StartedOrPick("nes", out var a), a)),
+            ("pick", () => (Roms.Pick("nes", out var a), a)),
+            ("hash", () => (Roms.Hash("nes", new[] { new string('a', 40) }, out var a), a)),
+            ("list", () => (Roms.List(null, false, out var a), a)),
+            ("open", () => (Roms.Open(new RomInfo { Id = new string('a', 32) }, out var a), a)),
+            ("from path", () => (Roms.FromPath("game.nes", out var a), a)),
+        };
+        foreach (var (name, ask) in asks)
+        {
+            var (result, asked) = ask();
+            Check(result == RuyaResult.NotOnRuyaOS && asked == null, what: name);
+        }
+        // A mistake of the program is one everywhere.
+        Throws<ArgumentNullException>(() => Roms.FromPath(null, out _));
+    }
+
+    // tests/stub.c: a libruya.so that has the calls that open something and none of the others.
+    static void Old()
+    {
+        Is(Saves.Open(null, out var saves), RuyaResult.Ok);
+        Is(saves.Write(new SaveInfo { Slot = "a" }, new byte[1]), RuyaResult.NotOnRuyaOS);
+        Is(saves.Read(SaveKind.Save, "a", out var data), RuyaResult.NotOnRuyaOS);
+        Is(saves.List(SaveKind.Save, out var slots), RuyaResult.NotOnRuyaOS);
+        Is(saves.Remove(SaveKind.Save, "a"), RuyaResult.NotOnRuyaOS);
+        Check(data == null && slots == null);
+        saves.Dispose();
+        saves.Dispose();
+
+        Is(Roms.FromPath("game", out var ask), RuyaResult.Ok);
+        Is(ask.Poll(), RuyaResult.NotOnRuyaOS);
+        Is(ask.Wait(0), RuyaResult.NotOnRuyaOS);
+        Is(ask.Take(out var rom), RuyaResult.NotOnRuyaOS);
+        Is(ask.TakeList(out var list), RuyaResult.NotOnRuyaOS);
+        Check(rom == null && list == null && ask.Info == null);
+        ask.Dispose();
+        ask.Dispose();
+
+        // An error without a name keeps its number.
+        var unnamed = Roms.Pick("nes", out ask);
+        Is((int)unnamed, -99);
+        Check(unnamed != RuyaResult.Ok && unnamed.ToString() == "-99" && ask == null);
+    }
+
+    static void OldRom()
+    {
+        Is(Roms.FromPath("game", out var ask), RuyaResult.Ok);
+        Is(ask.Take(out var rom), RuyaResult.Ok);
+        Is(rom.Path(out var path), RuyaResult.NotOnRuyaOS);
+        Is(rom.Read(0, 1, out var data), RuyaResult.NotOnRuyaOS);
+        Check(path == null && data == null && rom.MemberName(0) == null);
+        rom.Dispose();
+        rom.Dispose();
+        ask.Dispose();
+    }
+
+    // ---- Saves.
+
+#pragma warning disable 0649 // glibc fills it
+    [StructLayout(LayoutKind.Sequential)]
+    struct Mallinfo
+    {
+        public UIntPtr arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost;
+    }
+#pragma warning restore 0649
+
+    [DllImport("libc.so.6")]
+    static extern Mallinfo mallinfo2();
+
+    static ulong InUse()
+    {
+        var m = mallinfo2();
+        return m.uordblks.ToUInt64() + m.hblkhd.ToUInt64();
+    }
+
+    static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);
+
+    static byte[] Png()
+    {
+        var png = new byte[33];
+        new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 13, 10, 26, 10, 0, 0, 0, 13, (byte)'I', (byte)'H',
+                     (byte)'D', (byte)'R', 0, 0, 2, 128, 0, 0, 1, 104 }.CopyTo(png, 0); // 640 x 360
+        return png;
+    }
+
+    static string NewestData(string slot)
+    {
+        return Directory.GetFiles(slot, "data-*").OrderBy(f => ulong.Parse(f.Substring(f.LastIndexOf('-') + 1))).Last();
+    }
+
+    static void SavesTest()
+    {
+        var data = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        const string title = "Øresund – 港 \U0001F3AE";
+
+        Is(Saves.Open(null, out var saves, gameTitle: title), RuyaResult.Ok);
+        Is(saves.Read(SaveKind.Save, "slot1", out var got), RuyaResult.NotFound);
+        Check(got == null);
+        Is(saves.List(SaveKind.Save, out var slots), RuyaResult.Ok);
+        Is(slots.Length, 0);
+
+        var info = new SaveInfo
+        {
+            Slot = "slot1", Title = title, Progress = "Chapter 3", PlaySeconds = 4210, Autosave = true,
+            FormatId = "sram", Picture = Png(),
+        };
+        Is(saves.Write(info, Bytes("first"), out var leftOut), RuyaResult.Ok);
+        Check(!leftOut);
+        Is(saves.Read(SaveKind.Save, "slot1", out got, out var previous), RuyaResult.Ok);
+        Check(!previous && got.SequenceEqual(Bytes("first")));
+
+        Is(saves.List(SaveKind.Save, out slots), RuyaResult.Ok);
+        var slot = slots.Single();
+        Is(slot.Slot, "slot1");
+        Is(slot.Title, title);
+        Is(slot.Progress, "Chapter 3");
+        Is(slot.PlaySeconds, 4210UL);
+        Is(slot.FormatId, "sram");
+        Is(slot.Compat, null);
+        Is(slot.Size, 5UL);
+        Check(slot.Kind == SaveKind.Save && slot.Autosave && slot.Fits && !slot.Damaged);
+        Check(slot.SavedAt + 60 > (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Check(File.ReadAllBytes(slot.PicturePath).SequenceEqual(Png()));
+
+        info.Picture = Bytes("no PNG");
+        Is(saves.Write(info, Bytes("second"), out leftOut), RuyaResult.Ok);
+        Check(leftOut);
+
+        // Damaged: the newest bytes first, then the description.
+        var folder = Path.Combine(data, "saves", "main", "slot1");
+        File.WriteAllText(NewestData(folder), "broken");
+        Is(saves.Read(SaveKind.Save, "slot1", out got, out previous), RuyaResult.Ok);
+        Check(previous && got.SequenceEqual(Bytes("first")));
+        File.WriteAllText(Path.Combine(folder, "slot.json"), "{");
+        Is(saves.Read(SaveKind.Save, "slot1", out got), RuyaResult.Damaged);
+        Is(saves.List(SaveKind.Save, out slots), RuyaResult.Ok);
+        Check(slots.Single().Damaged && !slots[0].Fits && slots[0].Slot == "slot1" && slots[0].Title == null);
+
+        Is(saves.Remove(SaveKind.Save, "slot1"), RuyaResult.Ok);
+        Is(saves.Read(SaveKind.Save, "slot1", out got), RuyaResult.NotFound);
+        Is(saves.Remove(SaveKind.Save, "slot1"), RuyaResult.NotFound);
+        Is(saves.Write(new SaveInfo { Slot = "Not A Slot" }, got = new byte[0]), RuyaResult.Invalid);
+        Is(saves.Write(new SaveInfo { Slot = "empty" }, got), RuyaResult.Ok);
+        Is(saves.Read(SaveKind.Save, "empty", out got), RuyaResult.Ok);
+        Is(got.Length, 0);
+
+        // A state has a compat id, and only a build that accepts it loads it.
+        var state = new SaveInfo { Kind = SaveKind.State, Slot = "quick" };
+        Is(saves.Write(state, Bytes("memory")), RuyaResult.Invalid);
+        state.Compat = "core-4.1";
+        Is(saves.Write(state, Bytes("memory")), RuyaResult.Ok);
+        Is(saves.Read(SaveKind.State, "quick", out got), RuyaResult.Unsupported);
+        Is(saves.List(SaveKind.State, out slots), RuyaResult.Ok);
+        Check(!slots.Single().Fits && !slots[0].Damaged && slots[0].Compat == "core-4.1");
+        Is(Saves.Open(null, out var newer, new[] { "core-4.0", "core-4.1" }), RuyaResult.Ok);
+        Is(newer.Read(SaveKind.State, "quick", out got), RuyaResult.Ok);
+        Check(got.SequenceEqual(Bytes("memory")));
+        newer.Dispose();
+
+        var sha1 = "0123456789012345678901234567890123456789";
+        Is(Saves.OpenRom(sha1, "snes", out var rom, "A Game"), RuyaResult.Ok);
+        Is(rom.Write(new SaveInfo { Slot = "a" }, Bytes("x")), RuyaResult.Ok);
+        Check(Directory.Exists(Path.Combine(data, "saves", "rom-" + sha1, "a")));
+        rom.Dispose();
+        Is(Saves.OpenRom("short", "snes", out rom), RuyaResult.Invalid);
+        Check(rom == null);
+
+        // The library's buffer is given back: 8 reads of 48 MiB leave less than one of them in use.
+        var big = new byte[48 << 20];
+        Is(saves.Write(new SaveInfo { Slot = "big" }, big), RuyaResult.Ok);
+        ulong before = InUse();
+        for (int i = 0; i < 8; i++)
+        {
+            Is(saves.Read(SaveKind.Save, "big", out got), RuyaResult.Ok);
+            Is(got.Length, big.Length);
+        }
+        Check(InUse() < before + (ulong)big.Length);
+
+        Throws<ArgumentNullException>(() => saves.Write(null, big));
+        Throws<ArgumentNullException>(() => saves.Write(new SaveInfo { Slot = "a" }, null));
+        Throws<ArgumentNullException>(() => saves.Read(SaveKind.Save, null, out _));
+        Throws<ArgumentNullException>(() => saves.Remove(SaveKind.Save, null));
+        Throws<ArgumentNullException>(() => Saves.OpenRom(null, "snes", out _));
+        Throws<ArgumentNullException>(() => Saves.Open(null, out _, new string[] { null }));
+        Throws<ArgumentException>(() => saves.Read(SaveKind.Save, "a\0b", out _));
+        saves.Dispose();
+        saves.Dispose();
+        Throws<ObjectDisposedException>(() => saves.Read(SaveKind.Save, "big", out _));
+
+        Forget();
+        Collect();
+
+        FromPath(data);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Forget()
+    {
+        Is(Saves.Open(null, out _), RuyaResult.Ok);
+    }
+
+    static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
+    // A ROM from a path needs no console.
+    static void FromPath(string folder)
+    {
+        var file = Path.Combine(folder, "Spiel – 1.nes");
+        File.WriteAllText(file, "a cartridge");
+        Is(Roms.FromPath(file, out var ask), RuyaResult.Ok);
+        Is(ask.Poll(), RuyaResult.Ok);
+        Is(ask.Take(out var rom), RuyaResult.Ok);
+        Is(ask.Take(out var again), RuyaResult.Invalid);
+        Check(again == null && ask.Info == null);
+        ask.Dispose(); // the ROM outlives it
+        Throws<ObjectDisposedException>(() => ask.Poll());
+        Is(rom.Info.Members, 1u);
+        Check(rom.Info.Available && rom.Info.Id == null && rom.Info.Sha1 == null);
+        Is(rom.Path(out var path), RuyaResult.Ok);
+        Is(path, file);
+        Is(rom.MemberName(0), "Spiel – 1.nes");
+        Is(rom.MemberName(1), null);
+        Is(rom.Read(0, 4, out var got), RuyaResult.TooBig);
+        Check(got == null);
+        Is(rom.Read(0, 1 << 20, out got), RuyaResult.Ok);
+        Check(got.SequenceEqual(Bytes("a cartridge")));
+        Is(rom.Read(1, 1 << 20, out got), RuyaResult.Invalid);
+        Throws<ArgumentOutOfRangeException>(() => rom.Read(0, -1, out _));
+        rom.Dispose();
+        rom.Dispose();
+        Throws<ObjectDisposedException>(() => rom.Path(out _));
+
+        Is(Roms.FromPath(folder, out ask), RuyaResult.Ok);
+        Is(ask.Poll(), RuyaResult.IsFolder);
+        ask.Dispose();
+        Is(Roms.FromPath(Path.Combine(folder, "none"), out ask), RuyaResult.Ok);
+        Is(ask.Poll(), RuyaResult.NotFound);
+        ask.Dispose();
+        Is(Roms.Pick("Not A System", out ask), RuyaResult.Invalid);
+        Check(ask == null);
+        Throws<ArgumentNullException>(() => Roms.Open(null, out _));
+        Throws<ArgumentNullException>(() => Roms.Hash("nes", null, out _));
+        Throws<ArgumentNullException>(() => Roms.Pick(null, out _));
+        Throws<ArgumentNullException>(() => Roms.StartedOrPick(null, out _));
+    }
+
+    // ---- ROMs against the mock (tests/scenario.json).
+
+    const string Disc = "0123456789abcdef0123456789abcdef";
+    const string Cart = "fedcba9876543210fedcba9876543210";
+    const string Other = "00112233445566778899aabbccddeeff";
+
+    static string mockProgram;
+
+    static string Sha1(string text)
+    {
+        using (var sha = SHA1.Create())
+            return Convert.ToHexString(sha.ComputeHash(Bytes(text))).ToLowerInvariant();
+    }
+
+    static void Run(string program, params string[] args)
+    {
+        var start = new ProcessStartInfo(program) { RedirectStandardOutput = true };
+        foreach (var a in args)
+            start.ArgumentList.Add(a);
+        using (var p = Process.Start(start))
+        {
+            var said = p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            if (p.ExitCode != 0)
+                throw new Exception($"{program} {string.Join(" ", args)}: {p.ExitCode} {said}");
+        }
+    }
+
+    static void Answer(params string[] args) => Run(mockProgram, args.Prepend("answer").ToArray());
+
+    static void Drive(string state, string id)
+    {
+        Run("dbus-send", "--session", "--print-reply", "--dest=org.ruyaos.Platform1Mock", "/org/ruyaos/Platform1Mock",
+            "org.ruyaos.Platform1Mock.SetDriveLocation", "string:" + state, "string:" + id);
+    }
+
+    static RuyaResult End(RomAsk ask)
+    {
+        var result = ask.Wait(60000);
+        Is(ask.Poll(), result);
+        return result;
+    }
+
+    static Rom Taken(RuyaResult asked, RomAsk ask, [CallerLineNumber] int line = 0)
+    {
+        Is(asked, RuyaResult.Ok, line);
+        Is(End(ask), RuyaResult.Ok, line);
+        Is(ask.Take(out var rom), RuyaResult.Ok, line);
+        ask.Dispose();
+        return rom;
+    }
+
+    static void RomsTest(string mock)
+    {
+        mockProgram = mock;
+
+        // Started: run.sh has the mock launch this program with the cartridge.
+        var rom = Taken(Roms.Started(null, out var ask), ask);
+        Is(rom.Info.Id, Cart);
+        Is(rom.Info.SystemId, "nes");
+        Is(rom.Info.Sha1, Sha1("cart"));
+        Is(rom.Read(0, 100, out var got), RuyaResult.Ok);
+        Check(got.SequenceEqual(Bytes("cart")));
+        rom.Dispose();
+
+        Is(Roms.List("psx", false, out ask), RuyaResult.Ok);
+        Is(End(ask), RuyaResult.NotAllowed);
+        ask.Dispose();
+
+        // Canceled.
+        Is(Roms.Pick("psx", out ask), RuyaResult.Ok);
+        Answer("deny");
+        Is(End(ask), RuyaResult.Canceled);
+        Is(ask.Take(out rom), RuyaResult.Canceled);
+        Check(rom == null && ask.Info == null);
+        ask.Dispose();
+
+        // Pick, with a second question refused while the first is open.
+        Is(Roms.Pick("psx", out ask), RuyaResult.Ok);
+        Is(ask.Poll(), RuyaResult.Pending);
+        Is(ask.Take(out rom), RuyaResult.Pending);
+        Is(Roms.Pick("psx", out var second), RuyaResult.Busy);
+        Check(second == null);
+        Answer("once", Disc);
+        rom = Taken(RuyaResult.Ok, ask);
+        Is(rom.Info.Id, Disc);
+        Is(rom.Info.Title, "Mock Disc – Ø");
+        Is(rom.Info.Members, 2u);
+        Is(rom.Info.Discs, 1u);
+        Is(rom.Info.Sha1, Sha1("data track"));
+        Is(rom.MemberName(0), "Mock Disc.cue");
+        Is(rom.MemberName(1), "Mock Disc.bin");
+        Is(rom.Path(out var path), RuyaResult.Ok);
+        Check(path.EndsWith("/Mock Disc.cue"));
+        Check(File.ReadAllText(path).Contains("Mock Disc.bin"));
+        Is(rom.Read(1, 100, out got), RuyaResult.Ok);
+        Check(got.SequenceEqual(Bytes("data track")));
+        rom.Dispose();
+        Check(!Directory.Exists(Path.GetDirectoryName(path)));
+
+        // By hash.
+        Is(Roms.Hash("nes", new[] { Sha1("none of them"), Sha1("other") }, out ask), RuyaResult.Ok);
+        Answer("once", Other);
+        rom = Taken(RuyaResult.Ok, ask);
+        Is(rom.Info.Id, Other);
+        rom.Dispose();
+
+        // The list, after the player's yes.
+        Is(Roms.List(null, true, out ask), RuyaResult.Ok);
+        Answer("once");
+        Is(End(ask), RuyaResult.Ok);
+        Is(ask.TakeList(out var list), RuyaResult.Ok);
+        Is(ask.TakeList(out var none), RuyaResult.Invalid);
+        Check(none == null);
+        ask.Dispose();
+        Is(string.Join(" ", list.Select(i => i.Id).OrderBy(i => i)), $"{Other} {Disc} {Cart}");
+        var other = list.Single(i => i.Id == Other);
+        Is(other.Title, "Other Cart");
+        Check(other.Available);
+
+        // A drive that is away, and the player's "Try again".
+        Drive("present", Other);
+        Drive("absent", Other);
+        Is(Roms.Open(other, out ask), RuyaResult.Ok);
+        Is(End(ask), RuyaResult.Unavailable);
+        var about = ask.Info;
+        Is(about.Id, Other);
+        Is(about.Title, "Other Cart");
+        Drive("present", Other);
+        Is(Roms.Open(about, out var retry), RuyaResult.Ok);
+        ask.Dispose();
+        Taken(RuyaResult.Ok, retry).Dispose();
+        Drive("none", "");
+
+        // A forgotten ROM is closed by the garbage collector: its folder goes.
+        var folder = ForgetRom(other);
+        Check(Directory.Exists(folder));
+        Collect();
+        Check(!Directory.Exists(folder));
+
+        // A forgotten question is freed too: the next one is not "busy".
+        ForgetAsk();
+        Collect();
+        Is(Roms.Pick("psx", out ask), RuyaResult.Ok);
+        ask.Dispose();
+        ask.Dispose();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static string ForgetRom(RomInfo info)
+    {
+        var rom = Taken(Roms.Open(info, out var ask), ask);
+        Is(rom.Path(out var path), RuyaResult.Ok);
+        return Path.GetDirectoryName(path);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void ForgetAsk()
+    {
+        Is(Roms.Pick("psx", out _), RuyaResult.Ok);
+    }
+}

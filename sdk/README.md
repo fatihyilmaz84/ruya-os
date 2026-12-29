@@ -11,6 +11,8 @@ Each part is one header and one source file, named `ruya-<part>`. Copy those two
 | [`ruya-saves`](ruya-saves.h) | Save games and save states, whole or not at all, also when the power goes; no bus call, works the same off the console. Linux, C11, no dependency | [Saves and data](../docs/developers/saves-and-data.md) |
 | [`ruya-roms`](ruya-roms.h), with `ruya-bus` | The player's ROMs: the one your app was started with, a pick, one game by its SHA-1s, a list, or a file by its path; each as fds and as a path an emulator core opens (cue, m3u, gdi). Linux with threads, libsystemd loaded at run time; on Windows only a file by its path | [ROMs](../docs/developers/roms.md#quick-start) |
 
+**C#** (Unity, Godot): copy [`csharp/Ruya.cs`](csharp/Ruya.cs) and ship `libruya.so` ([Engines](../docs/developers/engines.md)). Its test is `sh csharp/tests/run.sh` (a .NET 10 SDK, rustc and the developer mock), which fails on a call of the library that the file neither binds nor lists as left out.
+
 Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs).
 
 ## The rules of every part

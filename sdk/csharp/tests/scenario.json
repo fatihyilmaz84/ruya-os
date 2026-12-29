@@ -1,0 +1,20 @@
+{
+  "comment": ["The collection of the test of Ruya.cs. Its bytes are text, never a ROM."],
+  "profile": "p1",
+  "profiles": ["p1"],
+  "default_app": "test",
+  "apps": {
+    "test": { "app_id": "org.example.CSharpTest", "instance": "1" }
+  },
+  "entries": [
+    { "id": "0123456789abcdef0123456789abcdef", "system": "psx", "title": "Mock Disc – Ø", "primary": 1,
+      "members": [
+        { "name": "Mock Disc.cue", "text": "FILE \"Mock Disc.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n" },
+        { "name": "Mock Disc.bin", "text": "data track" }
+      ] },
+    { "id": "fedcba9876543210fedcba9876543210", "system": "nes", "title": "Mock Cart",
+      "members": [ { "name": "Mock Cart.nes", "text": "cart" } ] },
+    { "id": "00112233445566778899aabbccddeeff", "system": "nes", "title": "Other Cart",
+      "members": [ { "name": "Other Cart.nes", "text": "other" } ] }
+  ]
+}
