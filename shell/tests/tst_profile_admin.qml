@@ -1106,6 +1106,16 @@ Item {
             compare(findChild(find("rowWho"), "label").text, "Ada")
         }
 
+        // Nobody is signed in, so Manage profiles leaves the list of a page that is closing: it takes no focus from the picker.
+        function test_lock_on_manage_profiles_leaves_the_focus_on_the_picker() {
+            startShell()
+            signIn("p1", "1234")
+            openProfilesPane()
+            Profiles.lock()
+            tryVerify(() => find("page_settings") === null, 2000, "Settings is closed")
+            tryVerify(() => find("profileList").activeFocus, 2000, "the picker has the focus: " + focusName())
+        }
+
         // The selected category stays selected when the list changes around it.
         function test_role_switch_keeps_the_selected_category() {
             startShell()

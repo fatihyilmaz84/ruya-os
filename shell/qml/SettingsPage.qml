@@ -46,8 +46,12 @@ Page {
         categories = buildCategories(showManage, showHome)
         categoryList.currentIndex = Math.max(0, categories.findIndex(c => c.key === key))
         refreshing = false
-        if (hadPaneFocus && current.key !== key)
+        if (!hadPaneFocus || current.key === key)
+            return
+        if (page.activeFocus)
             leavePane()
+        else                            // the picker after a lock, or a modal, has it: only the place to come back to moves
+            categoryList.focus = true
     }
     onShowManageChanged: refreshCategories()
     onShowHomeChanged: refreshCategories()
