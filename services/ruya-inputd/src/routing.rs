@@ -3251,7 +3251,8 @@ impl<B: Backend> Router<B> {
         let (status, changed) = self.book.forget_item(profile, item);
         self.drain_book();
         if changed {
-            self.journal(format!("ruya-{profile}'s controls for {item} removed"));
+            let user = user_of(profile);
+            self.journal(format!("{user}'s controls for {item} removed"));
             self.profiles_changed(profile);
         }
         status
