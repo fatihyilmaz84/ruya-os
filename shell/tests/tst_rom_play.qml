@@ -362,6 +362,121 @@ Item {
             compare(toastTexts().filter(t => t.endsWith(" is running")), [])
         }
 
+        // ---- The item the pads and the route name (RUY-2453) -------------------------------------------
+
+        function routesOf(instance) { return Input.mockCalls().filter(c => c.instance === instance) }
+        function itemsOf(instance) { return routesOf(instance).map(c => c.item) }
+        function end(app, instance) {
+            Session.mockEndFromOutside(instance)
+            tc.shell.removeApp(app)
+            tryVerify(() => !Session.running.some(r => r.instance === instance))
+        }
+
+        // One emulator, two ROMs one after the other: each launch is one PreparePads and one SetRoute, both with its own ROM.
+        function test_each_rom_of_one_emulator_gives_its_own_item() {
+            start()
+            choose(tc.rom, tc.emu)
+            choose(tc.kart, tc.emu)
+            for (const rom of [tc.rom, tc.kart]) {
+                Input.mockClearCalls()
+                const prepares = Input.mockPrepareCalls().length
+                itemSpy.clear()
+                const app = playToWindow(rom)
+                const instance = itemSpy.signalArguments[0][3]
+                tryVerify(() => Input.route === "app" && Input.instance === instance && Input.status === "ok")
+                wait(50)                                     // a negative check: nothing else is sent
+                compare(Input.mockPrepareCalls().slice(prepares).map(c => c.item), [rom])
+                compare(Input.mockCalls().filter(c => c.instance !== "").map(c => c.item), [rom])
+                compare(find("inputRoute").itemOf(instance, tc.emu), rom, "the route can ask what the shell started")
+                end(app, instance)
+                tryVerify(() => Input.route === "shell" && Input.status === "ok")
+            }
+        }
+
+        // A run the shell did not start has its record's item: the ROM, or the emulator's when the ROM was opened from the
+        // emulator's own menu.
+        function test_a_run_the_shell_did_not_start_has_its_records_item_data() {
+            return [{ tag: "a ROM", rom: true }, { tag: "the emulator", rom: false }]
+        }
+        function test_a_run_the_shell_did_not_start_has_its_records_item(data) {
+            start()
+            choose(tc.rom, tc.emu)
+            const item = data.rom ? tc.rom : "flatpak:" + tc.emu
+            data.rom ? Session.launchItem(tc.rom, "p2") : Session.launch(tc.emu, "p2")
+            const spy = data.rom ? itemSpy : launchedSpy
+            tryCompare(spy, "count", 1)
+            const instance = spy.signalArguments[0][3]
+            tryVerify(() => Session.running.some(r => r.instance === instance && r.state === "running"))
+            const app = createTemporaryObject(appComponent, host, { appId: tc.emu })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => Input.route === "app" && Input.instance === instance && Input.status === "ok", 2000, "in front")
+            compare(itemsOf(instance), [item])
+        }
+
+        // ruya-session restarts while a ROM runs, and Input does too: the route says the ROM again, never the emulator.
+        function test_a_restarted_session_service_keeps_the_roms_item() {
+            start()
+            choose(tc.rom, tc.emu)
+            Input.mockClearCalls()
+            playToWindow(tc.rom)
+            const instance = itemSpy.signalArguments[0][3]
+            tryVerify(() => Input.route === "app" && Input.instance === instance && Input.status === "ok")
+            Session.mockServiceLost()
+            wait(50)
+            Session.mockServiceRegained()
+            tryVerify(() => Session.known)
+            Input.mockRestart()
+            tryVerify(() => routesOf(instance).length >= 2)
+            verify(itemsOf(instance).every(i => i === tc.rom), itemsOf(instance).join())
+        }
+
+        // A ROM held behind Home keeps its item on another game's page, under another game's launch and while it is closed.
+        function test_a_held_rom_keeps_its_item() {
+            start()
+            choose(tc.rom, tc.emu)
+            Input.mockClearCalls()
+            const app = playToWindow(tc.rom)
+            const instance = itemSpy.signalArguments[0][3]
+            sendHome(app)
+            tryVerify(() => Input.route === "overlay" && Input.instance === instance && Input.status === "ok", 2000, "held")
+            tc.shell.openPage("appDetail", { id: tc.kart })
+            const racer = "org.example.Racer"
+            const prepares = Input.mockPrepareCalls().length
+            Library.launch("flatpak:" + racer)
+            tryCompare(launchedSpy, "count", 1, 3000)
+            compare(Input.mockPrepareCalls().slice(prepares).map(c => c.item), ["flatpak:" + racer])
+            verify(routesOf(instance).length > 0)
+            verify(itemsOf(instance).every(i => i === tc.rom), itemsOf(instance).join())
+            Session.mockStopDelay(100)
+            Session.stop(instance)
+            tryVerify(() => !Session.running.some(r => r.instance === instance))
+            verify(itemsOf(instance).every(i => i === tc.rom), itemsOf(instance).join())
+        }
+
+        // Held behind Home, a Lock and a sign-in: nothing was sent for it in between and the shell did not start it, so the
+        // held game's item comes from its own record.
+        function test_a_rom_held_over_a_lock_is_named_by_its_record() {
+            start()
+            choose(tc.rom, tc.emu)
+            Session.launchItem(tc.rom, "p2")
+            tryCompare(itemSpy, "count", 1)
+            const instance = itemSpy.signalArguments[0][3]
+            tryVerify(() => Session.running.some(r => r.instance === instance && r.state === "running"))
+            const app = createTemporaryObject(appComponent, host, { appId: tc.emu })
+            tc.shell.addApp(app, "p2")
+            tryVerify(() => app.activeFocus, 2000, "in front")
+            sendHome(app)
+            tryVerify(() => Input.route === "overlay" && Input.instance === instance && Input.status === "ok", 2000, "held")
+            Profiles.lock()
+            tryVerify(() => Input.route === "locked" && Input.status === "ok")
+            Input.mockClearCalls()
+            tryVerify(() => find("profileList").activeFocus, 2000, "the picker")
+            keyClick(Qt.Key_Return)
+            tryCompare(Profiles, "activeProfile", "p2")
+            tryVerify(() => Input.route === "overlay" && Input.instance === instance && Input.status === "ok", 2000, "held again")
+            verify(itemsOf(instance).every(i => i === tc.rom), itemsOf(instance).join())
+        }
+
         // RUY-2352: what already runs for the profile, with no window yet, and what the player is told. `launch` starts a
         // Play; nothing is prepared or asked of Session1 for it, and the launch ends with the focus where Play was.
         function test_a_start_of_an_app_that_runs_prepares_no_pads_data() {
