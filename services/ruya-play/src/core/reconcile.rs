@@ -659,6 +659,32 @@ mod tests {
         assert!(a.asks().rom);
     }
 
+    /// RUY-2365: the installed app's `permissions.platform` is read for the update diff, and what
+    /// the format would have refused (a newer console's word, after a rollback) cannot say what the
+    /// app asked for: never read with the word dropped.
+    #[test]
+    fn the_installed_asks_read_platform_words_or_nothing() {
+        let asks = |list: &str| {
+            let text = format!(r#"{{"id":"a.b.c","permissions":{{"platform":{list}}}}}"#);
+            asks_in(text.as_bytes(), "a.b.c").map(|a| a.permissions.platform)
+        };
+        assert_eq!(
+            asks(r#"["lifecycle"]"#),
+            Some(vec!["lifecycle".to_string()])
+        );
+        assert_eq!(asks("[]"), Some(Vec::new()));
+        for bad in [
+            r#"["players"]"#,
+            r#"["lifecycle","players"]"#,
+            r#"["lifecycle","lifecycle"]"#,
+            r#""lifecycle""#,
+            "null",
+            "[1]",
+        ] {
+            assert_eq!(asks(bad), None, "{bad}");
+        }
+    }
+
     #[test]
     fn deployed_apps_are_read_from_the_installation() {
         let root = tempfile::tempdir().unwrap();

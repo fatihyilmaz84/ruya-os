@@ -503,12 +503,14 @@ By trust tier: a `developer` (signed) package gets low and medium freely, and hi
 { "permissions": { "platform": ["lifecycle"] } }
 ```
 
+The key alone tells your game nothing: call `org.ruyaos.Platform1.Lifecycle.Register` once after start ([Lifecycle events](fullscreen-and-lifecycle.md#lifecycle-events-experimental), sample `samples/platform-demo`). You learn of a pause after it (`Resume`), not before; `Stopping` comes before the console closes you (Close app, power off).
+
 The player reads it as "Is told when it is paused or closed", low risk: an unsigned package with it installs in developer mode, and an update that adds it is shown as "The update adds: ...".
 
 - **The key opens the door; the door decides each call.** A list that is not empty (and, the same way, `requires.rom`) gives your generated app one sandbox line, `[System Bus Policy] org.ruyaos.Platform1=talk`. That line lets your game reach the whole door, as a Flatpak app's does; the word is what you tell the player, not a filter. Each call is still answered by the door's own rules and the player's choices (`Register` can answer `not-allowed`, a ROM still needs the card).
 - **The words are a closed set**, `lifecycle` today. Another word is refused (`value.unknown`), the same word twice too (`list.duplicate`). Nothing else is read: no bus name or policy of yours reaches the sandbox.
-- **It is for native games.** A Windows game may ask for it, but nothing under Wine uses it.
-- **A console older than your package refuses it** (`permissions.unknown_key` or `value.unknown`) rather than installing it with less. After a system rollback to such a console, an installed game that asks does not start.
+- **It is for native games.** A Windows game gains nothing from it (nothing under Wine talks to the door), yet the player still reads the line: leave it out. `ruya-pack validate` and `build` warn (`run.platform_unused`).
+- **A console from before the key refuses it** (`permissions.unknown_key`); one that has the key but not your word says `value.unknown`. Neither installs it with less. After a system rollback to such a console, an installed game that asks does not start.
 
 ## Signing and keys
 
@@ -832,6 +834,7 @@ Common ones first:
 | `run.lib_i386_reserved` | Move the files out of lib/i386-linux-gnu/ (for example below payload/): a wine or proton package gets the runtime's 32-bit libraries mounted there. |
 | `run.needs_multiarch` | Set permissions.multiarch to true in play.json, or ship the 64-bit program: the console's sandbox kills 32-bit code without that permission. |
 | `run.placeholder_component` | Fix the run block of play.json (05 section 6.3). |
+| `run.platform_unused` | Take permissions.platform out of play.json: nothing in a Windows game talks to the console's door, and the player is told it does. |
 | `run.rom_placeholder_without_requires` | Name the game whose ROM ${rom} is in requires.rom, or take ${rom} out of the commands. |
 | `run.unknown_key` | Fix the run block of play.json (05 section 6.3). |
 | `run.writable_needs_game` | With run.writable, start run.command[0] with ${game}/ and set run.cwd to a path that starts with ${game}. |
