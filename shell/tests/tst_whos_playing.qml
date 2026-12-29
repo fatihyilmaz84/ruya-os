@@ -1367,17 +1367,18 @@ Item {
 
         function test_the_toast_of_a_switch_names_the_person_as_renamed() {
             signIn()
+            prompt().switchTimeoutMs = 300
             askWith(host.dualSense)
             keyClick(Qt.Key_Return)                                 // Ada
             tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
             Profiles.mockSetName("p2", "Zed")
             tryCompare(find("whosPlayingConfirmAvatar"), "name", "Zed")
             keyClick(Qt.Key_Right)
+            Input.mockFail(true)                                    // the seat never comes
             keyClick(Qt.Key_Return)                                 // Switch
-            verify(prompt().switching !== null)
-            Input.mockRemoveDevice(host.dualSense)
-            tryVerify(() => Notifications.model.count === 1, 2000)
+            tryVerify(() => Notifications.model.count === 1, 3000)
             compare(Notifications.model.get(0).text, "Zed could not join")
+            Input.mockFail(false)
         }
 
         // Another profile signs in before the Switch's seat came: the Switch gives up at once.
