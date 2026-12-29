@@ -1007,13 +1007,15 @@ clock_ahead_check() { # <id>
         now="$(date +%s)"
         stamp="$(date -u -d "@$((now + ahead))" +%Y-%m-%dT%H:%M:%SZ)"
         dir="$work/ahead-$ahead"
+        shown=installed
         rm -rf "$dir" "$dir.gnupg"
         cp -a "$state/gnupg" "$dir.gnupg" && echo "faked-system-time $((now + ahead))" >"$dir.gnupg/gpg.conf" \
             && ostree checkout "--repo=$state/repo" --user-mode "$ref" "$dir" \
             && flatpak build-export "--gpg-sign=$key" "--gpg-homedir=$dir.gnupg" --arch=x86_64 "--timestamp=$stamp" "$state/repo" "$dir" stable >/dev/null \
             && flatpak update --system -y --noninteractive "play.$id" >/dev/null \
-            || { bad "cannot install play.$id committed $ahead s ahead"; return; }
+            || shown=""
         gpgconf --homedir "$dir.gnupg" --kill all >/dev/null 2>&1
+        [ -n "$shown" ] || { bad "cannot install play.$id committed $ahead s ahead"; return; }
         recommit_check "$id"
         shown="$(ostree show "--repo=$state/repo" "$ref" | sed -n 's/^Date:  *//p' | head -1)"
         [ "$shown" = "$(date -u -d "$stamp" '+%Y-%m-%d %H:%M:%S +0000')" ] \

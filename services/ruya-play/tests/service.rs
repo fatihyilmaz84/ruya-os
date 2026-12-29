@@ -210,6 +210,12 @@ fn a_commit_keeps_the_date_of_a_head_that_is_ahead_of_the_clock() {
     assert_eq!(r.status, JobStatus::Ok, "{:?}", r.problems);
     assert_eq!(seen.lock().unwrap().as_slice(), &[Ok(())]);
     let calls = runner.calls.lock().unwrap().clone();
+    let show = calls.iter().find(|c| c[1] == "show").unwrap();
+    let rev = show.last().unwrap();
+    assert!(
+        rev.starts_with("app/play.") && rev.ends_with("/x86_64/stable"),
+        "the app's own head is read: {rev}"
+    );
     let export = calls.iter().find(|c| c[1] == "build-export").unwrap();
     assert!(
         export.contains(&"--timestamp=2999-01-02T03:04:05Z".to_string()),

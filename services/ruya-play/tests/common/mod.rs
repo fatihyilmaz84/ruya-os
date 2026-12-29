@@ -678,6 +678,10 @@ impl Runner for FakeRunner {
         }
         if argv[0] == "ostree" && argv[1] == "show" {
             let date = self.head_date.lock().unwrap().clone();
+            // Like the real one: an app without a commit has no ref to show.
+            if date.is_none() && argv.last().is_some_and(|r| r.starts_with("app/")) {
+                return Err("error: Refspec not found".into());
+            }
             return Ok(date.map_or_else(String::new, |d| format!("commit 0\nDate:  {d}\n")));
         }
         if argv[0] == "ostree" && matches!(argv[1].as_str(), "checkout" | "cat") {
