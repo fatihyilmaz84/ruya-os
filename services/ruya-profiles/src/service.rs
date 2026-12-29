@@ -963,7 +963,7 @@ mod tests {
             id: String::new(),
             name: "Old guest".to_owned(),
             player_name: String::new(),
-            avatar: "#5a6478".to_owned(),
+            avatar: format!("#{:06x}", ruya_looks::GUEST_GREY),
             color: String::new(),
             role: Role::Guest,
             pin_hash: None,
