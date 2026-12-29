@@ -1183,14 +1183,17 @@ Item {
             tryVerify(() => GameControls.loadedKey === GameControls.key)       // the lists are read again for no pad
             verify(GameControls.padGone, "the shown pad is gone")
             verify(!GameControls.ready, "not ready to edit")
-            const before = Input.mockProfileCalls().length
+            // The pane below and the shell's sweep of removed games (StoredItems) may read at any time; everything else counts.
+            const changes = () => Input.mockProfileCalls().map(c => c.method)
+                .filter(m => !["ListProfiles", "GetProfile", "GetEffectiveProfile", "StoredItems"].includes(m)).join(" ")
+            const before = changes()
             GameControls.setLayout("nintendo")
             GameControls.setTarget("south", "east")
             GameControls.setStick("left", "sensitivity", 1.5, false)
             GameControls.resetAll()
             GameControls.exportTo("vol-stick")
             wait(300)
-            compare(Input.mockProfileCalls().length, before, "no call: nothing for another pad or controls-all")
+            compare(changes(), before, "nothing for another pad or controls-all")
             compare(calls("SaveProfile").length, 0)
         }
 

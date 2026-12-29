@@ -112,13 +112,16 @@ FocusScope {
     readonly property real messageChrome: (3 * Theme.spaceS + messageGlyph) * u     // the plate around the sentence
     readonly property real messageLine: Math.round(Theme.typeCaption * Theme.lineFactor * u)
     readonly property int messageLines: {
-        const size = messageMetrics.font.pixelSize      // read: advanceWidth() alone would not be evaluated again
         const sentences = ["wrong-pin", "pin-required", "unknown-profile", "not-allowed", "failed"]     // all a PIN try answers
             .map(status => ProfileStatus.describe(status, 9, 0))
         sentences.push(lockoutText(999), qsTr("PINs don't match"), qsTr("Could not sign in (%1).").arg("failed"))
-        return size > 0 && sentences.some(s => messageMetrics.advanceWidth(s) > titleCap - messageChrome) ? 2 : 1
+        return sentences.some(s => messageWidth(s) > titleCap - messageChrome) ? 2 : 1
     }
     readonly property real messageRoom: messageLines * messageLine
+    // The size is read so that a binding is evaluated again with the font: advanceWidth() alone does not do that.
+    function messageWidth(sentence) {
+        return messageMetrics.font.pixelSize > 0 ? messageMetrics.advanceWidth(sentence) : 0
+    }
 
     function lockoutText(secs) {
         return qsTr("Too many attempts. Try again in %1 s.").arg(secs)
@@ -682,7 +685,8 @@ FocusScope {
                     readonly property real room: pad.titleCap - x - messagePlate.inset
                     x: messagePlate.inset + (pad.messageGlyph + Theme.spaceS) * pad.u
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(Math.ceil(implicitWidth), room)
+                    // Not its own implicitWidth: with Fedora's Qt that stays the width of a sentence cut to the last one's.
+                    width: Math.min(Math.ceil(pad.messageWidth(text)) + 1, room)
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     maximumLineCount: pad.messageLines
