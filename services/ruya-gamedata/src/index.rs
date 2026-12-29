@@ -1283,6 +1283,14 @@ impl ManageFilter {
         })
     }
 
+    /// Whether `ids` names one of these.
+    pub fn names_one_of(&self, these: &std::collections::HashSet<String>) -> bool {
+        self.keys
+            .ids
+            .as_ref()
+            .is_some_and(|ids| !ids.is_disjoint(these))
+    }
+
     pub(crate) fn takes(&self, e: &Entry, available: &impl Fn(&Entry) -> bool) -> bool {
         self.keys.matches(e)
             && self.location.as_ref().is_none_or(|l| l == e.location())

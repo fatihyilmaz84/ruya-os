@@ -182,7 +182,7 @@
     "no-space"          AddLocation: the drive is full; Move: the target has not the room for all the games
     "limit-reached"     AddLocation: there are 16 locations, the absent ones included
     "failed"            internal error: the index could not be read (a corrupt index is never
-                        overwritten); OpenEntry: a member could not be opened, or is not one the
+                        overwritten); ManageList: `ids` names an entry that was left out (there); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
                         OpenArt: the art folder could not be opened (a single cover that does not
                         open is left out of an "ok" answer);
@@ -400,7 +400,9 @@
                          or "unavailable" (its `available` is false)
          `offset` skips that many matching entries; at most `limit` are returned, and a limit above
          500 is "invalid-argument" (the door caps its own at 500). A page past the end is "ok" and
-         empty.
+         empty. An id in `ids` whose entry the index file holds and the service left out (the
+         journal says why) makes the call "failed": a page without it would say that the entry is
+         gone, and the shell would remove the player's controls for it (RUY-2455).
 
          ManageEntry record (a{sv}), keys:
            id          s          the entry id (32 lowercase hex); the Library1 item is "rom:<id>"

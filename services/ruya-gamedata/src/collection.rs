@@ -788,7 +788,9 @@ impl Collection {
     }
 
     /// One page of the manager's entries (`ManageList`), those that need a system included:
-    /// `InvalidArgument` for a limit above `MAX_PAGE` (checked before the index is read).
+    /// `InvalidArgument` for a limit above `MAX_PAGE` (checked before the index is read). `Failed`
+    /// when `ids` names an entry that was left out of the index: a page without it would say that
+    /// the entry is gone (RUY-2455).
     pub fn manage_entries(
         &self,
         filter: &ManageFilter,
@@ -798,8 +800,12 @@ impl Collection {
         if limit as usize > MAX_PAGE {
             return Err(Status::InvalidArgument);
         }
+        let index = self.index()?;
+        if filter.names_one_of(index.kept_ids()) {
+            return Err(Status::Failed);
+        }
         let available = |e: &Entry| self.reach(e).is_here();
-        Ok(self.index()?.manage_page(filter, available, offset, limit))
+        Ok(index.manage_page(filter, available, offset, limit))
     }
 
     /// Every system of systems.toml in its order with its entries and their bytes
@@ -1580,6 +1586,20 @@ mod tests {
                 Err(Status::InvalidArgument)
             );
         }
+    }
+
+    /// An entry the service left out is still the file's: asking for it by id never answers a
+    /// page without it (RUY-2455). A list that does not name it is as ever.
+    #[test]
+    fn the_manager_cannot_be_told_that_a_left_out_entry_is_gone() {
+        let c = collection(&[entry_json(1, "nes", "A", 1), entry_json(2, "gone", "B", 1)]);
+        let listed = |ids: Option<Vec<String>>| {
+            let filter = ManageFilter::new(None, ids, None, None).unwrap();
+            c.manage_entries(&filter, 0, 500).map(|p| p.len())
+        };
+        assert_eq!(listed(None), Ok(1));
+        assert_eq!(listed(Some(vec![id(1), id(3)])), Ok(1));
+        assert_eq!(listed(Some(vec![id(1), id(2)])), Err(Status::Failed));
     }
 
     /// ManageSystems: every system of the file in its order, a set once with all its bytes, an
