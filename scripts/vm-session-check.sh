@@ -1033,6 +1033,8 @@ left_of() {
     xdir="$run_user/$(id -u "$user")/ruya-x11/$1"
     [ ! -e "$xdir" ] || echo "$xdir"
 }
+# The proxy ends a moment after its sandbox, and its scope with it.
+nothing_left() { [ -z "$(left_of "$1" "$2")" ]; }
 # start_game <app>: launches the test game and waits until it says that it is up and connected. Sets $inst.
 start_game() {
     local out data
@@ -1062,6 +1064,7 @@ stop_saves() {
         [ "$one" = 's "ok"' ] || { bad "$1: Stop answered ${one:-nothing}"; kill_app "$inst" >/dev/null; return 1; }
         wait_for 20 run_ended "$inst"
         [ "$(cat "$(save_dir "$2")/saved" 2>/dev/null)" = saved ] && kept=$((kept + 1))
+        wait_for 5 nothing_left "$2" "$inst"
         one="$(left_of "$2" "$inst" | tr '\n' ';')"
         [ -z "$one" ] || left="$left run $i: $one"
     done
@@ -1089,6 +1092,7 @@ stop_stubborn() {
     fi
     wait_for 45 exited_killed "$inst" && secs="$(( $(date +%s) - t0 ))"
     judge_secs "$1: AppExited killed" "$secs" "$2" "$3"
+    wait_for 5 nothing_left "$bus_stubborn" "$inst"
     left="$(left_of "$bus_stubborn" "$inst" | tr '\n' ';')"
     [ -z "$left" ] && ok "$1: nothing of it was left" || bad "$1: left after the end: $left"
 }
