@@ -68,6 +68,7 @@ Item {
             Display.setUiScale(0)
             clearToasts()
             Profiles.mockSetRole("p1", "admin")             // a test takes it away
+            Thermal.mockSet("mock:cpu", "cpu", 50, "normal")
             if (tc.shell)
                 tc.shell.destroy()
             tc.shell = null
@@ -757,6 +758,26 @@ Item {
             keyClick(Qt.Key_Return)
             wait(20)
             compare(calls("addLocation"), sent, "nothing goes out")
+        }
+
+        // RUY-2495: a card that ends while something lies over it moves no focus; when that goes, the keys are on the
+        // page. (Guide does nothing over a dialog, so the Hub cannot come over this card; a notice can.)
+        function test_a_card_that_ends_under_a_notice_takes_no_focus() {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockReplyDelay(500)
+            press("gameDriveGo")
+            cardOpen("busy")
+            Thermal.mockSet("mock:cpu", "cpu", 97, "critical")
+            const onNotice = () => tc.shell.hasAncestor(host.Window.activeFocusItem, find("thermalNotice"))
+            tryVerify(onNotice, 2000, "the notice has the keys")
+            tryVerify(() => !card().opened, 3000, "the add ended")
+            verify(onNotice(), "and keeps them")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("paneStorage").activeFocus, 2000, "back on the Storage pane")
         }
 
         // ---- a drive that goes and comes ----
