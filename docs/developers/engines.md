@@ -249,19 +249,20 @@ Godot 4.8 does not tell a game which device file a pad is: `Input.GetJoyInfo` ha
 
 ## What was proven
 
-On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.405. The sample took the `SIGTERM` by itself then; it uses `Lifecycle` now, which compiles against Godot 4.8, but has not been exported or run since:
+On 2026-12-29, with `samples/godot-saves`, Godot 4.8 (.NET) and .NET SDK 10.0.405. The sample took the `SIGTERM` by itself then; it uses `Lifecycle` now, and that version ran off the console only (the last point):
 
 - **The export** compiles in a container without network, after `dotnet restore`.
 - **Without `libruya.so`** the exported game reports `NotOnRuyaOS` and runs on. .NET looked only in the `data_...` folder and then where the system looks; a copy beside the program was not found.
 - **On the console** (image 0.0.137 in a virtual machine, a signed `.play`), installed and started with `Play1.Install` and `Session1.Launch`, the calls the shell makes, not from its screens: the game starts and draws (Vulkan, in software), a virtual controller presses its button, it saves, lists its slot and reads the count back at the next start, and `Pads.Seat` says player 1.
 - **`Session1.Stop` right after a press** (the call Close app makes; the test called it itself, not the shell's button) kept that press in every try (four presses in a row, then the stop, 8 times). In the run that was traced, the write had ended half a second before the signal came. The way out through `SIGTERM` works when only the game gets the signal; with `Session1.Stop` it was cut short, see the bullet on Godot [above](#the-calls).
+- **`Lifecycle` in Godot, off the console:** the sample as it is now, exported, without a window (`--headless`), against the [developer mock](testing-and-debugging.md#testing-the-platform-api-off-the-console), with presses made by a test script. Stopped in the middle of quick presses it had the last one on the disk before it told the console "saved", 10 of 10 times. A `SIGTERM` alone did the same. Stopped before it had loaded, or with a damaged save, it wrote nothing. A save that had failed on a full disk was made at the stop.
 
 ## What is unverified
 
 - **Unity, as a whole:** nobody with a licence has tried it. `Ruya.cs` compiles as C# 9 for .NET Standard 2.1; that it works under Unity's Mono and IL2CPP is not tested.
 - **Unity's details:** where it looks for `libruya.so`, whether it calls `OnDestroy` on `SIGTERM`, and whether it tells a game which device file a pad is.
 - **The console's own screens with a Godot game:** installing it from a USB drive, starting it from Home, and Close app in the Hub.
-- **`Lifecycle` in an engine:** in Godot and in Unity. It is tested in a plain .NET 10 program against the developer mock.
+- **`Lifecycle` in Godot on a console,** and in Unity at all.
 - **Godot on real hardware,** with a real controller, with two or more, and `Roms` in a Godot game. Other versions of Godot than 4.8.
 
 ## Sources
