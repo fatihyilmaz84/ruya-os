@@ -45,6 +45,12 @@ SettingsPane {
         u: pane.u
         text: qsTr("Icon font: Apache-2.0. Inter typeface: OFL-1.1.")
     }
+    // The avatars' credit is what lets a game show one without a line of its own (LICENSE-Avatars.txt).
+    SettingNote {
+        objectName: "aboutAvatarCredit"
+        u: pane.u
+        text: qsTr("Avatars by the RuyaOS project, ruyaos.org, CC BY-SA 4.0")
+    }
     // The Windows runners the image carries (ADR-025, ADR-038): their versions, then one licence and
     // source note each. They update with the OS; Library1 lists them (ListRunners, RUY-959).
     readonly property var windowsRunners: Library.runners.filter(r => r.kind === "wine" || r.kind === "proton")

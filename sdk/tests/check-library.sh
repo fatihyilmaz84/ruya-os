@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC0-1.0
 #
 # check-library.sh, run in sdk/ after `make` (`make test` does): libruya.so exports exactly the calls
-# the headers declare; VERSION is written in VERSION and in one line of each header, and the library's
+# the headers declare; VERSION is written in VERSION and in one line of each header and of csharp/Ruya.cs, and the library's
 # names carry it; the library loads with every symbol it needs; and each header compiles and links in
 # a C++ program.
 set -eu
@@ -21,12 +21,12 @@ headers=$(ls ruya-*.h | grep -vxF ruya-bus.h)
 soname=$(readelf -d "$library" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')
 [ "$soname" = "libruya.so.$major" ] || fail "the soname is '$soname', VERSION $version wants libruya.so.$major"
 # Text that names the version, or another soname, would be a second place to change it.
-for header in $headers; do
+for header in $headers csharp/Ruya.cs; do # the C# file carries the version as a header does
     line=$(grep -E 'SDK version:' "$header" || true)
     [ "$line" = " * SDK version: $version" ] || fail "$header: its version line must be ' * SDK version: $version', it has '$line'"
 done
 stray=$(grep -rnIFw --exclude=VERSION --exclude-dir=build --exclude-dir=__pycache__ "$version" . \
-    | grep -vE '^\./ruya-[a-z0-9-]+\.h:[0-9]+: \* SDK version: ' || true)
+    | grep -vE '^\./(ruya-[a-z0-9-]+\.h|csharp/Ruya\.cs):[0-9]+: \* SDK version: ' || true)
 [ -z "$stray" ] || fail "write the version only in VERSION and the headers' version lines: $stray"
 stray=$(grep -rnIoE --exclude-dir=build --exclude-dir=__pycache__ 'libruya\.so\.[0-9]+' . | grep -v "libruya\.so\.$major\$" || true)
 [ -z "$stray" ] || fail "another major than VERSION's: $stray"

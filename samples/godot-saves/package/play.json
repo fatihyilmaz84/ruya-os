@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "org.example.godotsaves",
+  "name": { "en": "Godot Saves" },
+  "version": "1.0.0",
+  "build": 1,
+  "summary": { "en": "A Godot game that counts presses and saves the count." },
+  "developer": { "name": "RuyaOS contributors" },
+  "controller": "full",
+  "licence": { "package": "CC0-1.0" },
+  "requirements": { "arch": "x86_64" },
+  "art": { "icon": "art/icon.png", "hero": "art/hero.png" },
+  "run": {
+    "runner": "native",
+    "command": ["${payload}/GodotSaves.x86_64"],
+    "cwd": "${payload}"
+  },
+  "permissions": { "input": "controllers" },
+  "data": { "saves": ["data:saves"] }
+}

@@ -1518,6 +1518,7 @@ dependencies = [
  "ruya-bus",
  "ruya-contract-test",
  "ruya-flatpak",
+ "ruya-fs",
  "ruya-ids",
  "ruya-pads",
  "serde_json",

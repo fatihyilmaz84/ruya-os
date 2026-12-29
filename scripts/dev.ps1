@@ -4194,6 +4194,13 @@ function Test-GameSettingsSchema {
     Record "game settings schema" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-looks.ps1 (shared with CI): the avatars of looks.toml and their files (RUY-2359).
+function Test-Looks {
+    Step "looks lint (avatars: catalogue and files, licence, contrast on every profile colour; self-test)"
+    & (Join-Path $PSScriptRoot "lint-looks.ps1") -SelfTest
+    Record "looks lint" ($LASTEXITCODE -eq 0)
+}
+
 # The installer erases only the chosen drive (RUY-2404): scripts\lint-installer-disks.ps1 (shared with CI) and the
 # host tests of image\bib\installer-disks.py on made-up drives (pure Python, no packages).
 function Test-InstallerDisks {
@@ -4336,6 +4343,7 @@ function Test-SourceLints {
     Test-SpecComponents
     Test-FontCoverage
     Test-InstallerDisks
+    Test-Looks
     Test-QmlTests
     Test-ExceptionTraps
     Test-LinuxPaths
