@@ -67,6 +67,7 @@ class Pad:
         except OSError:
             os.close(self.fd)
             raise
+        self.strong = {}   # an uploaded effect's number: whether it moves a motor
         self.over = threading.Event()
         self.motors = threading.Thread(target=self._answer, daemon=True)
         self.motors.start()
@@ -92,8 +93,12 @@ class Pad:
         """Its /dev/input/event<n>, as a game opens it."""
         name = bytearray(64)
         fcntl.ioctl(self.fd, UI_GET_SYSNAME, name)
-        found = glob.glob("/sys/devices/virtual/input/" + name.split(b"\0")[0].decode() + "/event*")
-        return "/dev/input/" + os.path.basename(found[0]) if found else "no event node"
+        for _ in range(40):   # the first controller since the PC started waits for the kernel's evdev module
+            found = glob.glob("/sys/devices/virtual/input/" + name.split(b"\0")[0].decode() + "/event*")
+            if found:
+                return "/dev/input/" + os.path.basename(found[0])
+            time.sleep(0.05)
+        return "no event node"
 
     def _answer(self):
         """The motors. A game that uploads a rumble waits until this has answered."""
@@ -105,10 +110,12 @@ class Pad:
 
     def motor_event(self, kind, code, value):
         if kind == EV_UINPUT and code == UI_FF_UPLOAD:
-            self._done(UI_BEGIN_FF_UPLOAD, UI_END_FF_UPLOAD, 104, value)
+            effect = self._done(UI_BEGIN_FF_UPLOAD, UI_END_FF_UPLOAD, 104, value)
+            number, = struct.unpack_from("h", effect, 10)
+            self.strong[number] = any(struct.unpack_from("2H", effect, 24))
         elif kind == EV_UINPUT and code == UI_FF_ERASE:
             self._done(UI_BEGIN_FF_ERASE, UI_END_FF_ERASE, 12, value)
-        elif kind == EV_FF and value and code < FF_RUMBLE:   # an effect's number; from 0x60 on it is a setting
+        elif kind == EV_FF and value and self.strong.get(code):   # SDL ends a rumble with an effect of strength 0
             say(f"controller {self.number} rumbles")
 
     def _done(self, begin, end, size, request):
@@ -117,6 +124,7 @@ class Pad:
         fcntl.ioctl(self.fd, begin, answer)
         struct.pack_into("i", answer, 4, 0)
         fcntl.ioctl(self.fd, end, bytes(answer))
+        return answer
 
     def send(self, kind, code, value):
         os.write(self.fd, EVENT.pack(0, 0, kind, code, value) + EVENT.pack(0, 0, EV_SYN, 0, 0))

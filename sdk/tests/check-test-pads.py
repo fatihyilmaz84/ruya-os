@@ -33,6 +33,8 @@ class Uinput:
 
     def __init__(self, refuses=0):
         self.refuses, self.asked, self.sent, self.open_fds, self.slept = refuses, {}, [], set(), []
+        self.effect = (0, 0, 0)     # the next upload's number, strong and weak motor
+        self.late = 0   # looks at /sys before the event node is there
 
     def open(self, path, _flags):
         assert path == "/dev/uinput"
@@ -48,6 +50,14 @@ class Uinput:
         self.asked[fd].append((request, bytes(value) if isinstance(value, (bytes, bytearray)) else value))
         if request == tool.UI_GET_SYSNAME:
             value[:8] = b"input%d" % fd
+        if request == tool.UI_BEGIN_FF_UPLOAD:
+            struct.pack_into("H", value, 8, tool.FF_RUMBLE)
+            struct.pack_into("h", value, 10, self.effect[0])
+            struct.pack_into("2H", value, 24, *self.effect[1:])
+
+    def glob(self, pattern):
+        self.late -= 1
+        return [] if self.late >= 0 else [pattern.replace("*", "7")]
 
     def write(self, fd, data):
         first, end = tool.EVENT.iter_unpack(data)
@@ -55,16 +65,17 @@ class Uinput:
         self.sent.append((fd, *first[2:]))
 
 
-def run(*argv, stdin="", refuses=0):
+def run(*argv, stdin="", refuses=0, late=0):
     """The kernel, what the script printed and its exit code."""
     kernel, out, real = Uinput(refuses), io.StringIO(), (sys.argv, sys.stdin, tool.os, tool.select, tool.time, tool.glob)
     fcntl.ioctl = kernel.ioctl
+    kernel.late = late
     sys.argv, sys.stdin = ["test-pads.py", *argv], io.StringIO(stdin)
     tool.os = types.SimpleNamespace(open=kernel.open, write=kernel.write, close=kernel.open_fds.remove, path=os.path,
                                     O_RDWR=2, O_NONBLOCK=0, O_CLOEXEC=0)
     tool.select = types.SimpleNamespace(select=lambda *_a: ([], [], []))
     tool.time = types.SimpleNamespace(sleep=kernel.slept.append)
-    tool.glob = types.SimpleNamespace(glob=lambda pattern: [pattern.replace("*", "7")])
+    tool.glob = types.SimpleNamespace(glob=kernel.glob)
     try:
         with contextlib.redirect_stdout(out):
             code = tool.main()
@@ -87,6 +98,11 @@ check("the left stick's range", struct.unpack("H2x6i", values(tool.UI_ABS_SETUP)
 setup = struct.unpack("4H80sI", values(tool.UI_DEV_SETUP)[0])
 check("its identity", setup[:4] == (3, 0x045E, 0x028E, 0x0114) and setup[4].rstrip(b"\0") == b"Test Controller 1", setup)
 check("it is made last and removed", [r for r, _ in asked][-3:] == [tool.UI_DEV_CREATE, tool.UI_GET_SYSNAME, tool.UI_DEV_DESTROY], asked)
+
+_, said, _ = run("quit", late=3)
+check("an event node that comes late is waited for", said.count("/dev/input/event7") == 2, said)
+_, said, code = run("quit", late=1000)
+check("no event node: it says so and goes on", code == 0 and said.count("no event node") == 2, said)
 
 phys = lambda k: [v for calls in k.asked.values() for r, v in calls if r == tool.UI_SET_PHYS]  # noqa: E731
 check("a PC's controllers have no seat", phys(kernel) == [b"test-pads/1\0", b"test-pads/2\0"], phys(kernel))
@@ -116,16 +132,20 @@ for number, want in ((errno.EACCES, "with sudo"), (errno.ENOENT, "modprobe uinpu
 # The motors: a game waits in its upload until the kernel has our answer, 0.
 kernel, out = Uinput(), io.StringIO()
 fcntl.ioctl = kernel.ioctl
-pad = types.SimpleNamespace(number=1, fd=FIRST)
+pad = types.SimpleNamespace(number=1, fd=FIRST, strong={})
 pad._done = lambda *a: tool.Pad._done(pad, *a)
 kernel.asked[FIRST] = []
 kernel.open_fds.add(FIRST)
+LOUD, STILL = (3, 0x6000, 0), (3, 0, 0)
 with contextlib.redirect_stdout(out):
-    for event in ((tool.EV_UINPUT, tool.UI_FF_UPLOAD, 5), (tool.EV_FF, 3, 1), (tool.EV_FF, 3, 0), (tool.EV_FF, 0x60, 9), (tool.EV_UINPUT, tool.UI_FF_ERASE, 6)):
+    for effect, event in ((LOUD, (tool.EV_UINPUT, tool.UI_FF_UPLOAD, 5)), (LOUD, (tool.EV_FF, 3, 1)), (LOUD, (tool.EV_FF, 3, 0)), (LOUD, (tool.EV_FF, 0x60, 9)),
+                          (STILL, (tool.EV_UINPUT, tool.UI_FF_UPLOAD, 6)), (STILL, (tool.EV_FF, 3, 1)), (STILL, (tool.EV_UINPUT, tool.UI_FF_ERASE, 7))):
+        kernel.effect = effect
         tool.Pad.motor_event(pad, *event)
 check("an upload and an erase are answered", [(r, len(v), struct.unpack_from("Ii", v)) for r, v in kernel.asked[FIRST]] == [
-    (0xC06855C8, 104, (5, 0)), (0x406855C9, 104, (5, 0)), (0xC00C55CA, 12, (6, 0)), (0x400C55CB, 12, (6, 0))], kernel.asked)
-check("a rumble is said once", out.getvalue() == "test-pads: controller 1 rumbles\n", out.getvalue())
+    (0xC06855C8, 104, (5, 0)), (0x406855C9, 104, (5, 0)), (0xC06855C8, 104, (6, 0)), (0x406855C9, 104, (6, 0)),
+    (0xC00C55CA, 12, (7, 0)), (0x400C55CB, 12, (7, 0))], kernel.asked)
+check("a rumble is said once, its end (strength 0) is not", out.getvalue() == "test-pads: controller 1 rumbles\n", out.getvalue())
 
 print("check-test-pads: " + ("FAILED" if failed else "ok"))
 sys.exit(failed != 0)
