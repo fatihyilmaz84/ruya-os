@@ -59,6 +59,9 @@ static struct {
                               const char *interface, const char *member,
                               int (*fn)(sd_bus_message *m, void *arg, void *error),
                               int (*installed)(sd_bus_message *m, void *arg, void *error), void *arg);
+    int (*add_match_async)(sd_bus *bus, sd_bus_slot **slot, const char *match,
+                           int (*fn)(sd_bus_message *m, void *arg, void *error),
+                           int (*installed)(sd_bus_message *m, void *arg, void *error), void *arg);
     sd_bus_slot *(*slot_unref)(sd_bus_slot *slot);
     int (*new_method_call)(sd_bus *bus, sd_bus_message **m, const char *to, const char *path,
                            const char *interface, const char *member);
@@ -128,8 +131,8 @@ static int64_t now(void)
 }
 
 /* Once in each round of the loop, after a wait of up to `wait` ms (-1: no limit, and then nothing has a deadline: all of
- * it counts, for the pace). More than that and FROZEN_MS is time in which the process did not run. Not all of it is taken away: a thread that is late
- * in every round still comes to its deadlines. */
+ * it counts, for the pace). More than that and FROZEN_MS is time in which the process did not run. Not all of it is
+ * taken away: a thread that is late in every round still comes to its deadlines. */
 static void time_passed(int64_t wait)
 {
     const int64_t clock = ruya_bus_clock(), most = wait < 0 ? INT64_MAX : wait + FROZEN_MS;
@@ -457,7 +460,7 @@ static int on_owner_changed(sd_bus_message *m, void *arg, void *unused)
     const char *name, *before, *after;
     (void)arg, (void)unused;
     /* Before the first answer of GetNameOwner this changes nothing: that answer is newer. */
-    if (ready && ruya_sd.message_read(m, "sss", &name, &before, &after) > 0 && strcmp(name, SERVICE) == 0)
+    if (ready && ruya_sd.message_read(m, "sss", &name, &before, &after) > 0)
         set_owner(after);
     return 0;
 }
@@ -524,8 +527,8 @@ static int load(void)
 #define SD(member) {"sd_bus_" #member, &sd.member}
 #define MESSAGE(member) {"sd_bus_" #member, &ruya_sd.member}
         SD(open_system), SD(process), SD(get_fd), SD(get_events), SD(get_timeout), SD(call_async),
-        SD(match_signal_async), SD(slot_unref), SD(message_unref), SD(message_get_error), SD(message_get_sender),
-        SD(message_get_member), {"sd_bus_message_new_method_call", &sd.new_method_call},
+        SD(match_signal_async), SD(add_match_async), SD(slot_unref), SD(message_unref), SD(message_get_error),
+        SD(message_get_sender), SD(message_get_member), {"sd_bus_message_new_method_call", &sd.new_method_call},
         {"sd_bus_close_unref", &sd.close_unref},
         MESSAGE(message_append), MESSAGE(message_open_container), MESSAGE(message_close_container),
         MESSAGE(message_read), MESSAGE(message_enter_container), MESSAGE(message_exit_container),
@@ -573,9 +576,12 @@ static int connect_bus(void)
         ruya_bus_say("no system bus: %s", strerror(-r));
         return r == -EMFILE || r == -ENFILE ? -EMFILE : connected_once ? -EIO : -ENOSYS;
     }
-    /* First the word of every change, then who has the name now: the bus keeps the order. */
-    r = sd.match_signal_async(bus, NULL, DBUS, "/org/freedesktop/DBus", DBUS, "NameOwnerChanged", on_owner_changed,
-                              on_matched, NULL);
+    /* First the word of every change, then who has the name now: the bus keeps the order. Of the service's name only:
+     * what else comes and goes on the bus must not wake the game's process. */
+    r = sd.add_match_async(bus, NULL,
+                           "type='signal',sender='" DBUS "',path='/org/freedesktop/DBus',interface='" DBUS "',"
+                           "member='NameOwnerChanged',arg0='" SERVICE "'",
+                           on_owner_changed, on_matched, NULL);
     for (ruya_bus_part *part = parts; r >= 0 && part; part = part->next)
         r = match_part(part);
     if (r >= 0)

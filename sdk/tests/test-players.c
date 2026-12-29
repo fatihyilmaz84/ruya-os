@@ -282,6 +282,13 @@ static void it_sleeps(void)
     const int waits = bus_waits;
     usleep(2500000);
     CHECK(bus_waits == waits && CALLS == 1, "it woke up %d times", bus_waits - waits);
+    for (int i = 0; i < 5; i++) { /* other programs come and go */
+        sd_bus *other = NULL;
+        CHECK(sd_bus_open_system(&other) >= 0 && sd_bus_request_name(other, "org.example.Other", 0) >= 0, "another program");
+        sd_bus_flush_close_unref(other);
+    }
+    usleep(300000);
+    CHECK(bus_waits == waits, "other programs woke it up %d times", bus_waits - waits);
 
     freeze_at = 1; /* as it wakes up for the signal */
     seat(1, 2, RED, 0);
