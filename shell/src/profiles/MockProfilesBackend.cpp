@@ -374,13 +374,13 @@ void MockProfilesBackend::createProfile(int requestId, const QString &adminId, c
     reply(QStringLiteral("ok"), created.info.id);
 }
 
-void MockProfilesBackend::setPin(const QString &id, const QString &oldPin, const QString &newPin)
+void MockProfilesBackend::setPin(int requestId, const QString &id, const QString &oldPin, const QString &newPin)
 {
-    auto reply = [this, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
-        QTimer::singleShot(0, this, [this, id, status, attemptsLeft, retryAfterSecs] {
+    auto reply = [this, requestId, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
+        answerTry(requestId, [this, requestId, id, status, attemptsLeft, retryAfterSecs] {
             if (status == QLatin1String("ok"))
                 publishList();
-            emit setPinFinished(id, status, attemptsLeft, retryAfterSecs);
+            emit setPinFinished(id, status, attemptsLeft, retryAfterSecs, requestId);
         });
     };
 
@@ -450,13 +450,13 @@ void MockProfilesBackend::updateProfile(int requestId, const QString &id, const 
     reply(QStringLiteral("ok"));
 }
 
-void MockProfilesBackend::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
+void MockProfilesBackend::deleteProfile(int requestId, const QString &adminId, const QString &adminPin, const QString &id)
 {
-    auto reply = [this, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
-        QTimer::singleShot(0, this, [this, id, status, attemptsLeft, retryAfterSecs] {
+    auto reply = [this, requestId, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
+        answerTry(requestId, [this, requestId, id, status, attemptsLeft, retryAfterSecs] {
             if (status == QLatin1String("ok"))
                 publishList();
-            emit deleteFinished(id, status, attemptsLeft, retryAfterSecs);
+            emit deleteFinished(id, status, attemptsLeft, retryAfterSecs, requestId);
         });
     };
 

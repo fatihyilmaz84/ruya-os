@@ -20,6 +20,7 @@ QtObject {
     property string profileId
     property string mode: "change"      // "change" | "remove"
     property string oldPin
+    property int request: 0             // the call that is awaited (Profiles.setPin's id)
 
     signal finished(string status, int attemptsLeft, int retryAfterSecs)
     signal aborted()
@@ -61,7 +62,7 @@ QtObject {
 
     function apply(newPin) {
         step = "setting"
-        Profiles.setPin(profileId, oldPin, newPin)
+        request = Profiles.setPin(profileId, oldPin, newPin)
     }
 
     property Connections padEvents: Connections {
@@ -84,8 +85,8 @@ QtObject {
     property Connections serviceEvents: Connections {
         target: Profiles
 
-        function onSetPinFinished(id, status, attemptsLeft, retryAfterSecs) {
-            if (flow.step !== "setting" || id !== flow.profileId)
+        function onSetPinFinished(id, status, attemptsLeft, retryAfterSecs, requestId) {
+            if (flow.step !== "setting" || requestId !== flow.request)
                 return
             flow.forget()
             flow.finished(status, attemptsLeft, retryAfterSecs)
