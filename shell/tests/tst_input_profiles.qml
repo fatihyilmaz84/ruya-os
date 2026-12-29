@@ -349,7 +349,7 @@ Item {
             for (const item of ["flatpak:org.example.Racer", "quake"])
                 compare(effective(tc.me, item)[4], "invalid", item)
             Input.mockGuest("g1", true)
-            Input.setRoute("shell", "", "", tc.me, "")
+            Input.setRoute("shell", "", "", "", tc.me, "")
             compare(effective("g1", rom)[6], ["rom", "emu", "default"], "a guest: player 1's of the game")
             Input.mockGuest("g1", false)
             const row = list().find(r => r.id === "rom")

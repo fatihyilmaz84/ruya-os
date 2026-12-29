@@ -15,8 +15,7 @@
   profile) since RUY-121 (ADR-017 seats; the seat gate is on since RUY-122, see Players), the
   device record's owner since RUY-124, and who
   drives the UI (ForeignInput, SetNavigator; 06 §11.3) since RUY-38; every other member below is
-  still DRAFT and not served (OwnershipMode T-371). Controls for one game are planned: PLANNED, at
-  the end of this header (RUY-43).
+  still DRAFT and not served (OwnershipMode T-371, StoredItems RUY-2455).
   The design is docs/specs/06-input.md. Each task may change what it builds here (contracts are
   drafts until the first release, root CLAUDE.md); RUY-403's served-vs-XML test must check only
   the built members.
@@ -132,18 +131,6 @@
                             game's profile: it holds a value (a layout, a mapping, a setting), also one
                             equal to what lies below it, which differs per pad and player
   ListProfiles lists the built-ins first, then the stored profiles by id.
-
-  PLANNED: controls for one game (RUY-490, 06 section 7.1). They can be stored, assigned and read;
-  the two members below do not say yet which item runs, so a pad has the controls of its app and of
-  all games (RUY-2452). StoredItems (RUY-2455) is not served yet.
-    SetRoute(route, instance, app_id, item, profile, pads)
-    PreparePads(app_id, item, profile, pads)
-        item: the Library1 item id of what runs, as the running record of Session1 has it:
-        "flatpak:<app id>", "rom:<entry id>" or "steam:<appid>"; "" exactly when app_id is "".
-        "invalid" for another form, and for a "flatpak:" item of another app than app_id.
-        SetRoute's word counts at every call: another item for the same instance changes what the
-        pads do and not the pads, and what is held then gives nothing until it is let go.
-        PreparePads again with another item: the same pads.
 -->
 <node>
   <interface name="org.ruyaos.Input1">
@@ -227,12 +214,17 @@
                      behind Home or the Hub, and of a game being closed until it has exited (it saves
                      its controller choice on quit), so its pads outlive the Close. "overlay" with ""
                      (an overlay that names no app; the shell no longer sends it) destroys them
-           app_id    the Flatpak id of that app (planned: beside it the item that runs, see
-                     PLANNED, RUY-43), "" exactly when instance is ""; only its form is checked (the
+           app_id    the Flatpak id of that app, "" exactly when instance is ""; only its form is checked (the
                      rule of Session1: three dot-separated parts or more), it is not looked up.
                      An id of the image's own installation (every "org.ruyaos.*" id: a first-party
                      UI app such as the ROM Manager) also makes the virtual pads of every seat run
                      the built-in default mapping, never a profile's remap (RUY-1789)
+           item      the Library1 item id of what the app runs, as Session1's running record has it:
+                     "flatpak:<app id>" (the app itself), "rom:<entry id>" or "steam:<appid>"; ""
+                     exactly when app_id is "". It says whose controls the pads have (06 §7.1). It
+                     counts at every call: another item for the same instance keeps the same pads
+                     and gives them its controls, and what is held then goes up and gives nothing
+                     until it is let go (a "steam:" item has no controls of its own)
            profile   the active console profile id ("p1"), "" only for "shell" before a sign-in
                      and always for "locked"
            pads      what the app's virtual pads are (RUY-2339): "match" (each pad is the kind of
@@ -242,8 +234,8 @@
                      when this call makes the instance the pads' owner, and is checked but has no
                      effect while the instance owns them already, or takes prepared pads
                      (PreparePads below). An "org.ruyaos.*" app gets Xbox pads whatever it says
-         Status: "ok", "invalid" (unknown route, a malformed or missing instance or app_id, another
-         word for pads, a profile for "locked"), "unknown-profile" (not a profile account: root, system users and
+         Status: "ok", "invalid" (unknown route, a malformed or missing instance, app_id or item, a
+         "flatpak:" item of another app than app_id, another word for pads, a profile for "locked"), "unknown-profile" (not a profile account: root, system users and
          ruya-shell never are). Virtual pads exist only for "app" (and before it, for PreparePads
          below, RUY-837), and stay for "overlay" with the
          same instance and profile, frozen or not, and for the "app" that follows it: the same
@@ -267,6 +259,7 @@
       <arg name="route" type="s" direction="in"/>
       <arg name="instance" type="s" direction="in"/>
       <arg name="app_id" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
       <arg name="profile" type="s" direction="in"/>
       <arg name="pads" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -297,17 +290,21 @@
          60 s"). The set-aside pads go when the new game takes its own.
            app_id   the Flatpak id about to start (the form rule of SetRoute, which also decides
                     that a first-party "org.ruyaos.*" app's pads run the default mapping)
+           item     what the app is about to run, as for SetRoute: the pads have its controls from
+                    the first input on
            profile  the active console profile, the route's (the Trust rule of SetRoute)
            pads     "match" or "xbox", as for SetRoute (RUY-2339); the game keeps it for its run
-         Status, checked in this order: "invalid" (a malformed app_id, another word for pads), "unknown-profile" (not a
+         Status, checked in this order: "invalid" (a malformed app_id or item, another word for pads), "unknown-profile" (not a
          profile account), "not-allowed" (the route is "locked" or "app", or profile is not the
          route's; also when the preparation ended before its pads were ready: replaced or
          destroyed), "failed" (a pad's ACL could not be set, also by its fallback), "ok" (every pad
          is ready; also with no seated pad, or when SetRoute bound them first). The same app_id,
-         profile and pads again while prepared: the same pads, and the 60 s start again. Another
+         profile and pads again while prepared: the same pads, and the 60 s start again; another item
+         changes only their controls. Another
          value of pads makes them anew, as for another app. -->
     <method name="PreparePads">
       <arg name="app_id" type="s" direction="in"/>
+      <arg name="item" type="s" direction="in"/>
       <arg name="profile" type="s" direction="in"/>
       <arg name="pads" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -501,7 +498,7 @@
          shell's accept and back glyphs follow it (RUY-41). -->
     <property name="ConfirmButton" type="s" access="read"/>
 
-    <!-- Controller profiles (T-369 built; for one game: PLANNED in the header, RUY-43), stored per console
+    <!-- Controller profiles (T-369; for one game RUY-2452), stored per console
          profile (`profile`, which must be a profile account, else "unknown-profile"). Every change
          (save, delete, assign) is one ProfilesChanged and reaches the virtual pads of that console
          profile at once: what each pad emits is every profile that applies to it (06 §7.1), one of the

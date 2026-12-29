@@ -757,11 +757,11 @@ void Input::mockSetProfileStatus(const QString &method, const QString &status)
         mock->setProfileStatus(method, status);
 }
 
-void Input::setRoute(const QString &route, const QString &instance, const QString &appId, const QString &profile,
-                     const QString &pads)
+void Input::setRoute(const QString &route, const QString &instance, const QString &appId, const QString &item,
+                     const QString &profile, const QString &pads)
 {
-    const bool same = route == m_route && instance == m_instance && appId == m_appId && profile == m_profile
-                      && pads == m_padChoice;
+    const bool same = route == m_route && instance == m_instance && appId == m_appId && item == m_item
+                      && profile == m_profile && pads == m_padChoice;
     // The same route again: nothing to do while its call is on its way or was answered "ok"; a
     // failed or refused one is sent again.
     if (same && (m_status.isEmpty() || m_status == QLatin1String("ok")))
@@ -771,6 +771,7 @@ void Input::setRoute(const QString &route, const QString &instance, const QStrin
         m_route = route;
         m_instance = instance;
         m_appId = appId;
+        m_item = item;
         m_profile = profile;
         m_padChoice = pads;
         emit routeChanged();
@@ -788,10 +789,10 @@ void Input::setRoute(const QString &route, const QString &instance, const QStrin
     send();
 }
 
-int Input::preparePads(const QString &appId, const QString &profile, const QString &pads)
+int Input::preparePads(const QString &appId, const QString &item, const QString &profile, const QString &pads)
 {
     const int call = ++m_lastPrepare;
-    m_backend->preparePads(call, appId, profile, pads);
+    m_backend->preparePads(call, appId, item, profile, pads);
     return call;
 }
 
@@ -820,7 +821,7 @@ void Input::send()
         m_status.clear();
         emit statusChanged();
     }
-    m_backend->setRoute(m_route, m_instance, m_appId, m_profile, m_padChoice);
+    m_backend->setRoute(m_route, m_instance, m_appId, m_item, m_profile, m_padChoice);
 }
 
 QVariantList Input::mockCalls() const

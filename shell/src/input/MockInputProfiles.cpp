@@ -567,7 +567,7 @@ bool MockInputProfiles::running(const QString &appId, const QString &item, QStri
         && (appId.isEmpty() || !(matches(RomItem, item) || matches(QStringLiteral("steam:[0-9]{1,10}"), item))))
         return false;
     for (const QString &scope : {item, app}) {
-        if (hasControls(scope) && !scopes->contains(scope))
+        if (scopes && hasControls(scope) && !scopes->contains(scope))
             scopes->append(scope);
     }
     return true;

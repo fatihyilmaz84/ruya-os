@@ -37,6 +37,8 @@ public:
     // One call of the table (InputProfileCalls.h): `args` by in-argument name, the reply by
     // out-argument name. `changed` is set to the console profile whose profiles changed, else "".
     QVariantMap call(const QString &method, const QVariantMap &args, QString *changed);
+    // Whether the app `appId` can run `item`: an item id, and for a "flatpak:" one that app's. Both may be "".
+    bool runs(const QString &appId, const QString &item) const { return running(appId, item, nullptr); }
     void reset();
     // The console profiles with a directory in the service's store (RUY-468): one is made by the
     // first write (a save, an assignment, a Confirm button) and goes with ForgetConsoleProfile.

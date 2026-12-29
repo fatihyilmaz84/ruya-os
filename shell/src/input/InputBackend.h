@@ -25,12 +25,12 @@ public:
     // does not read as a dead service.
     bool serviceOwned() const { return m_serviceOwned; }
     // Input1.SetRoute(route, instance, app_id, profile, pads); the answer arrives as routeFinished.
-    virtual void setRoute(const QString &route, const QString &instance, const QString &appId,
+    virtual void setRoute(const QString &route, const QString &instance, const QString &appId, const QString &item,
                           const QString &profile, const QString &pads) = 0;
     // Input1.PreparePads(app_id, profile, pads) (RUY-837): the pads of a game about to start; the answer
     // arrives as preparePadsFinished with the same call number (the service answers once
     // the pads are ready; LaunchPads.qml bounds the wait).
-    virtual void preparePads(int call, const QString &appId, const QString &profile, const QString &pads) = 0;
+    virtual void preparePads(int call, const QString &appId, const QString &item, const QString &profile, const QString &pads) = 0;
     // Input1.ListDevices; the answer arrives as devicesListed (the newest request only).
     virtual void refreshDevices() = 0;
     // Input1.GetCapabilities(device_id); the answer arrives as capabilitiesFinished.

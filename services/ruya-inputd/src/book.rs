@@ -615,6 +615,14 @@ impl<'a> Whose<'a> {
             guest_of: None,
         }
     }
+
+    /// A player's in a session of `lead`, which a temporary guest shares.
+    pub fn seat(player: &'a str, guest: bool, lead: &'a str) -> Whose<'a> {
+        Whose {
+            player,
+            guest_of: (guest && player != lead).then_some(lead),
+        }
+    }
 }
 
 /// The shelf the files of a console profile make: every file is checked, one that fails is journaled
@@ -2316,14 +2324,12 @@ mod tests {
         }
         let start = std::time::Instant::now();
         let again = opened(DirStore::new(root.clone()));
-        println!(
-            "{MAX_PROFILES} profiles and assignments read in {:?}",
-            start.elapsed()
-        );
+        let took = start.elapsed();
         let list = again.list("p1").unwrap();
         assert_eq!(list.iter().filter(|s| s.assigned).count(), MAX_PROFILES);
         let size = fs::metadata(root.join("p1").join(ASSIGNMENTS)).unwrap();
         assert!(size.len() < MAX_CONTROL_BYTES as u64, "{}", size.len());
+        println!("{} bytes of assignments, all read in {took:?}", size.len());
     }
 
     #[test]

@@ -872,18 +872,18 @@ Item {
             // The route "app" ends the test; back in "shell" it starts again. An overlay with a game's instance
             // (a game frozen or closing behind Home, RUY-611) keeps it: before, any route but "shell" ended it.
             openTest(ds)
-            Input.setRoute("overlay", "i1", "org.example.Racer", "p2", "xbox")
+            Input.setRoute("overlay", "i1", "org.example.Racer", "flatpak:org.example.Racer", "p2", "xbox")
             tryCompare(Input, "status", "ok")
             verify(Input.mockTestRunning(ds), "an overlay keeps the test")
-            Input.setRoute("app", "i1", "org.example.Racer", "p2", "xbox")
+            Input.setRoute("app", "i1", "org.example.Racer", "flatpak:org.example.Racer", "p2", "xbox")
             tryVerify(() => !Input.mockTestRunning(ds), 2000, "a route change to the app ends the test")
             compare(tc.shell.currentPage, "buttonTest", "the page stays")
-            Input.setRoute("shell", "", "", "p2", "")
+            Input.setRoute("shell", "", "", "", "p2", "")
             tryVerify(() => Input.mockTestRunning(ds), 2000, "started again in the shell")
             // Also when the route comes back as an overlay with the held game (the test page stays open at Home).
-            Input.setRoute("app", "i1", "org.example.Racer", "p2", "xbox")
+            Input.setRoute("app", "i1", "org.example.Racer", "flatpak:org.example.Racer", "p2", "xbox")
             tryVerify(() => !Input.mockTestRunning(ds), 2000, "ended again by the app route")
-            Input.setRoute("overlay", "i1", "org.example.Racer", "p2", "xbox")
+            Input.setRoute("overlay", "i1", "org.example.Racer", "flatpak:org.example.Racer", "p2", "xbox")
             tryVerify(() => Input.mockTestRunning(ds), 2000, "started again under the overlay")
         }
 
@@ -1027,10 +1027,10 @@ Item {
             const row = openConfirm(ds)
             keyClick(Qt.Key_Left)                        // Right
             tryVerify(() => Input.mockConfirmButton("p2", ds) === "east", 2000)
-            Input.setRoute("shell", "", "", "p1", "")
+            Input.setRoute("shell", "", "", "", "p1", "")
             tryCompare(row, "currentLabel", "As on the controller")
             compare(Input.mockConfirmButton("p1", ds), "family", "p1 has no choice for the pad")
-            Input.setRoute("shell", "", "", "p2", "")
+            Input.setRoute("shell", "", "", "", "p2", "")
             tryCompare(row, "currentLabel", "Right")
         }
 

@@ -114,12 +114,12 @@ public:
 
     // Sends the route unless it is the one already asked for and that call did not fail.
     // `pads`: which pads the app gets for its run, "match" or "xbox" ("" with no instance; Input1.xml).
-    Q_INVOKABLE void setRoute(const QString &route, const QString &instance, const QString &appId,
+    Q_INVOKABLE void setRoute(const QString &route, const QString &instance, const QString &appId, const QString &item,
                               const QString &profile, const QString &pads);
     // Input1.PreparePads (RUY-837): the profile's virtual pads before the game starts, so a game that
     // opens its pad once at start-up finds it. Returns the call's number; padsPrepared brings the service's
     // answer with it. How long a launch waits for that, and which answer is its own, is LaunchPads.qml's.
-    Q_INVOKABLE int preparePads(const QString &appId, const QString &profile, const QString &pads);
+    Q_INVOKABLE int preparePads(const QString &appId, const QString &item, const QString &profile, const QString &pads);
 
     QVariantList devices() const { return m_devices; }
     QString devicesState() const { return m_devicesState; }
@@ -238,11 +238,11 @@ public:
     // players' change may come first).
     Q_INVOKABLE void mockRemovalDevicesDelayMs(int ms);
     Q_INVOKABLE int mockReplayPending() const;
-    // Every SetRoute that reached the mock service: [{ route, instance, appId, profile, pads }].
+    // Every SetRoute that reached the mock service: [{ route, instance, appId, item, profile, pads }].
     Q_INVOKABLE QVariantList mockCalls() const;
     Q_INVOKABLE void mockClearCalls();
     // PreparePads (RUY-837): the mock answers after `ms` (0 by default; -1: never); every call as
-    // { appId, profile, pads, route }; the app id whose prepared pads wait for a route ("" for none).
+    // { appId, item, profile, pads, route }; the app id whose prepared pads wait for a route ("" for none).
     Q_INVOKABLE void mockPrepareDelayMs(int ms);
     Q_INVOKABLE QVariantList mockPrepareCalls() const;
     Q_INVOKABLE QString mockPreparedAppId() const;
@@ -393,6 +393,7 @@ private:
     QString m_route;
     QString m_instance;
     QString m_appId;
+    QString m_item;
     QString m_profile;
     QString m_padChoice;
     QString m_status;

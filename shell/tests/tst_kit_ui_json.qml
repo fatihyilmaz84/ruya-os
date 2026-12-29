@@ -173,7 +173,7 @@ Item {
             tryVerify(() => ui("ruya-a").safeArea === 0.03)
             DeviceSettings.language = "tr"
             tryVerify(() => ui("ruya-a").language === "tr")
-            Input.setRoute("shell", "", "", "p2", "")
+            Input.setRoute("shell", "", "", "", "p2", "")
             Input.setConfirmButton(ds, "east")
             tryVerify(() => Input.mockConfirmButton("p2", ds) === "east", 2000)
             Input.mockActiveInput(ds, "playstation")
@@ -191,13 +191,13 @@ Item {
         function test_pad1_confirm_is_seat_ones_resolved_button() {
             const dualSense = ds   // playstation
             const pro = "bluetooth-057e-2009-b7c0e1f2a3d4"   // nintendo
-            Input.setRoute("locked", "", "", "", "")
+            Input.setRoute("locked", "", "", "", "", "")
             tryVerify(() => Input.status === "ok" && Input.players.length === 0, 2000, "no seats while locked")
             makeWriter(["ruya-a"])
             tryVerify(() => ui("ruya-a") !== null)
             compare(ui("ruya-a").pad1Confirm, "")
 
-            Input.setRoute("shell", "", "", "p1", "")
+            Input.setRoute("shell", "", "", "", "p1", "")
             tryVerify(() => Input.status === "ok" && Input.mockServiceProfile() === "p1", 2000)
             Input.setConfirmButton(dualSense, "family")
             Input.setConfirmButton(pro, "family")
@@ -216,7 +216,7 @@ Item {
 
             Input.setConfirmButton(dualSense, "family")
             Input.setConfirmButton(pro, "family")
-            Input.setRoute("locked", "", "", "", "")
+            Input.setRoute("locked", "", "", "", "", "")
             tryVerify(() => ui("ruya-a").pad1Confirm === "", 2000, "nobody signed in: no seat-1 pad")
         }
 

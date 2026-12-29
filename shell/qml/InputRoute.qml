@@ -41,6 +41,9 @@ QtObject {
     // Session1's instance and Flatpak id of the app in front ("" when the shell does not know them).
     property string instance: ""
     property string appId: ""
+    // The Library item id of what that app runs: the app itself, until it is told the game. Another one for the same
+    // instance is sent at once: Input gives the same pads that game's controls (06 §7.1).
+    property string item: appId !== "" ? "flatpak:" + appId : ""
     // The app in front is frozen (the Hub paused it; a Thaw may be on its way).
     property bool frozen: false
     // Which pads the run a route names started with, function (instance, appId) -> "match" or "xbox" (LaunchPads.padsOf;
@@ -54,6 +57,7 @@ QtObject {
     // hold, RUY-1238: Close, Force quit, the system going down; Shell.qml).
     property string heldInstance: ""
     property string heldAppId: ""
+    property string heldItem: heldAppId !== "" ? "flatpak:" + heldAppId : ""
     // The window in front is the held game's own, which is being stopped (RUY-1238): the hold applies
     // with it in front too, as the shell no longer names the instance of a stopping app's window.
     property bool heldInFront: false
@@ -68,6 +72,7 @@ QtObject {
     property string sentRoute: ""
     property string sentInstance: ""
     property string sentAppId: ""
+    property string sentItem: ""
     property string sentProfile: ""
 
     readonly property bool holding: signedIn && (!appInFront || heldInFront) && heldInstance !== "" && heldAppId !== ""
@@ -92,18 +97,22 @@ QtObject {
                                           : route === "app" || route === "overlay" ? instance : ""
     readonly property string routeAppId: holding ? heldAppId
                                        : windowHold ? sentAppId : routeInstance !== "" ? appId : ""
+    readonly property string routeItem: holding ? heldItem
+                                      : windowHold ? sentItem : routeInstance !== "" ? item : ""
     readonly property string routeProfile: route === "locked" ? "" : profile
 
     readonly property string routePads: routeInstance !== "" ? padsOf(routeInstance, routeAppId) : ""
 
-    readonly property string request: route + "|" + routeInstance + "|" + routeAppId + "|" + routeProfile + "|" + routePads
+    readonly property string request: route + "|" + routeInstance + "|" + routeAppId + "|" + routeItem + "|" + routeProfile
+                                      + "|" + routePads
 
     function send() {
         sentRoute = route
         sentInstance = routeInstance
         sentAppId = routeAppId
+        sentItem = routeItem
         sentProfile = routeProfile
-        Input.setRoute(route, routeInstance, routeAppId, routeProfile, routePads)
+        Input.setRoute(route, routeInstance, routeAppId, routeItem, routeProfile, routePads)
     }
 
     onRequestChanged: Qt.callLater(router.send)
