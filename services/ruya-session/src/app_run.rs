@@ -727,16 +727,18 @@ mod tests {
         }
     }
 
+    /// How long the app lives on after the SIGTERM, and how long app-run waits for it.
+    const LIVES_ON: [(Option<Duration>, Duration); 3] = [
+        (None, Duration::ZERO),
+        (Some(Duration::from_secs(2)), Duration::from_secs(2)),
+        (Some(Duration::from_secs(3600)), session::STOP_GRACE),
+    ];
+
     /// RUY-2491: the scope's SIGTERM came first, or nobody stopped the run and something else ended
     /// its front end: the app is waited for as after our own SIGTERM, and app-run ends as the run did.
     #[test]
     fn a_run_that_died_of_sigterm_before_ours_is_a_stop() {
-        let secs = Duration::from_secs;
-        for (lives, waits) in [
-            (None, secs(0)),
-            (Some(secs(2)), secs(2)),
-            (Some(secs(3600)), session::STOP_GRACE),
-        ] {
+        for (lives, waits) in LIVES_ON {
             let mut os = Fake::new();
             os.app_end = Some(End::Signal(libc::SIGTERM));
             os.app_lives_for = lives;
@@ -750,7 +752,7 @@ mod tests {
         for end in [End::Signal(9), End::Code(143)] {
             let mut os = Fake::new();
             os.app_end = Some(end);
-            os.app_lives_for = Some(secs(3600));
+            os.app_lives_for = LIVES_ON[2].0;
             assert_eq!(app_run(&mut os, DisplayMode::X11), end);
             assert_eq!(os.age_at_server_stop, None, "{end:?}");
         }
@@ -760,13 +762,7 @@ mod tests {
     /// at the latest `session::STOP_GRACE` after the SIGTERM.
     #[test]
     fn the_x_server_outlives_a_stopped_app_that_saves() {
-        let secs = Duration::from_secs;
-        // How long the app lives on after the SIGTERM, and how long app-run waits for it.
-        for (lives, waits) in [
-            (None, secs(0)),
-            (Some(secs(2)), secs(2)),
-            (Some(secs(3600)), session::STOP_GRACE),
-        ] {
+        for (lives, waits) in LIVES_ON {
             let mut os = Fake::new();
             os.app_end = Some(End::Signal(15));
             os.stop_in_run = true;
@@ -779,7 +775,7 @@ mod tests {
         }
         // No stop: nothing is waited for, whatever still runs.
         let mut os = Fake::new();
-        os.app_lives_for = Some(secs(3600));
+        os.app_lives_for = LIVES_ON[2].0;
         assert_eq!(app_run(&mut os, DisplayMode::X11), End::Code(0));
         assert_eq!(os.age_at_server_stop, None);
     }
