@@ -125,6 +125,7 @@ Item {
                 if (c.route === "shell" || c.route === "locked")
                     compare(c.instance, "", "no instance outside app and overlay")
                 compare(c.pads, c.instance !== "" ? "match" : "", "the pads of " + c.route)
+                compare(c.item, c.appId !== "" ? "flatpak:" + c.appId : "", "the item of " + c.route)
             }
         }
 
@@ -297,6 +298,7 @@ Item {
             const calls = Input.mockPrepareCalls()
             compare(calls.length, 1, "one PreparePads")
             compare(calls[0].appId, launchedSpy.signalArguments[0][0], "for the game launched")
+            compare(calls[0].item, "flatpak:" + calls[0].appId, "the app is what it runs")
             compare(calls[0].profile, "p2")
             compare(calls[0].pads, "match")
             compare(calls[0].route, "shell", "asked while the shell is in front")
@@ -694,8 +696,36 @@ Item {
             signIn(1, "p2")
             const run = playRacer()
             expectRoute("app", run.instance, "org.example.Racer", "p2", "the game in front")
-            Input.setRoute("app", run.instance, "org.example.Racer", "p2", "auto")
+            Input.setRoute("app", run.instance, "org.example.Racer", "flatpak:org.example.Racer", "p2", "auto")
             tryCompare(Input, "status", "invalid", 2000, "no other word")
+        }
+
+        // Another game of the same run (RUY-2452): one call with it, on the same pads, and the gap between two windows of
+        // the run keeps it; a word that is no item of the app is refused.
+        function test_another_game_of_the_run_is_sent_at_once() {
+            start()
+            signIn(1, "p2")
+            const run = playRacer()
+            expectRoute("app", run.instance, "org.example.Racer", "p2", "the game in front")
+            const pads = Input.mockPadGeneration()
+            const n = Input.mockCalls().length
+            const route = find("inputRoute")
+            const rom = "rom:0123456789abcdef0123456789abcdef"
+            route.item = rom
+            tryVerify(() => Input.mockCalls().length === n + 1, 2000)
+            compare(Input.mockCalls()[n].item, rom)
+            tryCompare(Input, "status", "ok")
+            compare(Input.mockPadGeneration(), pads)
+            route.instance = ""
+            route.lookupPending = true
+            compare([route.windowHold, route.routeItem], [true, rom])
+            wait(50)                                     // a negative check: nothing is sent
+            compare(Input.mockCalls().length, n + 1)
+            Input.setRoute("app", run.instance, "org.example.Racer", "flatpak:org.example.Other", "p2", "match")
+            tryCompare(Input, "status", "invalid")
+            Input.setRoute("app", run.instance, "org.example.Racer", "", "p2", "match")
+            tryVerify(() => Input.mockCalls().length === n + 3)
+            tryCompare(Input, "status", "invalid")
         }
 
         // Asking for the route the service already holds sends nothing; asking again after a failure does.
@@ -704,17 +734,17 @@ Item {
             signIn(1, "p2")
             expectRoute("shell", "", "", "p2", "Home")
             const n = Input.mockCalls().length
-            Input.setRoute("shell", "", "", "p2", "")
+            Input.setRoute("shell", "", "", "", "p2", "")
             wait(50)                                     // a negative check: nothing is sent
             compare(Input.mockCalls().length, n, "the same route is not sent again")
             Input.mockFail(true)
-            Input.setRoute("shell", "", "", "p3", "")
+            Input.setRoute("shell", "", "", "", "p3", "")
             tryCompare(Input, "status", "failed")
             Input.mockFail(false)
-            Input.setRoute("shell", "", "", "p3", "")
+            Input.setRoute("shell", "", "", "", "p3", "")
             tryCompare(Input, "status", "ok")
             compare(Input.mockServiceProfile(), "p3", "the failed route was sent again")
-            Input.setRoute("shell", "", "", "p2", "")          // back to what the shell says
+            Input.setRoute("shell", "", "", "", "p2", "")          // back to what the shell says
             tryCompare(Input, "status", "ok")
         }
 

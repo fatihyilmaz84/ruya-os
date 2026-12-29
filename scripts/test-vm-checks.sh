@@ -3233,6 +3233,61 @@ out="$(FAKE_PROBE_FAIL=1 runplayers "$pl/with")"; rc=$?
 expect_contains "players: a FAIL of the probe fails the check" "$out" "SOME CHECKS FAILED"
 [ "$rc" = 1 ] && pass "players: a FAIL of the probe: exit 1" || fail "players: a FAIL of the probe: exit $rc"
 expect_contains "players: the profile is removed after a FAIL too" "$(cat "$tmp/players.log")" "DeleteProfile sss p1 1234 p7"
+# --- vm-input-check.sh, the block `bus_refuses` (RUY-2452): only access denied is a refusal --------------------------
+echo "vm-input-check.sh bus_refuses: another error than access denied FAILs"
+sed -n '/^# --- bus_refuses begin/,/^# --- bus_refuses end/p' "$here/vm-input-check.sh" > "$tmp/bus_refuses.sh"
+br_run() {
+    BR_OUT="$1" BR_RC="$2" bash -c 'ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; runuser() { echo "$BR_OUT"; return "$BR_RC"; }
+        . "$1"; bus_refuses nobody SetRoute s x' _ "$tmp/bus_refuses.sh" 2>&1
+}
+expect_contains "bus_refuses: access denied passes" "$(br_run "Call failed: Access denied" 1)" "PASS: SetRoute from nobody: access denied"
+expect_contains "bus_refuses: a wrong signature FAILs" "$(br_run "Call failed: Invalid arguments" 1)" "FAIL: SetRoute from nobody failed otherwise"
+expect_contains "bus_refuses: a call that works FAILs" "$(br_run 's "ok"' 0)" "FAIL: nobody could call SetRoute"
+
+# --- vm-input-check.sh profiles, the block `game controls` (RUY-2452): each assertion can fail ----------------------
+echo "vm-input-check.sh game controls: a game's profile over its emulator's, gone with ForgetItemControls"
+gc="$tmp/gamecontrols"; mkdir -p "$gc"
+sed -n '/^# --- game controls begin/,/^# --- game controls end/p' "$here/vm-input-check.sh" > "$gc/block.sh"
+# busctl as Input1 over a directory. GC_BUG breaks one: lost (nothing survives), kept (Forget removes nothing), wide
+# (Forget of the game removes the emulator's too), steam (a Steam game is taken), file (a file stays).
+cat > "$gc/run.sh" <<'SHIMEOF'
+svc=s; path=p; ifc=i; me=p1; INPUT_STATE_DIR="$1"; dir="$1/profiles/p1"; mkdir -p "$dir"
+ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }
+busctl() {
+    shift 5
+    case "$1" in
+    SaveProfile) local id; id="$(echo "$4" | grep -o '"id":"[^"]*"' | cut -d'"' -f4)"; echo "$4" > "$dir/$id.json"; echo "ssas \"ok\" \"$id\" 0" ;;
+    AssignProfile) case "$4" in steam:*) [ "$GC_BUG" = steam ] || { echo 's "invalid"'; return; } ;; esac; echo 's "ok"' ;;
+    GetEffectiveProfile)
+        local chain="" n=1 id
+        for id in vm-check-rom vm-check-emu; do [ -e "$dir/$id.json" ] && { chain="$chain\"$id\" "; n=$((n + 1)); }; done
+        echo "ssas \"ok\" \"{\\\"id\\\":\\\"vm-check-rom\\\"}\" $n $chain\"default\"" ;;
+    ForgetItemControls)
+        case "$GC_BUG:$4" in
+        kept:*) ;;
+        wide:rom:*) rm -f "$dir"/vm-check-*.json ;;
+        *:rom:*) rm -f "$dir/vm-check-rom.json" ;;
+        *) rm -f "$dir/vm-check-emu.json"; [ "$GC_BUG" = file ] && touch "$dir/vm-check-emu.json" ;;
+        esac
+        echo 's "ok"' ;;
+    esac
+}
+. "$2"
+game_controls_save
+[ "$GC_BUG" = lost ] && rm -f "$dir"/*
+game_controls_check
+SHIMEOF
+gc_run() { rm -rf "$gc/state"; GC_BUG="$1" fixture_ns=test.fixture bash "$gc/run.sh" "$gc/state" "$gc/block.sh" 2>&1; }
+out="$(gc_run "")"
+expect_contains "game controls: the game's stand on the emulator's" "$out" "PASS: after the restart the game's controls stand on its emulator's"
+expect_contains "game controls: only the game's go" "$out" "PASS: the game has its emulator's controls again"
+expect_lacks "game controls: a good service passes" "$out" "FAIL"
+expect_contains "game controls: a taken Steam game FAILs" "$(gc_run steam)" "FAIL: AssignProfile to a Steam game"
+expect_contains "game controls: lost at the restart FAILs" "$(gc_run lost)" "FAIL: the game's chain after the restart"
+expect_contains "game controls: a Forget that does nothing FAILs" "$(gc_run kept)" "FAIL: the game's controls are still in force"
+expect_contains "game controls: a Forget that takes too much FAILs" "$(gc_run wide)" "FAIL: the emulator's controls went with the game's"
+expect_contains "game controls: a file left FAILs" "$(gc_run file)" "FAIL: files are left"
+
 # --- vm-input-check.sh forget (RUY-468, the last step of `profiles`): each assertion can fail -----------------------
 echo "vm-input-check.sh forget: the directory goes, ../x is invalid and changes nothing, StoredConsoleProfiles ids only"
 fg="$tmp/forget"; mkdir -p "$fg/bin"
@@ -5634,7 +5689,7 @@ got="$(lwe_run nohelper)"
 echo "$got" | grep -q '^NOTE: no winedevice.exe' && [ "$(echo "$got" | tail -1)" = "rc=0 fail=0" ] && pass "launch-windows end step: a start without the pad helper is a NOTE, not a proof" || fail "launch-windows end step: no helper: '$got'"
 grep -q 'ruya-play-launch: {line}' "$here/../services/ruya-play-launch/src/linux.rs" && grep -qF 'os.log(&format!("| {line}"))' "$here/../services/ruya-play-launch/src/supervise.rs" && pass "launch-windows looks for the lines as the launcher writes them (ruya-play-launch: | ...)" || fail "the launcher's lines and told_lines disagree"
 # RUY-1342: check.exe has no window, so SetRoute "app" never makes the profile's virtual pad: launch-windows
-# asks for it with Input1.PreparePads(app, profile, xbox) as the shell does, once the held pad is seated, and
+# asks for it with Input1.PreparePads(app, item, profile, xbox) as the shell does, once the held pad is seated, and
 # asserts the answer. The fake as_shell prints the call and answers PP_REPLY.
 pp_run() { # <pad.log text, or - for no pad probe>: the function's output, then its exit code
     local w="$tmp/pp"; rm -rf "$w"; mkdir -p "$w"
@@ -5649,7 +5704,7 @@ pp_run() { # <pad.log text, or - for no pad probe>: the function's output, then 
     ) 2>&1
 }
 got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad ready /dev/input/event9\njoined ok 1')")"
-expect_contains "launch-windows: PreparePads goes to Input1 as sss with the app, the profile and the pads" "$got" "call busctl --system call org.ruyaos.Input1 /org/ruyaos/Input1 org.ruyaos.Input1 PreparePads sss play.x p7 xbox"
+expect_contains "launch-windows: PreparePads goes to Input1 as ssss with the app, its item, the profile and the pads" "$got" "call busctl --system call org.ruyaos.Input1 /org/ruyaos/Input1 org.ruyaos.Input1 PreparePads ssss play.x flatpak:play.x p7 xbox"
 expect_contains "launch-windows: an ok answer passes" "$got" "PASS: Input1.PreparePads of play.x answered ok"
 expect_contains "launch-windows: an ok answer returns 0" "$got" "rc=0"
 got="$(PP_REPLY='s "not-allowed"' pp_run "$(printf 'pad ready /dev/input/event9\njoined ok 1')")"
@@ -5657,7 +5712,7 @@ expect_contains "launch-windows: a refused PreparePads FAILs with the reply" "$g
 expect_contains "launch-windows: a refused PreparePads returns 1" "$got" "rc=1"
 got="$(PP_REPLY='s "ok"' pp_run "pad ready /dev/input/event9")"
 expect_contains "launch-windows: a pad that was never seated FAILs, quoting the probe's log" "$got" "FAIL: the held pad was not seated within 15 s (pad ready /dev/input/event9 )"
-expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads sss"
+expect_lacks "launch-windows: nothing asks Input before the pad is seated" "$got" "PreparePads ssss"
 got="$(PP_REPLY='s "ok"' pp_run "$(printf 'pad id usb-1\njoined not-allowed 0')")"
 expect_contains "launch-windows: a refused join FAILs, quoting the answer" "$got" "FAIL: the held pad was not seated within 15 s (pad id usb-1 joined not-allowed 0 )"
 got="$(PP_REPLY='s "ok"' pp_run -)"
@@ -5708,8 +5763,8 @@ lwc="$(sed -n '/^launch_windows_checks() {/,/^}/p' "$here/vm-play-check.sh")"
     && pass "vm-play-check.sh launch-windows: the pad comes before the sign-in and is seated after it" || fail "vm-play-check.sh launch-windows: hold_pad, sign_in, seat_pad, prepare_pads, prompt_absent, start_app are not in this order"
 [ "$(echo "$lwc" | grep -A1 '^    prompt_absent$' | tail -1 | sed 's/^ *//')" = 'start_app "$app" 1 || return' ] \
     && pass "vm-play-check.sh launch-windows prepares the pads right before its first launch (the 60 s of the prepared pads)" || fail "vm-play-check.sh launch-windows: PreparePads is not the call right before the first start_app"
-[ "$(sed -n '/<method name="PreparePads">/,/<\/method>/p' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep 'direction="in"' | grep -oE 'name="[a-z_]+" type="s"' | tr '\n' ' ')" = 'name="app_id" type="s" name="profile" type="s" name="pads" type="s" ' ] \
-    && pass "vm-play-check.sh calls Input1.PreparePads as (s, s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
+[ "$(sed -n '/<method name="PreparePads">/,/<\/method>/p' "$here/../api/dbus/org.ruyaos.Input1.xml" | grep 'direction="in"' | grep -oE 'name="[a-z_]+" type="s"' | tr '\n' ' ')" = 'name="app_id" type="s" name="item" type="s" name="profile" type="s" name="pads" type="s" ' ] \
+    && pass "vm-play-check.sh calls Input1.PreparePads as (s, s, s, s), the signature of Input1.xml" || fail "vm-play-check.sh: PreparePads does not match Input1.xml"
 
 #@@ section play-exit-codes
 echo "== vm-play-check.sh registry-cut and registry-after: the power goes after a Windows game (RUY-2375) =="

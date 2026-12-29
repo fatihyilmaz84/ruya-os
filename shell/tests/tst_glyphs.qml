@@ -196,7 +196,7 @@ Item {
 
         function test_accept_follows_the_active_pads_confirm_mode() {
             const bar = createTemporaryObject(barComponent, host)
-            Input.setRoute("shell", "", "", "p2", "")
+            Input.setRoute("shell", "", "", "", "p2", "")
             Input.setConfirmButton(ds, "east")
             tryVerify(() => Input.mockConfirmButton("p2", ds) === "east", 2000)
             Input.mockActiveInput(ds, "playstation")

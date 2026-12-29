@@ -42,7 +42,7 @@ QVariantMap parseDict(const QDBusArgument &arg)
 QVariantMap summaryOf(const QVariantMap &d)
 {
     QVariantMap out;
-    for (const char *key : {"id", "name", "scope", "scope_id", "inherits", "global_slot", "match_family", "match_device", "layout"})
+    for (const char *key : {"id", "name", "scope", "scope_id", "inherits", "slot", "match_family", "match_device", "layout"})
         out.insert(QLatin1String(key), d.value(QLatin1String(key)).toString());
     for (const char *key : {"builtin", "assigned", "left_stick_changed", "right_stick_changed", "changed"})
         out.insert(QLatin1String(key), d.value(QLatin1String(key)).toBool());
@@ -138,12 +138,12 @@ DBusInputBackend::DBusInputBackend(QObject *parent)
     }
 }
 
-void DBusInputBackend::setRoute(const QString &route, const QString &instance, const QString &appId,
+void DBusInputBackend::setRoute(const QString &route, const QString &instance, const QString &appId, const QString &item,
                                 const QString &profile, const QString &pads)
 {
     const quint64 request = beginRoute();
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("SetRoute"));
-    msg << route << instance << appId << profile << pads;
+    msg << route << instance << appId << item << profile << pads;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request, route](QDBusPendingCallWatcher *w) {
         w->deleteLater();
@@ -157,10 +157,10 @@ void DBusInputBackend::setRoute(const QString &route, const QString &instance, c
     });
 }
 
-void DBusInputBackend::preparePads(int call, const QString &appId, const QString &profile, const QString &pads)
+void DBusInputBackend::preparePads(int call, const QString &appId, const QString &item, const QString &profile, const QString &pads)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("PreparePads"));
-    msg << appId << profile << pads;
+    msg << appId << item << profile << pads;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, call, appId](QDBusPendingCallWatcher *w) {
         w->deleteLater();

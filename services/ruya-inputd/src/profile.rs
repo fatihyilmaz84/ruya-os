@@ -9,7 +9,6 @@
 //!   a macro, and the waits of one macro add up to at most 10 s;
 //! - a `button` target names a button and an `axis` target an axis of 06 §4.2;
 //! - a stick's inner and outer dead zones leave something between them (their sum is below 1);
-//! - a profile does not inherit from itself;
 //! - names and descriptions are plain text: no control character and no bidirectional override
 //!   or isolate (U+202A..U+202E, U+2066..U+2069), so a file cannot hide or reorder what the shell shows.
 //!
@@ -62,7 +61,6 @@ const MOTION: [&str; 7] = [
 
 const SCOPES_PLAIN: [&str; 2] = ["builtin", "global"];
 const FAMILIES: [&str; 4] = ["xbox", "playstation", "nintendo", "generic"];
-const OUTPUTS: [&str; 5] = ["xbox", "playstation", "generic", "keyboard_mouse", "none"];
 const NODES: [&str; 3] = ["pad", "motion", "touchpad"];
 const TARGETS: [&str; 10] = [
     "button",
@@ -92,25 +90,24 @@ const CURVES: [&str; 3] = ["linear", "precise", "aggressive"];
 pub enum Scope {
     Builtin,
     Global,
-    Platform(String),
+    /// One game: its item id. In a file from elsewhere a hint (06 §7.1).
     Game(String),
 }
 
 impl Scope {
-    /// The `scope` of a profile summary: "builtin" | "global" | "platform" | "game".
+    /// The `scope` of a profile summary: "builtin" | "global" | "game".
     pub fn kind(&self) -> &'static str {
         match self {
             Scope::Builtin => "builtin",
             Scope::Global => "global",
-            Scope::Platform(_) => "platform",
             Scope::Game(_) => "game",
         }
     }
 
-    /// The app id of a platform or game profile, else "".
+    /// The item id of a game profile, else "".
     pub fn scope_id(&self) -> &str {
         match self {
-            Scope::Platform(id) | Scope::Game(id) => id,
+            Scope::Game(id) => id,
             _ => "",
         }
     }
@@ -175,7 +172,7 @@ pub struct Macro {
     pub cancel_on_release: Option<bool>,
 }
 
-/// One stick's settings; a field that is absent comes from the parent profile.
+/// One stick's settings; a field that is absent comes from the profile below.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stick {
     pub inner_deadzone: Option<f64>,
@@ -188,6 +185,13 @@ pub struct Stick {
     pub smoothing: Option<f64>,
 }
 
+impl Stick {
+    /// Whether it sets anything.
+    pub fn holds_a_value(&self) -> bool {
+        *self != Stick::default()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     pub gyro_enabled: Option<bool>,
@@ -198,23 +202,35 @@ pub struct Settings {
     pub trigger_threshold: Option<f64>,
 }
 
+impl Settings {
+    /// Whether it sets anything.
+    pub fn holds_a_value(&self) -> bool {
+        let sticks = [&self.left_stick, &self.right_stick];
+        let rest = Settings {
+            left_stick: None,
+            right_stick: None,
+            ..self.clone()
+        };
+        rest != Settings::default() || sticks.into_iter().flatten().any(Stick::holds_a_value)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Match {
     pub family: Option<String>,
     pub device: Option<String>,
 }
 
-/// A profile as its file says it: what it does not set comes from its parent (`inherits`, the
-/// built-in `default` when absent).
+/// A profile as its file says it: what it does not set comes from what it stands on (06 §7.1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
     pub scope: Scope,
+    /// The layout it states, a built-in; none keeps the one below.
     pub inherits: Option<String>,
     pub matches: Option<Match>,
-    pub output: Option<String>,
     pub mappings: Option<Vec<Mapping>>,
     pub layers: Option<Vec<Layer>>,
     pub chords: Option<Vec<Chord>>,
@@ -244,14 +260,14 @@ pub fn valid_id(s: &str) -> bool {
     chars_ok(s, lower, |c| lower(c) || matches!(c, '.' | '_' | '-'), 64)
 }
 
-/// A scope's `platform_id` / `game_id`: the launcher's app id or the Library's game id (ADR-028),
-/// so not always a Flatpak id (the schema's example is `ruya-game-example`).
-/// `^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`
+/// A scope's `game_id`: on the console an item id (`flatpak:<app id>`, `rom:<entry id>`); a file from
+/// elsewhere may hold another (the requirements' example has `ruya-game-example`).
+/// `^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$`
 fn valid_scope_key(s: &str) -> bool {
     chars_ok(
         s,
         |c| c.is_ascii_alphanumeric(),
-        |c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'),
+        |c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'),
         255,
     )
 }
@@ -764,14 +780,9 @@ impl Check {
         let kind = o.get("type").and_then(Value::as_str).unwrap_or("");
         let (known, required, key): (&[&str], &[&str], &str) = match kind {
             k if SCOPES_PLAIN.contains(&k) => (&["type"], &["type"], ""),
-            "platform" => (
-                &["type", "platform_id"],
-                &["type", "platform_id"],
-                "platform_id",
-            ),
             "game" => (&["type", "game_id"], &["type", "game_id"], "game_id"),
             _ => {
-                self.err(path, "type is not one of builtin, global, platform, game");
+                self.err(path, "type is not one of builtin, global, game");
                 return None;
             }
         };
@@ -789,7 +800,6 @@ impl Check {
         Some(match kind {
             "builtin" => Scope::Builtin,
             "global" => Scope::Global,
-            "platform" => Scope::Platform(id?),
             _ => Scope::Game(id?),
         })
     }
@@ -817,7 +827,6 @@ impl Check {
                 "scope",
                 "inherits",
                 "match",
-                "output",
                 "mappings",
                 "layers",
                 "chords",
@@ -841,11 +850,6 @@ impl Check {
             .get("inherits")
             .and_then(|s| self.pattern(s, "/inherits", valid_id));
         let matches = o.get("match").and_then(|m| self.matches(m, "/match"));
-        let output = o.get("output").and_then(|out| {
-            let oo = self.object(out, "/output", &["type"], &["type"])?;
-            oo.get("type")
-                .and_then(|t| self.one_of(t, "/output/type", &OUTPUTS))
-        });
         let mappings = o.get("mappings").map(|m| self.mappings(m, "/mappings"));
         let layers = o.get("layers").map(|a| {
             let a = self.array(a, "/layers", 0, 8)?;
@@ -875,11 +879,6 @@ impl Check {
             out.into_iter().collect::<Option<Vec<Macro>>>()
         });
         let settings = o.get("settings").map(|s| self.settings(s, "/settings"));
-        if let (Some(id), Some(parent)) = (&id, &inherits) {
-            if id == parent {
-                self.err("/inherits", "a profile cannot inherit from itself");
-            }
-        }
         // The `controls-` prefix names the global slots the shell edits (`controls-all`,
         // `controls-family-<f>`, `controls-device-<id>`): no other scope may take such an id, or an
         // import could replace another pad's stored profile (RUY-596).
@@ -901,7 +900,6 @@ impl Check {
             scope: scope?,
             inherits,
             matches,
-            output,
             mappings: mappings.flatten(),
             layers: layers.flatten(),
             chords: chords.flatten(),
@@ -1047,14 +1045,8 @@ impl Profile {
         }
         let mut scope = Map::new();
         scope.insert("type".into(), Value::from(self.scope.kind()));
-        match &self.scope {
-            Scope::Platform(id) => {
-                scope.insert("platform_id".into(), Value::from(id.as_str()));
-            }
-            Scope::Game(id) => {
-                scope.insert("game_id".into(), Value::from(id.as_str()));
-            }
-            _ => {}
+        if let Scope::Game(id) = &self.scope {
+            scope.insert("game_id".into(), Value::from(id.as_str()));
         }
         o.insert("scope".into(), Value::Object(scope));
         if let Some(p) = &self.inherits {
@@ -1069,9 +1061,6 @@ impl Profile {
                 mm.insert("device".into(), Value::from(d.as_str()));
             }
             o.insert("match".into(), Value::Object(mm));
-        }
-        if let Some(t) = &self.output {
-            o.insert("output".into(), serde_json::json!({ "type": t }));
         }
         if let Some(ms) = &self.mappings {
             o.insert("mappings".into(), ms.iter().map(mapping_value).collect());
@@ -1191,7 +1180,6 @@ mod tests {
     fn every_section_round_trips() {
         let text = with(
             r#""description":"d","inherits":"nintendo","match":{"family":"playstation","device":"usb-1-2-abc"},
-            "output":{"type":"xbox"},
             "mappings":[{"from":"south","to":{"type":"button","code":"east"}},
                         {"from":{"raw":{"node":"pad","type":1,"code":316}},"to":{"type":"none"}},
                         {"from":"right_x","to":{"type":"axis","code":"left_x","invert":true,"scale":0.5},"threshold":0.4,"mode":"press"}],
@@ -1245,8 +1233,12 @@ mod tests {
             "/schema_version: must be 1",
         );
         refused(
-            &with(r#""inherits":"p""#),
-            "/inherits: a profile cannot inherit from itself",
+            &with(r#""output":{"type":"xbox"}"#),
+            "/: unknown field output",
+        );
+        refused(
+            r#"{"schema_version":1,"id":"p","name":"P","scope":{"type":"platform","platform_id":"x"}}"#,
+            "/scope: type is not one of",
         );
         refused(&with(r#""inherits":"../etc""#), "/inherits");
     }
@@ -1301,10 +1293,10 @@ mod tests {
     #[test]
     fn errors_name_every_problem_with_its_path() {
         let errors = parse(
-            r#"{"schema_version":2,"id":"Bad Id","name":"","scope":{"type":"game"},"output":{"type":"n64"}}"#,
+            r#"{"schema_version":2,"id":"Bad Id","name":"","scope":{"type":"game"},"match":{"family":"n64"}}"#,
         )
         .unwrap_err();
-        for path in ["/schema_version", "/id", "/name", "/scope", "/output/type"] {
+        for path in ["/schema_version", "/id", "/name", "/scope", "/match/family"] {
             assert!(
                 errors.iter().any(|e| e.starts_with(&format!("{path}: "))),
                 "{path} missing in {errors:?}"
@@ -1320,7 +1312,9 @@ mod tests {
         assert!(!valid_id("-x"));
         assert!(!valid_id("Upper"));
         assert!(!valid_id(""));
-        assert!(valid_scope_key("org.ruyaos.Racer"));
+        assert!(valid_scope_key("flatpak:org.ruyaos.Racer"));
+        assert!(valid_scope_key("rom:0123456789abcdef0123456789abcdef"));
+        assert!(!valid_scope_key(":x"));
         assert!(!valid_scope_key(".hidden"));
         assert!(valid_device("usb-045e-028e-0123456789ab"));
         assert!(!valid_device("USB"));

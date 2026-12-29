@@ -335,14 +335,38 @@ Item {
             verify(find("rowAppliesTo").activeFocus)
         }
 
+        // The pad's own profile stays stored when its slot is emptied: the next change of that profile puts
+        // it in force again (RUY-2452).
+        function emptiedOwnSlot() {
+            openControls()
+            GameControls.setAppliesTo("device:" + ds)
+            tryVerify(() => !GameControls.busy && GameControls.appliesTo === "device", 3000)
+            GameControls.setAppliesTo("all")
+            tryVerify(() => !GameControls.busy && GameControls.appliesTo === "all", 3000)
+            compare(chainOf(ds)[0], "controls-all")
+        }
+        function test_this_pad_after_all_controllers_counts_again() {
+            emptiedOwnSlot()
+            GameControls.setAppliesTo("device:" + ds)
+            tryVerify(() => !GameControls.busy, 3000)
+            compare(chainOf(ds)[0], dsOwn)
+            tryCompare(find("rowAppliesTo"), "currentLabel", "This DualSense")
+        }
+        function test_the_pairing_layout_counts_after_the_own_slot_was_emptied() {
+            emptiedOwnSlot()
+            verify(GameControls.setOwnLayout("nintendo"))
+            tryVerify(() => !GameControls.busy, 3000)
+            compare(chainOf(ds).slice(0, 2), [dsOwn, "nintendo"])
+        }
+
         // What the service would apply to a pad: its chain, most specific first.
         function chainOf(device) {
             const before = effectiveSpy.count
-            Input.getEffectiveProfile("p2", device, "")
+            Input.getEffectiveProfile("p2", device, "", "")
             tryCompare(effectiveSpy, "count", before + 1)
             const a = effectiveSpy.signalArguments[before]
-            compare(a[3], "ok")
-            return a[5]
+            compare(a[4], "ok")
+            return a[6]
         }
 
         // A controller page's Controls in games row, with the focus on it.
@@ -442,6 +466,26 @@ Item {
             Input.saveProfile("p2", profileText(id, extra))
             Input.assignProfile("p2", "global", slot, id)
             tryVerify(() => chainOf(device)[0] === id, 2000, id + " applies to " + device)
+        }
+
+        // A game's own profile (06 section 7.1) has the same slots: these pages show and clear only what
+        // is for all games.
+        function test_a_games_own_profile_is_not_the_one_for_all_games() {
+            const item = "flatpak:org.example.Racer"
+            Input.saveProfile("p2", profileText("racer", { scope: { type: "game", game_id: item }, match: { device: ds },
+                                                           inherits: "nintendo" }))
+            Input.assignProfile("p2", item, "device:" + ds, "racer")
+            openControls()
+            compare(chainOf(ds), ["default"])
+            compare(find("rowAppliesTo").currentLabel, "All controllers")
+            compare(find("rowLayout").currentLabel, "By position")
+            focusRow("controlsBody", "rowAppliesTo")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => chainOf(ds)[0] === "controls-family-playstation", 2000, "a wider slot than the game's")
+            focusRow("controlsBody", "rowLayout")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => chainOf(ds)[1] === "nintendo", 2000)
+            verify(calls("AssignProfile").every(c => c.args.profile_id !== ""), "no slot is emptied")
         }
 
         // The saves that reached the service for one profile id, parsed.
@@ -568,6 +612,21 @@ Item {
             tryVerify(() => hasToast("That file can't be used / It isn't a RuyaOS controls file."), 3000, toastTexts().join("; "))
             tryVerify(() => savesOf(dsOwn).length === 1, 3000, "the edit is saved")
             tryVerify(() => !GameControls.busy, 3000)
+        }
+
+        function test_an_import_without_room_says_what_helps() {
+            const full = "No room for more controls / Reset the controls of a game you no longer play, then try again."
+            const big = "That file can't be used / It is too big for a controls file."
+            plugStick()
+            Storage.mockSetFile("vol-stick", "mine.json", profileText("mine", { inherits: "nintendo" }), 1731456000)
+            openControls()
+            for (const [status, toast] of [["full", full], ["too-large", big]]) {
+                Input.mockSetProfileStatus("SaveProfile", status)
+                GameControls.importFrom("vol-stick", "mine.json")
+                tryVerify(() => hasToast(toast), 3000, toastTexts().join("; "))
+                tryVerify(() => !GameControls.importing, 3000)
+            }
+            Input.mockSetProfileStatus("SaveProfile", "ok")
         }
 
         // RUY-595: an import on one pad's page leaves another pad's waiting change to be saved.
@@ -1473,7 +1532,7 @@ Item {
             const picker = openImport()
             tryVerify(() => find("controlsImportFile_0").activeFocus, 2000)
             keyClick(Qt.Key_Return)
-            tryVerify(() => hasToast("That file can't be used / It is larger than 64 KB."), 2000, toastTexts().join("; "))
+            tryVerify(() => hasToast("That file can't be used / It is too big for a controls file."), 2000, toastTexts().join("; "))
             verify(picker.shown, "the sheet stays")
             tryVerify(() => find("controlsImportFile_0").activeFocus, 2000, "on that file")
             keyClick(Qt.Key_Down)
