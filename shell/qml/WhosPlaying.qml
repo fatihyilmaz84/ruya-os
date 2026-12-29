@@ -1141,7 +1141,7 @@ FocusScope {
                 objectName: "whosPlayingConfirmInitial"
                 name: prompt.chosen?.name ?? ""
                 onColor: !!prompt.chosen
-                font.pixelSize: Theme.typeDisplay * prompt.u
+                font.pixelSize: Theme.typeDisplay * prompt.u // token-ok: the weight is AvatarInitial's
             }
         }
         Text {

@@ -39,7 +39,7 @@ Item {
             objectName: "profileCardInitial"
             name: card.shownName
             onColor: !card.isGuest
-            font.pixelSize: Theme.typeHero * card.u
+            font.pixelSize: Theme.typeHero * card.u // token-ok: the weight is AvatarInitial's
         }
     }
 
