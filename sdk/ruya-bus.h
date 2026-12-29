@@ -9,7 +9,7 @@
  * signal or an answer, never from a function the game calls.
  *
  * Time here is the time this process ran: while the console holds it frozen (another player, a pause) no
- * deadline comes nearer, and after it wakes up the answers that came meanwhile are read before any timer runs.
+ * deadline comes nearer by more than 1.5 seconds, and after it wakes up the answers that came meanwhile are read before any timer runs.
  */
 #ifndef RUYA_BUS_H
 #define RUYA_BUS_H
