@@ -859,9 +859,12 @@ expect_contains "measure prints a draft baseline" "$out" '"max_exposure": 1.1'
 # --- the bus receive rules (RUY-594) ---
 echo "vm-security-check.sh: the bus policy's receive rules"
 out="$(runsec)"
-for n in org.ruyaos.Input1 org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
+for n in org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
     expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: $n signals go to root and ruya-shell only"
 done
+# RUY-2362: of Input1 ruya-platform hears PlayersChanged only (Platform1.Players).
+expect_contains "the shipped Input1 policy: root, ruya-shell and the one signal ruya-platform follows" "$out" \
+    "PASS: busrecv: org.ruyaos.Input1 signals go to root and ruya-shell; followers hear only ruya-platform org.ruyaos.Input1.PlayersChanged"
 # RUY-1384, RUY-2196: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged and Connected.
 expect_contains "the shipped Devices1 policy: root, ruya-shell and the two signals ruya-gamedata follows" "$out" \
     "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Network.Connected, ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"

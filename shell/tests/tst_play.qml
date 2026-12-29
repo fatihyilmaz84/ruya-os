@@ -160,7 +160,7 @@ Item {
             compare(i.updateKnown, true, "an update of the installed build")
             compare(i.permissionsRemoved.map(x => x.key), ["network"])
             compare(i.permissionsAdded.length, 0)
-            compare(i.permissions.map(x => x.key), ["input:controllers", "platform:lifecycle"])
+            compare(i.permissions.map(x => x.key), ["input:controllers", "platform:lifecycle", "platform:players"])
             compare(i.addsHighRisk, false)
 
             i = inspect("homebrew")

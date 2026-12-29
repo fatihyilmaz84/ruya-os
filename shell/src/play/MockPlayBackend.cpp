@@ -106,7 +106,8 @@ const QList<MockPlayBackend::Fixture> &MockPlayBackend::fixtures()
         forest.keyState = QStringLiteral("same");
         forest.players = QStringLiteral("1");
         forest.permissions = {perm("input:controllers", "Uses controllers", "low"),
-                              perm("platform:lifecycle", "Is told when it is paused or closed", "low")};
+                              perm("platform:lifecycle", "Is told when it is paused or closed", "low"),
+                              perm("platform:players", "Sees how many people play, and their colours", "low")};
         // An update of the installed build 2, which used the network.
         forest.permissionsRemoved = {perm("network", "Uses the network", "medium")};
         add("pixelforest.play.zip", "zip", "ok", forest);
