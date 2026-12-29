@@ -23,7 +23,7 @@ The lead gives you: the ticket (`RUY-n`), the worktree path and branch, and the 
 4. Verify every acceptance criterion with evidence (test name, code location, screenshot).
 5. Check, with special attention to:
    - **Correctness:** edge cases, focus after navigation and after a modal closes, key repeat, async results arriving late or twice, error paths.
-   - **Tests:** each criterion has a test that fails without the change (try one revert yourself on the riskiest test); no weakened assertion, `skip()` or deleted test; `tryCompare` never on a list's `length`.
+   - **Tests:** each criterion has a test that fails without the change (try one revert yourself on the riskiest test; `revert-check.ps1`, `-Mode sdk` for the SDK's C code); no weakened assertion, `skip()` or deleted test; `tryCompare` never on a list's `length`.
    - **Contracts:** XML, Rust service and its tests, mock and D-Bus client agree.
    - **Security invariants** (`CLAUDE.md`): PIN hashes, secrets, removable media, Flatpak sandboxing, systemd hardening, restrictive D-Bus policies.
    - **Design:** tokens and components only; no new token or component unless the ticket allowed it.

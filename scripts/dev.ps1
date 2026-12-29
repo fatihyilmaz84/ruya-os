@@ -1435,6 +1435,130 @@ function Test-RevertCheckImageDataMode {
     Record "revert-check image-data mode self-check (cargo test -p <-Crate> with the -Test filters; a red test is CAUGHT, a green one NOT CAUGHT, no test matched is exit 2; no -Crate, a file outside image\, an image file in the default or kit mode are refused; docs and vmchecks take one, RUY-1891)" $ok
 }
 
+# RUY-2476: -Mode sdk, without WSL or a container. (1) revert-check.ps1 on a fixture checkout with the real sdk\Makefile and
+# a lib-bash.ps1 whose Invoke-LinuxBash prints the plan it was given and ends with the code named in the change: the
+# programs come from the Makefile, each exit code of the Linux side has its verdict, the checkout's file is never written.
+# (2) revert-check-sdk.sh's own check (`inner`) in Git's bash with a `make` that is a script: green first, then the change.
+# (3) lib-podman-image.sh with a stand-in podman.
+function Test-RevertCheckSdkMode {
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    $fx = New-RevertCheckFixture "sdk"
+    $scripts = Join-Path $fx "scripts"
+    $sdk = Join-Path $fx "sdk"
+    New-Item -ItemType Directory -Path (Join-Path $sdk "tests") | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Repo "sdk\Makefile") -Destination $sdk
+    Copy-Item -LiteralPath (Join-Path $Repo "sdk\tests\run-cases.py") -Destination (Join-Path $sdk "tests")
+    $target = Join-Path $sdk "value.c"
+    $outside = Join-Path $scripts "target.txt"
+    [IO.File]::WriteAllText((Join-Path $scripts "lib-bash.ps1"), @'
+$LinuxBashDistro = "fixture"; $LinuxBashUser = "fixture"
+function ConvertTo-WslPath([string]$Path) { return $Path }
+function Invoke-LinuxBash([string]$Script, [hashtable]$Environment, [string]$User) {
+    $dir = $Environment.RUYA_SDK_PLAN
+    "fixture: $(Split-Path -Leaf $Script) as $User"
+    "planfolder=$dir"
+    Get-Content -LiteralPath (Join-Path $dir "plan") | ForEach-Object { "plan| $_" }
+    $code = [int]([regex]::Match([IO.File]::ReadAllText((Join-Path $dir "mutated")), 'code=(-?\d+)').Groups[1].Value)
+    if ($code -eq 10) { "RUYA-SDK failed: test-saves (exit 1)" }
+    $global:LASTEXITCODE = $code
+}
+'@, $utf8)
+    $script = Join-Path $scripts "revert-check.ps1"
+    $ok = $true
+    $none = @('(?m)^CAUGHT', '(?m)^NOT CAUGHT')
+    $cases = @(
+        @{ Name = "a red test"; Change = "code=10"; Test = @("test-saves"); Code = 0; Lack = @('NOT CAUGHT')
+           Want = @('(?m)^CAUGHT: 1 failing', '(?m)^    test-saves \(exit 1\)\s*$', 'revert-check-sdk\.sh as root', 'plan\| dir sdk', 'plan\| copy sdk\b', 'plan\| copy api/saves', 'plan\| file sdk/value\.c', '(?m)plan\| build build/test-saves\s*$', '(?m)plan\| run test-saves build/test-saves\s*$') },
+        @{ Name = "green"; Change = "code=0"; Test = @("test-roms"); Code = 1; Want = @('(?m)^NOT CAUGHT: test-roms '); Lack = @('(?m)^CAUGHT') },
+        @{ Name = "a Python program"; Change = "code=0"; Test = @("run-cases.py"); Code = 1; Want = @('(?m)plan\| build build/case-tool build/example\s*$', 'plan\| run run-cases cd build && python3 \.\./tests/run-cases\.py \.\./\.\./api/saves'); Lack = @('plan\| run test-') },
+        @{ Name = "none named"; Change = "code=0"; Test = @(); Code = 1; Want = @('plan\| run test-saves ', 'plan\| run run-cases ', 'plan\| run test-rom-set ', 'plan\| run test-roms-path ', 'plan\| run test-roms '); Lack = @('plan\| run example', 'check-library') },
+        @{ Name = "unchanged red"; Change = "code=11"; Test = @("test-saves"); Code = 2; Want = @('unchanged code did not build or pass'); Lack = $none },
+        @{ Name = "does not compile"; Change = "code=12"; Test = @("test-saves"); Code = 2; Want = @('did not build'); Lack = $none },
+        @{ Name = "not run"; Change = "code=13"; Test = @("test-saves"); Code = 2; Want = @('a test did not run'); Lack = $none },
+        @{ Name = "no Linux"; Change = "code=-1"; Test = @("test-saves"); Code = 2; Want = @('could not run in Linux'); Lack = $none },
+        @{ Name = "podman's own code"; Change = "code=125"; Test = @("test-saves"); Code = 2; Want = @('ended with exit 125'); Lack = $none },
+        @{ Name = "a typo"; Change = "code=10"; Test = @("test-save"); Code = 2; Want = @('no such test program: test-save\. .*test-saves, run-cases'); Lack = $none + 'mutated a copy' },
+        @{ Name = "a file outside sdk"; Change = "code=10"; File = $outside; Test = @(); Code = 2; Want = @('takes a file under sdk'); Lack = $none + 'mutated a copy' },
+        @{ Name = "an sdk file in the default mode"; Change = "code=10"; Mode = "default"; Test = @(); Code = 2; Want = @('use -Mode sdk'); Lack = $none + '== mutated' }
+    )
+    foreach ($case in $cases) {
+        [IO.File]::WriteAllText($target, "code=1`n")
+        [IO.File]::WriteAllText($outside, "code=1`n")
+        $file = if ($case.File) { $case.File } else { $target }
+        $mode = if ($case.Mode) { $case.Mode } else { "sdk" }
+        $text = (& $script -File $file -Old "code=1" -New $case.Change -Mode $mode -Test $case.Test *>&1 | Out-String -Width 4096)
+        $code = $LASTEXITCODE
+        $problems = @()
+        if ($code -ne $case.Code) { $problems += "exit $code, want $($case.Code)" }
+        foreach ($w in $case.Want) { if ($text -notmatch $w) { $problems += "missing /$w/" } }
+        foreach ($l in $case.Lack) { if ($text -match $l) { $problems += "must not print /$l/" } }
+        if ([IO.File]::ReadAllText($target) -ne "code=1`n" -or [IO.File]::ReadAllText($outside) -ne "code=1`n") { $problems += "a file of the checkout was written" }
+        if (Test-Path -LiteralPath (Join-Path $fx "output\revert-check-pending.json")) { $problems += "a record was left" }
+        if ($text -match '(?m)planfolder=(.+?)\s*$' -and (Test-Path -LiteralPath $Matches[1])) { $problems += "the plan folder was left" }
+        if ($problems) { $ok = $false; Write-Host "    sdk mode ($($case.Name)): $($problems -join '; '), output:`n$text" -ForegroundColor Yellow }
+    }
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    Record "revert-check sdk mode self-check (the programs come from sdk\Makefile; CAUGHT, NOT CAUGHT and each no-verdict code of the Linux side; the checkout's file is never written, no record; a typo, another folder and another mode are refused, RUY-2476)" $ok
+
+    . (Join-Path $PSScriptRoot "lib-bash.ps1")
+    $bash = Find-Bash
+    if (-not $bash) { Record "revert-check sdk container script self-check: no Git bash found" $false; return }
+    $fx = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-sdksh-" + [guid]::NewGuid().ToString("N"))
+    $src = Join-Path $fx "src"; $plan = Join-Path $fx "plan"; $shim = Join-Path $fx "shim"; $empty = Join-Path $fx "empty"
+    New-Item -ItemType Directory -Path (Join-Path $src "sdk"), $plan, $shim, $empty -Force | Out-Null
+    # `make -C <dir> <target>...`: "nobuild" in value.txt does not compile; a built program fails on "bad" and cannot be
+    # started on "gone".
+    [IO.File]::WriteAllText((Join-Path $shim "make"), "#!/bin/sh`ncd `"`$2`" || exit 2`nshift 2`ngrep -q nobuild value.txt && { echo 'value.txt: error: nobuild'; exit 2; }`nmkdir -p build`nfor t; do`n    printf '#!/bin/sh\ngrep -q gone value.txt && exit 127\n! grep -q bad value.txt\n' > `"`$t`"`n    chmod +x `"`$t`"`ndone`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $plan "plan"), "dir sdk`ncopy sdk`nfile sdk/value.txt`nbuild build/test-x`nrun test-x build/test-x`n", $utf8)
+    $shell = @((Join-Path $PSScriptRoot "revert-check-sdk.sh"), "inner", $src, $plan | ForEach-Object { if ($_ -eq "inner") { $_ } else { "`"$($_ -replace '\\', '/')`"" } })
+    $ok = $true
+    $oldPath = $env:PATH
+    foreach ($case in @(
+            @{ Was = "good"; Change = "bad"; Code = 10; Want = 'RUYA-SDK failed: test-x \(exit 1\)' },
+            @{ Was = "good"; Change = "other"; Code = 0; Want = 'unchanged: built and green' },
+            @{ Was = "good"; Change = "nobuild"; Code = 12; Want = 'error: nobuild' },
+            @{ Was = "good"; Change = "gone"; Code = 13; Want = 'test-x \(exit 127: not started\)' },
+            @{ Was = "bad"; Change = "good"; Code = 11; Want = 'unchanged: test-x \(exit 1\)' },
+            @{ Was = "nobuild"; Change = "good"; Code = 11; Want = 'error: nobuild' })) {
+        [IO.File]::WriteAllText((Join-Path $src "sdk\value.txt"), "$($case.Was)`n")
+        [IO.File]::WriteAllText((Join-Path $plan "mutated"), "$($case.Change)`n")
+        $env:PATH = "$shim;$oldPath"
+        try { $run = Invoke-NativeCaptured $bash $shell "revert-sdk-sh" -LimitMin 3 }
+        finally { $env:PATH = $oldPath }
+        $problems = @()
+        if ($run.LimitHit -or $run.ExitCode -ne $case.Code) { $problems += "exit $($run.ExitCode), want $($case.Code)" }
+        if ($run.Text -notmatch $case.Want) { $problems += "missing /$($case.Want)/" }
+        if ($case.Code -ne 10 -and $run.Text -match 'RUYA-SDK failed') { $problems += "names a failed test" }
+        if ([IO.File]::ReadAllText((Join-Path $src "sdk\value.txt")) -ne "$($case.Was)`n" -or (Test-Path -LiteralPath (Join-Path $src "sdk\build"))) { $problems += "the source folder was written" }
+        if ($problems) { $ok = $false; Write-Host "    revert-check-sdk.sh ($($case.Was) -> $($case.Change)): $($problems -join '; '), output:`n$($run.Text)" -ForegroundColor Yellow }
+    }
+    Record "revert-check sdk container script self-check (works on a copy; the unchanged code green first; a red test 10, green 0, a change that does not compile 12, a test that is not started 13, unchanged red or unbuildable 11, RUY-2476)" $ok
+
+    # A podman that logs its calls: `image exists` answers as the file says.
+    $log = Join-Path $fx "podman.log"; $there = Join-Path $fx "there"
+    [IO.File]::WriteAllText((Join-Path $shim "podman"), "#!/bin/sh`necho `"`$*`" >> '$($log -replace '\\', '/')'`ncase `"`$1 `$2`" in`n'image exists') test -f '$($there -replace '\\', '/')' ;;`n'images --format') echo localhost/fixture:old; echo localhost/fixture-other:old ;;`nesac`n", $utf8)
+    $call = "`". '$((Join-Path $PSScriptRoot "lib-podman-image.sh") -replace '\\', '/')'; podman_image fixture 'FROM x' '$($empty -replace '\\', '/')' '$((Join-Path $fx 'build.log') -replace '\\', '/')' `$0; echo `$image`""
+    $ok = $true
+    foreach ($case in @(
+            @{ Name = "not there"; There = $false; Cold = "no"; Want = 'built'; Calls = @('(?m)^rmi -f localhost/fixture:old\s*$', '(?m)^build -t fixture:[0-9a-f]{12} '); Lack = @('fixture-other') },
+            @{ Name = "there"; There = $true; Cold = "no"; Want = 'cached'; Calls = @('(?m)^image exists fixture:'); Lack = @('(?m)^build', '(?m)^rmi') },
+            @{ Name = "--cold"; There = $true; Cold = "--cold"; Want = 'cached'; Calls = @('(?m)^rmi -f fixture:[0-9a-f]{12}'); Lack = @() })) {
+        Remove-Item -LiteralPath $log, $there -ErrorAction SilentlyContinue
+        if ($case.There) { [IO.File]::WriteAllText($there, "") }
+        $env:PATH = "$shim;$oldPath"
+        try { $run = Invoke-NativeCaptured $bash @("-c", $call, $case.Cold) "revert-sdk-podman" -LimitMin 3 }
+        finally { $env:PATH = $oldPath }
+        $calls = if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) } else { "" }
+        $problems = @()
+        if ($run.Text -notmatch "(?m)^$($case.Want)\s*$") { $problems += "says not $($case.Want)" }
+        foreach ($w in $case.Calls) { if ($calls -notmatch $w) { $problems += "missing call /$w/" } }
+        foreach ($l in $case.Lack) { if ($calls -match $l) { $problems += "must not call /$l/" } }
+        if ($problems) { $ok = $false; Write-Host "    podman_image ($($case.Name)): $($problems -join '; '), output:`n$($run.Text)`ncalls:`n$calls" -ForegroundColor Yellow }
+    }
+    Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
+    Record "podman image self-check (built once per Containerfile text, older tags of that name dropped, --cold rebuilds, RUY-2476)" $ok
+}
+
 # RUY-1891: scripts\refresh-libretro-catalogue.ps1 against a fake `gh` first on PATH (no network): it logs the calls it gets
 # and lists unsorted names (a non-dat file, the organisation's own repository and a -thumbnail-sources one among them). The
 # output must be exactly the sorted, LF, BOM-less text, the same for a second run, every call must page (--paginate), and a
@@ -4291,6 +4415,8 @@ function Test-ScriptSelfChecks {
     Test-RevertCheckKitMode
     Step "Revert check image-data mode self-check (RUY-1891)"
     Test-RevertCheckImageDataMode
+    Step "Revert check sdk mode self-check (RUY-2476)"
+    Test-RevertCheckSdkMode
     Step "Libretro catalogue refresh self-check (RUY-1891)"
     Test-RefreshLibretroCatalogue
     Step "lost-tests self-test (RUY-2337)"

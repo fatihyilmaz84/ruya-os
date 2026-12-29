@@ -48,6 +48,14 @@
 # shell or the kit and never read it) is refused (exit 2, "use -Mode image-data"), as is a -File outside image\ in this mode; -Mode
 # vmchecks, docs and vmlint take image files as before.
 #   .\scripts\revert-check.ps1 -Mode image-data -Crate ruya-systems -File image\rootfs\usr\share\ruyaos\systems.toml -Old '<a row>' -New '<nothing>' -Test the_image_file
+# -Mode sdk (RUY-2476): a -File under sdk\ or api\saves\ (the save format's case files), for the C library's test programs.
+# The file in the checkout is never changed, so there is no record and nothing to restore: scripts\revert-check-sdk.sh runs a
+# Fedora 44 container (podman, in Linux through Invoke-LinuxBash as root; the image is made once) that works on a copy. It
+# builds what the named tests need, runs them unchanged (they must be green), then puts the mutation into the copy, builds and
+# runs them again. -Test names the programs of sdk/Makefile's `test:` rule (test-saves, run-cases, test-roms, ...; none
+# named: all). Exit 2, no verdict: an unknown name, unchanged code that is not green, a mutation that does not compile, a
+# test that did not run, or no container.
+#   .\scripts\revert-check.ps1 -Mode sdk -File sdk\ruya-saves.c -Old '<a rule>' -New '<nothing>' -Test test-saves
 # A -File under services\<crate>\ is Rust: step 2 is `cargo test -p <crate> --all-features -- <-Test name filters>`
 # (every feature, so code behind one, like ruya-platform's dev-mock, is tested too), e.g.
 #   .\scripts\revert-check.ps1 -File services\ruya-session\src\spawner.rs -Old '...' -New '...' -Test scope_names
@@ -61,7 +69,7 @@ param(
     # Only restore what a killed run left in this checkout.
     [Parameter(Mandatory = $true, ParameterSetName = "Restore")][switch]$Restore,
     [string[]]$Test = @(),
-    [ValidateSet("default", "docs", "vmchecks", "vmlint", "step", "kit", "image-data")][string]$Mode = "default",
+    [ValidateSet("default", "docs", "vmchecks", "vmlint", "step", "kit", "image-data", "sdk")][string]$Mode = "default",
     [string]$Crate = "",   # -Mode image-data only: the cargo package whose tests read the image file
     # Self-check only (dev.ps1): a script block that stands in for the build and test run and returns its
     # console text, with "FAIL!  : name" lines for failed tests. Nothing is rebuilt afterwards.
@@ -74,6 +82,30 @@ param(
 
 $Repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "lib-revert-check.ps1")
+# The test programs of sdk\Makefile's `test:` rule, so there is no second list of them: a recipe line that starts with a
+# test-* program of $(B), or that runs a Python file of tests\. Name -> @{ Targets = what make must build; Run = the line }.
+function Get-SdkTests([string]$Folder) {
+    $lines = [IO.File]::ReadAllText((Join-Path $Folder "Makefile")) -split "`r?`n"
+    $build = @($lines | ForEach-Object { if ($_ -match '^B\s*=\s*(\S+)\s*$') { $Matches[1] } })[0]
+    $tests = [ordered]@{}
+    $inRule = $false
+    foreach ($line in $lines) {
+        if ($line -match '^test:') { $inRule = $true; continue }
+        if (-not $inRule) { continue }
+        if ($line -notmatch '^>') { break }
+        $command = $line.Substring(1).Replace('$(B)', $build)
+        if ($command -match "^$build/(test-[\w-]+)(\s|$)") {
+            $tests[$Matches[1]] = @{ Targets = @("$build/$($Matches[1])"); Run = $command }
+        } elseif ($command -match 'python3 \.\./(tests/([\w-]+)\.py)(\s|$)') {
+            $name = $Matches[2]
+            # The script runs its programs from the build folder, as "./<name>".
+            $uses = [regex]::Matches([IO.File]::ReadAllText((Join-Path $Folder $Matches[1])), '"\./([\w-]+)"')
+            $tests[$name] = @{ Targets = @($uses | ForEach-Object { "$build/$($_.Groups[1].Value)" } | Sort-Object -Unique); Run = $command }
+        }
+    }
+    return $tests
+}
+
 # RUY-765: a relative -File is the caller's, so it resolves against the current location (never against this
 # script's checkout: the main checkout's script run from a worktree once wrote an empty file into main). The
 # file must exist (nothing is ever created) and belong to the checkout this script and its dev.ps1 build.
@@ -137,6 +169,22 @@ if ($Mode -eq "image-data") {
     Write-Host "use -Mode image-data -Crate <cargo package>: ${rel} is image data a crate's tests read, which the $Mode mode does not run"; exit 2
 }
 
+if ($rel -match '^sdk\\' -and ($Mode -eq "default" -or $Mode -eq "kit")) {
+    Write-Host "use -Mode sdk: ${rel} is the C library's, which the $Mode mode does not build"; exit 2
+}
+if ($Mode -eq "sdk") {
+    if ($rel -notmatch '^(sdk|api\\saves)\\') { Write-Host "-Mode sdk takes a file under sdk\ or api\saves\, not ${rel}"; exit 2 }
+    # A later samples\<name> adds its folders here and its own way to read its tests.
+    $sdk = @{ Dir = "sdk"; Copy = @("sdk", "api/saves") }
+    $sdkTests = Get-SdkTests (Join-Path $Repo $sdk.Dir)
+    $names = @($Test | ForEach-Object { $_ -replace '\.(c|py|exe)$', '' })
+    $unknown = @($names | Where-Object { -not $sdkTests.Contains($_) })
+    if ($unknown.Count -gt 0 -or $sdkTests.Count -eq 0) {
+        Write-Host "no such test program: $($unknown -join ', '). The programs of $($sdk.Dir)\Makefile: $($sdkTests.Keys -join ', ')"; exit 2
+    }
+    if ($names.Count -eq 0) { $names = @($sdkTests.Keys) }
+}
+
 if ($Mode -eq "step" -and $Test.Count -eq 0) { Write-Host "-Mode step needs -Test <self-check>: the functions of dev.ps1 to run"; exit 2 }
 
 $bytes = [IO.File]::ReadAllBytes($Path)
@@ -183,8 +231,41 @@ function Get-ChildFindings([string]$Out, [int]$Cap = 10) {
     if ($found.Count -gt $Cap) { $found = @($found | Select-Object -First $Cap) + "(and $($at.Count - $Cap) more finding lines)" }
     return $found
 }
-# The record goes down before the first byte of the file changes.
 $mutated = [Text.Encoding]::UTF8.GetBytes($text.Substring(0, $at) + $New + $text.Substring($at + $Old.Length))
+# RUY-2476: the checkout's file stays as it is. The mutated bytes and what to do with them go into a folder of this run,
+# outside the checkout, and the container works on its own copy.
+if ($Mode -eq "sdk") {
+    $plan = Join-Path ([IO.Path]::GetTempPath()) ("ruya-revert-sdk-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $plan | Out-Null
+    try {
+        [IO.File]::WriteAllBytes((Join-Path $plan "mutated"), $mutated)
+        $orders = @("dir $($sdk.Dir)") + @($sdk.Copy | ForEach-Object { "copy $_" }) + @("file $($rel -replace '\\', '/')")
+        $orders += "build " + (@($names | ForEach-Object { $sdkTests[$_].Targets } | Sort-Object -Unique) -join " ")
+        $orders += @($names | ForEach-Object { "run $_ $($sdkTests[$_].Run)" })
+        [IO.File]::WriteAllText((Join-Path $plan "plan"), (($orders -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
+        Write-Host "== mutated a copy of ${File}; $($names -join ', ') in a container (revert-check-sdk.sh) =="
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Push-Location $Repo
+        try {
+            $out = Invoke-LinuxBash (Join-Path $PSScriptRoot "revert-check-sdk.sh") @{ RUYA_SDK_PLAN = (ConvertTo-WslPath $plan) } -User root *>&1 | Out-String -Width 4096
+            $code = $LASTEXITCODE
+        } finally { Pop-Location }
+    } finally { Remove-Item -LiteralPath $plan -Recurse -Force -ErrorAction SilentlyContinue }
+    @($out -split "`r?`n" | Where-Object { $_.Trim() }) | ForEach-Object { Write-Host "    $($_.Trim())" }
+    Write-Host "    $([int]$clock.Elapsed.TotalSeconds) s"
+    # revert-check-sdk.sh's exit codes.
+    $failed = @([regex]::Matches($out, '(?m)^\s*RUYA-SDK failed: (.+?)\s*$') | ForEach-Object { $_.Groups[1].Value })
+    switch ($code) {
+        0 { Write-Host "NOT CAUGHT: $($names -join ', ') still passed with the change undone."; exit 1 }
+        10 { Write-Host "CAUGHT: $($failed.Count) failing test(s):"; $failed | ForEach-Object { Write-Host "    $_" }; exit 0 }
+        11 { Write-Host "the unchanged code did not build or pass (the lines above say why): nothing was proven"; exit 2 }
+        12 { Write-Host "the mutated source did not build: that proves nothing about the tests. Choose a mutation that compiles."; exit 2 }
+        13 { Write-Host "a test did not run (the lines above say why): nothing was proven"; exit 2 }
+        -1 { Write-Host "revert-check-sdk.sh could not run in Linux (the FAIL or NOT RUN line above says why): nothing was tested"; exit 2 }
+        default { Write-Host "the container run ended with exit $code (the lines above say why): nothing was proven"; exit 2 }
+    }
+}
+# The record goes down before the first byte of the file changes.
 $record = New-RevertRecord $recordDir $Path $bytes $mutated
 if (-not $record) { Write-Host "another revert check has just started in this checkout: one at a time, run this again when it has ended"; exit 2 }
 # What this run starts may use the checkout while the record is there (Get-RevertRefusal).
