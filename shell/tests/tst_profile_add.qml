@@ -19,6 +19,7 @@ Item {
     SignalSpy { id: createSpy; target: Profiles; signalName: "createFinished" }
     SignalSpy { id: listSpy; target: Profiles; signalName: "profilesChanged" }
     SignalSpy { id: collectedSpy; signalName: "collected" }
+    SignalSpy { id: acceptedSpy; signalName: "accepted" }
 
     TestCase {
         id: tc
@@ -477,9 +478,12 @@ Item {
             verify(accept().activeFocus)
             compare(tc.shell.hintList, [])
             const x = find("formCancel").x
+            acceptedSpy.target = sheet()
+            acceptedSpy.clear()
             for (const key of [Qt.Key_Escape, Qt.Key_Backspace, Qt.Key_Return, Qt.Key_Up, Qt.Key_Right, Qt.Key_Left, Qt.Key_Down, Qt.Key_Menu])
                 keyClick(key)
             verify(sheet().shown && sheet().busy && accept().activeFocus)
+            compare(acceptedSpy.count, 0)
             compare(line(), "")
             verify(find("rowNewPin").checked)
             Profiles.mockAnswerTry(sheet().flow.request)
@@ -816,6 +820,7 @@ Item {
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryVerify(() => pad().locked, 2000)
+            clearToasts()
             shoot("14-lockout-" + tag)
         }
         function shots(lang, h, size, theme, few) {
