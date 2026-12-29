@@ -72,7 +72,7 @@ What SDL cannot tell you is **which player holds it**. The console numbers its p
 int seat = ruya_input_seat(SDL_GetGamepadPath(pad));   /* 1 to 4; 0: not known */
 ```
 
-Check for 0 before you use it as an index: `players[seat - 1]` breaks on a PC. With SDL 2 (2.24 or later) pass `SDL_GameControllerPath(controller)`.
+Check for 0 before you use it as an index: `players[seat - 1]` breaks on a PC. With SDL 2 (2.24 or later) pass `SDL_GameControllerPath(controller)`. A C# game (Unity, Godot) calls `Pads.Seat(path)` of `Ruya.cs` ([Engines](engines.md)).
 
 Copy [`ruya-input.h` and `ruya-input.c`](../../sdk/README.md) into your game, or link `libruya`. It is experimental: your game carries its own copy, so a later version of the console or the SDK cannot change it.
 
@@ -101,7 +101,7 @@ static struct player *place_for(int seat)
 
 **The names of the buttons** come from SDL: `SDL_GetGamepadButtonLabel` says A for the Xbox pad and Cross for a DualSense, and the sample shows that. They **can be wrong when the player remapped the controller**: you get the button they chose, already remapped ([The player's controls](#the-players-controls-what-your-game-sees-is-already-remapped)), so "Press A" may be another button in their hand. Names and pictures that follow the remap are **planned** (RUY-418). Until then show SDL's name, and let the player find the action in your own controls screen too.
 
-**An engine** that gives you the device's path can use the same call; whether Godot and Unity do is not checked. The path has to be the event node (`/dev/input/event<n>`), which is what SDL gives in a sandbox of RuyaOS. For a `/dev/hidraw<n>`, which SDL can give on a PC, the answer is 0.
+**An engine** that gives you the device's path can use the same call; Godot does not give it ([what to do](engines.md#which-seat-has-a-pad-in-godot)), and Unity is not checked. The path has to be the event node (`/dev/input/event<n>`), which is what SDL gives in a sandbox of RuyaOS. For a `/dev/hidraw<n>`, which SDL can give on a PC, the answer is 0.
 
 **Without controllers at hand**, on a Linux PC: `sudo python3 sdk/tools/test-pads.py` connects two Xbox 360 pads, and you plug, unplug, press and move them by typing (`help` lists the commands). With `--seats` they also say player 1 and 2, as on RuyaOS. It cannot make a DualSense.
 

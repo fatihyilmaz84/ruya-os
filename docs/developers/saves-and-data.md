@@ -31,7 +31,7 @@ A save game or a save state in ten lines of C, with two files to copy into your 
 
 Before your game saves by itself, see [Do not save over what you could not load](#do-not-save-over-what-you-could-not-load).
 
-A power cut in the middle of a write leaves the old save. [Save slots](#save-slots-with-ruya-saves-experimental) has the rest: states, pictures, the list for your load screen, the errors.
+For C#, in Unity or Godot, see [Engines](engines.md). A power cut in the middle of a write leaves the old save. [Save slots](#save-slots-with-ruya-saves-experimental) has the rest: states, pictures, the list for your load screen, the errors.
 
 This page is where your game writes things, and what the console does with them. The short version: **use the XDG directories, save atomically, save and exit within 5 s of `SIGTERM` (Stop sends `SIGTERM`; the service sends `SIGKILL` after up to 30 s; the player can Force quit from 5 s on, a console choice that may change), keep rebuildable stuff out of the saves.** Games that do this get safe updates and a clean uninstall, and later older versions and backup. Games that do not are still handled safely (see "If your app does not follow this").
 
@@ -212,7 +212,7 @@ When the player chooses Close app in Ruya Hub, or the console has to stop it (ti
 2. It waits up to **30 seconds** (RUY-736; it was 5 seconds). After **5 seconds** the closing screen offers the player **Force quit**, which sends `SIGKILL` at once.
 3. It sends `SIGKILL` (no chance to save).
 
-Handle `SIGTERM` like "quit now": write the pending save (atomically, as above), then exit. Most frameworks turn it into a normal quit event (`SDL_EVENT_QUIT`, `QCoreApplication::aboutToQuit`, Godot's `NOTIFICATION_WM_CLOSE_REQUEST` or `get_tree().quit()`); check that yours does. After a stop the console reports the app as having quit, whatever its exit status; only an app that is still running after the 30 seconds, or that the player force quits, is reported as killed (and may lose an unfinished save). Exit status `0` is still the right thing to return. A Windows game in a `.play` package gets no such time: Wine ends it at the signal, so it must save while it is played ([What the launcher guarantees](play-packages.md#what-the-launcher-guarantees)).
+Handle `SIGTERM` like "quit now": write the pending save (atomically, as above), then exit. SDL turns it into a normal quit event (`SDL_EVENT_QUIT`); Qt and Godot do not (Godot 4.8 ends at once, see [Engines](engines.md#the-calls)). Check what yours does. After a stop the console reports the app as having quit, whatever its exit status; only an app that is still running after the 30 seconds, or that the player force quits, is reported as killed (and may lose an unfinished save). Exit status `0` is still the right thing to return. A Windows game in a `.play` package gets no such time: Wine ends it at the signal, so it must save while it is played ([What the launcher guarantees](play-packages.md#what-the-launcher-guarantees)).
 
 Python:
 

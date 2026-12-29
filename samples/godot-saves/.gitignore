@@ -1,0 +1,8 @@
+.godot/
+package/art/
+package/licences/
+package/payload/
+*.csproj.old
+*.key
+*.pub
+*.play.zip
