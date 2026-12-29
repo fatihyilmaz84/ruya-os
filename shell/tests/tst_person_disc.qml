@@ -46,8 +46,7 @@ Item {
                                     { avatar: "", color: "#8a4ccf" }, { avatar: "", color: "", guest: true }]
                             PersonDisc {
                                 required property var modelData
-                                width: line.modelData * gallery.u
-                                name: "Sam"
+                                width: line.modelData * gallery.u; name: "Sam"   // shots reads a `name:` at a line's start as the TestCase's
                                 guest: modelData.guest ?? false
                                 fill: modelData.color || "transparent"
                                 picture: Profiles.avatars.find(a => a.id === modelData.avatar)?.picture ?? ""
