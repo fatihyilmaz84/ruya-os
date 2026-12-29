@@ -1129,8 +1129,8 @@ impl<B: Backend> Router<B> {
         let signed_in = self.seats.active();
         let seat = self.seats.seat_of(&pad_id).map(|(n, _)| n);
         // The Confirm button of the pad the event came from (RUY-603).
+        self.read_book(&self.profile.clone());
         let mode = self.book.confirm_button(&self.profile, &pad_id);
-        self.drain_book();
         let Some(pad) = self.pads.get_mut(&key) else {
             return;
         };
@@ -2809,9 +2809,8 @@ impl<B: Backend> Router<B> {
             return Confirm::Family;
         };
         let profile = self.profile.clone();
-        let mode = self.book.confirm_button(&profile, &device);
-        self.drain_book();
-        mode
+        self.read_book(&profile);
+        self.book.confirm_button(&profile, &device)
     }
 
     /// The `ConfirmButton` property: the active controller's mode for the signed-in profile
@@ -2825,8 +2824,8 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, BTreeMap::new());
         }
+        self.read_book(profile);
         let answer = self.book.confirm_buttons(profile);
-        self.drain_book();
         match answer {
             Ok(map) => (
                 Status::Ok,
@@ -2852,6 +2851,7 @@ impl<B: Backend> Router<B> {
             return Status::Invalid;
         }
         let before = self.active_mode();
+        self.read_book(profile);
         let status = self.book.set_confirm_button(profile, device, mode);
         self.drain_book();
         if status == Status::Ok {
@@ -2868,6 +2868,14 @@ impl<B: Backend> Router<B> {
 
     // ---- controller profiles (06 §7) --------------------------------------------------------
 
+    /// Reads the controller profiles of `profile` if they are not.
+    fn read_book(&mut self, profile: &str) {
+        if valid_profile_id(profile) {
+            self.book.read_now(profile);
+        }
+        self.drain_book();
+    }
+
     fn drain_book(&mut self) {
         for line in self.book.take_journal() {
             self.journal(line);
@@ -2882,9 +2890,8 @@ impl<B: Backend> Router<B> {
         if self.owner.as_ref().is_some_and(|o| o.kit_ui) {
             return Engine::default();
         }
-        let engine = self.book.engine_for(player, family, pad_id);
-        self.drain_book();
-        engine
+        self.read_book(player);
+        self.book.engine_for(player, family, pad_id)
     }
 
     /// The pad's recorded owner, "" when none or when it is no longer a (non-guest) profile account.
@@ -2990,8 +2997,8 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, Vec::new());
         }
+        self.read_book(profile);
         let out = self.book.list(profile);
-        self.drain_book();
         match out {
             Ok(list) => (Status::Ok, list),
             Err(status) => (status, Vec::new()),
@@ -3003,8 +3010,8 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, String::new());
         }
+        self.read_book(profile);
         let out = self.book.get(profile, profile_id);
-        self.drain_book();
         match out {
             Ok(json) => (Status::Ok, json),
             Err(status) => (status, String::new()),
@@ -3021,6 +3028,7 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return (Status::UnknownProfile, String::new(), Vec::new());
         }
+        self.read_book(profile);
         let answer = self.book.save(profile, json);
         self.drain_book();
         if answer.0 == Status::Ok {
@@ -3038,6 +3046,7 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return Status::UnknownProfile;
         }
+        self.read_book(profile);
         let status = self.book.delete(profile, profile_id);
         self.drain_book();
         if status == Status::Ok {
@@ -3099,6 +3108,7 @@ impl<B: Backend> Router<B> {
         if !self.console_ok(profile) {
             return Status::UnknownProfile;
         }
+        self.read_book(profile);
         let status = self.book.assign(profile, scope, scope_id, profile_id);
         self.drain_book();
         if status == Status::Ok {
@@ -3141,6 +3151,7 @@ impl<B: Backend> Router<B> {
         };
         // A first-party app's pads run `default` whatever is assigned (RUY-1789): the Controllers
         // pages answer what the engine does, as `engine_for_seat` decides.
+        self.read_book(profile);
         let out = if is_kit_app(app_id) {
             self.book.effective_default(profile)
         } else {
@@ -3465,9 +3476,11 @@ impl<B: Backend> Router<B> {
 mod tests {
     use super::*;
     use crate::accounts::FixedAccounts;
+    use crate::book::{MemStore, SETTINGS};
     use crate::pad::code;
     use crate::sensors::{Contact, Touch};
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Call {
@@ -6381,11 +6394,9 @@ mod tests {
         assert_eq!(r.confirm_buttons("root").0, Status::UnknownProfile);
         // A pad that is not connected may be set (its controller page can outlive it).
         assert_eq!(r.set_confirm_button("p1", "x", "east"), Status::Ok);
-        let store = crate::book::MemStore {
-            fail: true,
-            ..Default::default()
-        };
-        r.set_book(Book::new(Box::new(store)));
+        let store = MemStore::default();
+        store.refuse_writes();
+        r.set_book(Book::new(Arc::new(store)));
         let a = r.add_pad(family_pad("x", "xbox"), t0());
         signed_in(&mut r, "p1");
         r.input(a, &[press(PadButton::DpadUp), release(PadButton::DpadUp)]);
@@ -6400,18 +6411,15 @@ mod tests {
 
     #[test]
     fn the_setting_is_read_from_the_state_directory() {
-        let mut store = crate::book::MemStore::default();
-        store.files.insert(
-            ("p1".into(), crate::book::SETTINGS.into()),
-            r#"{"confirm_buttons":{"x":"east","y":"family","z":"sideways","Bad Id":"east"}}"#
-                .into(),
-        );
-        store.files.insert(
-            ("p2".into(), crate::book::SETTINGS.into()),
-            r#"{"confirm_buttons":"east"}"#.into(),
-        );
+        let store = MemStore::default()
+            .with(
+                "p1",
+                SETTINGS,
+                r#"{"confirm_buttons":{"x":"east","y":"family","z":"sideways","Bad Id":"east"}}"#,
+            )
+            .with("p2", SETTINGS, r#"{"confirm_buttons":"east"}"#);
         let mut r = router();
-        r.set_book(Book::new(Box::new(store)));
+        r.set_book(Book::new(Arc::new(store)));
         let x = r.add_pad(family_pad("x", "xbox"), t0());
         signed_in(&mut r, "p1");
         assert_eq!(
@@ -6439,13 +6447,9 @@ mod tests {
     /// RUY-603: the profile-wide value of RUY-40 is dropped on load and the next write leaves it out.
     #[test]
     fn the_old_profile_wide_setting_is_dropped() {
-        let mut store = crate::book::MemStore::default();
-        store.files.insert(
-            ("p1".into(), crate::book::SETTINGS.into()),
-            r#"{"confirm_button":"east"}"#.into(),
-        );
+        let store = MemStore::default().with("p1", SETTINGS, r#"{"confirm_button":"east"}"#);
         let mut r = router();
-        r.set_book(Book::new(Box::new(store)));
+        r.set_book(Book::new(Arc::new(store)));
         let x = r.add_pad(family_pad("x", "xbox"), t0());
         signed_in(&mut r, "p1");
         join(&mut r, x, "p1");
@@ -7257,11 +7261,9 @@ mod tests {
             (Status::Ok, vec!["p1".to_owned()])
         );
         // A store that fails: "failed", and the signal still goes (what was read is dropped).
-        let store = crate::book::MemStore {
-            fail: true,
-            ..Default::default()
-        };
-        r.set_book(Book::new(Box::new(store)));
+        let store = MemStore::default();
+        store.refuse_writes();
+        r.set_book(Book::new(Arc::new(store)));
         assert_eq!(r.forget_console_profile("p1"), Status::Failed);
         let notices = r.take_notices();
         let signals: Vec<&Notice> = notices
