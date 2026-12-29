@@ -3076,8 +3076,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches and apps you chose for these games are lost.</source>
-        <translation>Dosyalar sürücüde, kayıtlarınız bu konsolda kalır. Yeniden eklemek için sürücüyü tekrar oyunlar için kullanın. Bu oyunlar için seçtiğiniz sabitlemeler, adlar, eşleşmeler ve uygulamalar kaybolur.</translation>
+        <source>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches, apps and controls you chose for these games are lost.</source>
+        <translation>Dosyalar sürücüde, kayıtlarınız bu konsolda kalır. Yeniden eklemek için sürücüyü tekrar oyunlar için kullanın. Bu oyunlar için seçtiğiniz sabitlemeler, adlar, eşleşmeler, uygulamalar ve kontroller kaybolur.</translation>
     </message>
     <message>
         <location line="+1"/>

@@ -3090,8 +3090,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <source>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches and apps you chose for these games are lost.</source>
-        <translation>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches and apps you chose for these games are lost.</translation>
+        <source>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches, apps and controls you chose for these games are lost.</source>
+        <translation>The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches, apps and controls you chose for these games are lost.</translation>
     </message>
     <message>
         <location line="+1"/>

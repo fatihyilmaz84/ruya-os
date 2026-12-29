@@ -90,7 +90,7 @@ RomDoorDialog {
         title: (refused ? qsTr("%1 is still in use for games") : qsTr("Stop using %1 for games?")).arg(shownName),
         facts: games > 0 ? qsTr("Its %n game(s) leave the library, for every profile.", "", games) : "",
         body: games === 0 ? qsTr("Nothing on the drive changes.")
-            : qsTr("The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches and apps you chose for these games are lost."),
+            : qsTr("The files stay on the drive, and your saves on this console. Use the drive for games again to add them back. Pins, names, matches, apps and controls you chose for these games are lost."),
         go: qsTr("Stop using"),
         working: qsTr("Stop using"),
         kind: "danger"
