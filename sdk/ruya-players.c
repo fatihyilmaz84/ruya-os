@@ -33,7 +33,6 @@ static void alone(ruya_players *players, uint32_t revision, int source)
 #define ANSWER_MS 20000     /* the console itself gives up after 10 s on a service behind it that hangs */
 #define FIRST_RETRY_MS 1000 /* after an error; then twice as long each time */
 #define LAST_RETRY_MS 30000
-#define IDLE_MS 3600000
 
 /* Under the bus's lock. */
 static ruya_players shown; /* what the games' threads read; only the library's thread changes it */
@@ -45,8 +44,7 @@ static ruya_players next;
 static uint32_t persons[RUYA_PLAYERS_MAX + 1] = {0, 1}; /* by slot. 0: whoever is seen there next is a new one */
 static uint32_t last_person = 1;
 static ruya_bus_call call;
-/* One timer for the pace, a retry, and an answer that does not come. It is set also when there is nothing to do:
- * the bus makes a lost connection anew only while something waits for the console. */
+/* One timer for the pace, a retry, and an answer that does not come. */
 static ruya_bus_timer timer;
 static int changed; /* the console said so while the call was on its way, whose answer may be older */
 static int64_t retry_ms = FIRST_RETRY_MS;
@@ -172,12 +170,6 @@ static int read_players(sd_bus_message *m)
 
 static void on_players(void *unused, int err, sd_bus_message *m);
 
-static void on_idle(void *unused)
-{
-    (void)unused;
-    ruya_bus_later(&timer, IDLE_MS, on_idle, NULL);
-}
-
 static void on_late(void *unused);
 
 /* Asks now, or as soon as the pace allows. No call is on its way. */
@@ -234,9 +226,9 @@ static void on_players(void *unused, int err, sd_bus_message *m)
         if (changed)
             ask(NULL);
         else
-            on_idle(NULL);
+            ruya_bus_never(&timer);
     } else if ((err == -ENOSYS || err == -EPERM) && shown.source != RUYA_PLAYERS_CONSOLE) {
-        ruya_bus_never(&timer); /* no console for this program: do not ask again */
+        ruya_bus_never(&timer); /* no console for this program, until the service restarts: on_left */
         alone(&next, 0, RUYA_PLAYERS_NO_CONSOLE);
         show();
     } else {
@@ -275,7 +267,8 @@ static void on_lost(void)
 }
 
 static ruya_bus_part part = {
-    .interface = "org.ruyaos.Platform1.Players", .signal = on_signal, .left = on_left, .lost = on_lost};
+    .interface = "org.ruyaos.Platform1.Players", .signal = on_signal, .left = on_left, .lost = on_lost,
+    .listens = 1};
 
 static void begin(void *unused)
 {

@@ -646,7 +646,10 @@ static void connection_lost(int err)
 /* A connection is needed: something waits to be sent, or something waits for the console's word. */
 static int needs_bus(void)
 {
-    return first_call(QUEUED) || (lost && (calls || timers));
+    int waits = calls || timers;
+    for (ruya_bus_part *part = parts; part; part = part->next)
+        waits |= part->listens;
+    return first_call(QUEUED) || (lost && waits);
 }
 
 /* ---- The loop. */

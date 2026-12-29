@@ -104,6 +104,7 @@ void ruya_bus_never(ruya_bus_timer *timer);
 /* The signals of one interface, from the console's service and nobody else. Joining twice is fine.
  * left: the service went away or restarted, and has forgotten everything: drop or ask again what is on its way. A
  *   call still sent after it is answered with -EIO.
+ * listens: the part waits for signals also when it has no call and no timer, so a lost connection is made anew at once.
  * lost: only our connection was lost, and there is a new one. The service still knows what this app began, and what
  *   it said meanwhile did not reach us. Calls whose answers were lost are on their way again already; drop those
  *   that must not be made twice. */
@@ -112,6 +113,7 @@ typedef struct ruya_bus_part {
     void (*signal)(const char *member, sd_bus_message *m);
     void (*left)(void);
     void (*lost)(void);
+    int listens;
     int joined;
     struct ruya_bus_part *next;
 } ruya_bus_part;

@@ -273,13 +273,46 @@ static void a_storm(void)
         CHECK(at[i] - at[i - 1] > 700 && at[i] - at[0] < (i - 2) * 1000 + 800, "call %d came after %d ms", i + 1, (int)(at[i] - at[0]));
 }
 
+/* Nothing to do: the thread sleeps without a limit. Whatever happens then wakes it, and a freeze in that sleep costs
+ * nothing that comes after it. */
+static void it_sleeps(void)
+{
+    two_play();
+    UNTIL(bus_wait == -1);
+    const int waits = bus_waits;
+    usleep(2500000);
+    CHECK(bus_waits == waits && CALLS == 1, "it woke up %d times", bus_waits - waits);
+
+    freeze_at = 1; /* as it wakes up for the signal */
+    seat(1, 2, RED, 0);
+    tell();
+    FRAMES_UNTIL(in(2)->color == RED);
+    CHECK(froze_at && CALLS == 2, "not frozen, or asked %d times", CALLS);
+
+    UNTIL(bus_wait == -1);
+    uint32_t second = person(2);
+    shutdown(bus_fd, SHUT_RDWR);
+    FRAMES_UNTIL(person(2) != second);
+
+    UNTIL(bus_wait == -1);
+    second = person(2);
+    freeze_at = 1; /* as it hears that the service left; and it stays away for a while */
+    door->do_leave = 1;
+    UNTIL(!door->do_leave && freeze_at <= 0);
+    usleep(1500000);
+    CHECK(frame() == 0, "the table changed without an answer");
+    door->do_come = 1;
+    const int64_t begin = ms_now();
+    FRAMES_UNTIL(person(2) != second);
+    CHECK(ms_now() - begin < 500, "it saw the service %d ms after it came back", (int)(ms_now() - begin));
+}
+
 /* Ten minutes in which nothing happens: nobody polls, and a change is still heard. */
 static void it_never_polls(void)
 {
     two_play();
-    fast = 1;
-    UNTIL(ahead_ms > 600000);
-    fast = 0;
+    ahead_ms += 600000;
+    usleep(1500000);
     CHECK(CALLS == 1, "asked %d times", CALLS);
     door->player_count = 1;
     tell();
@@ -586,7 +619,7 @@ static const struct test tests[] = {
     TEST(without_libsystemd), {"without_the_service", without_the_service, 0}, TEST(a_bus_that_hangs_up), TEST(not_an_app),
     TEST(no_permission), TEST(a_storm), TEST(broken_answers), TEST(not_allowed_then_allowed), TEST(frozen_as_it_asks),
     TEST(the_first_answer), TEST(leave_and_join), TEST(a_swap_between_two_frames), TEST(other_things_keep_the_person),
-    TEST(a_shared_name), TEST(long_texts), TEST(a_change_while_it_answers), TEST(it_never_polls), TEST(failed_for_ever),
+    TEST(it_sleeps), TEST(a_shared_name), TEST(long_texts), TEST(a_change_while_it_answers), TEST(it_never_polls), TEST(failed_for_ever),
     TEST(rate_limited_for_long), TEST(no_answer), TEST(a_restart), TEST(a_restart_while_it_answers), TEST(away_for_long),
     TEST(a_lost_connection), TEST(lost_while_it_answers), TEST(no_fd_for_the_thread), TEST(threads), TEST(update_is_quick),
     TEST(in_a_child),

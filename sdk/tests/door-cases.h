@@ -124,6 +124,7 @@ static pthread_t slam_here(void)
 static atomic_int fast;
 static atomic_llong ahead_ms;
 static atomic_int bus_fd; /* the library's connection, from its last wait */
+static atomic_int bus_wait, bus_waits; /* how long that wait may last (-1: no limit), and how many there were */
 
 /* The thread's clock alone goes ahead: the test's own waits stay real. `freeze_at` n: at the n-th thing the thread does
  * from now on (into and out of its wait, reading its eventfd, before and after each look at the clock) the process is
@@ -151,6 +152,8 @@ int __wrap_poll(struct pollfd *fds, nfds_t n, int ms)
     if (n == 2) {
         bus_fd = fds[1].fd;
         library = 1;
+        bus_wait = ms;
+        bus_waits++;
     }
     point("into the wait");
     r = __real_poll(fds, n, shorter ? ms / 100 : ms);
