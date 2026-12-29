@@ -500,7 +500,7 @@ By trust tier: a `developer` (signed) package gets low and medium freely, and hi
 *Experimental (ADR-039 amendment 4, RUY-2365); built on the host, not yet checked on a booted console.* A native game that wants the console's [lifecycle events](fullscreen-and-lifecycle.md#lifecycle-events-experimental) (`Stopping`, `Resume`, `Background`) asks for them:
 
 ```json
-"permissions": { "platform": ["lifecycle"] }
+{ "permissions": { "platform": ["lifecycle"] } }
 ```
 
 The player reads it as "Is told when it is paused or closed", low risk: an unsigned package with it installs in developer mode, and an update that adds it is shown as "The update adds: ...".
