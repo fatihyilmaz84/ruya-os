@@ -5,8 +5,7 @@
 //! appended with one `write` of a whole line (O_APPEND), the rolled-up form is rewritten atomically
 //! (temporary file, `fsync`, rename). A running session is a small file in `open/`, rewritten
 //! atomically at every heartbeat; one found at start-up belongs to a run that never ended (crash,
-//! power cut). A damaged ledger is kept beside it (`ledger.corrupt-<unix seconds>`, the newest
-//! `MAX_SET_ASIDE`).
+//! power cut). A damaged ledger is kept beside it (`ruya_fs::move_aside`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -204,67 +203,6 @@ fn parse_ledger(text: &str) -> Result<(Ledger, bool), String> {
     Ok((ledger, torn))
 }
 
-/// How many damaged ledgers of a profile are kept beside it; the oldest beyond go.
-pub const MAX_SET_ASIDE: usize = 3;
-
-/// The name a damaged ledger gets (`ledger.corrupt-<unix>`, `-<n>` added when that is taken), or
-/// the age of a kept one: (unix, n); the bare `ledger.corrupt` of the versions before RUY-1051 is
-/// the oldest.
-fn set_aside_age(name: &str) -> Option<(i64, u32)> {
-    if name == "ledger.corrupt" {
-        return Some((i64::MIN, 0));
-    }
-    let rest = name.strip_prefix("ledger.corrupt-")?;
-    let (unix, n) = rest.split_once('-').unwrap_or((rest, "0"));
-    Some((unix.parse().ok()?, n.parse().ok()?))
-}
-
-/// Moves the damaged ledger `path` aside as `ledger.corrupt-<unix>` and keeps the newest
-/// `MAX_SET_ASIDE` of them. Returns where it went.
-///
-/// The name's number never goes backwards when the clock does (before NTP, say): the file always
-/// gets an age above every kept one, so the prune never deletes the newest evidence. That is
-/// `unix` when it is later than the newest kept one, else the newest one's second with the next
-/// `-<n>`. Such a name is free by construction, so nothing earlier is overwritten.
-fn set_aside(path: &Path, unix: i64) -> io::Result<PathBuf> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| io::Error::other("a ledger has a folder"))?;
-    let mut kept: Vec<((i64, u32), PathBuf)> = fs::read_dir(dir)?
-        .flatten()
-        .filter_map(|e| {
-            let age = set_aside_age(&e.file_name().to_string_lossy())?;
-            Some((age, e.path()))
-        })
-        .collect();
-    let name = match kept.iter().map(|(age, _)| *age).max() {
-        Some((newest, n)) if unix <= newest => format!("ledger.corrupt-{newest}-{}", n + 1),
-        _ => format!("ledger.corrupt-{unix}"),
-    };
-    let aside = dir.join(name);
-    fs::rename(path, &aside)?;
-    if let Some(age) = aside
-        .file_name()
-        .and_then(|n| set_aside_age(&n.to_string_lossy()))
-    {
-        kept.push((age, aside.clone()));
-    }
-    kept.sort();
-    let excess = kept.len().saturating_sub(MAX_SET_ASIDE);
-    for (_, old) in kept.into_iter().take(excess) {
-        if let Err(e) = fs::remove_file(&old) {
-            eprintln!("ruya-session: removing {} failed: {e}", old.display());
-        }
-    }
-    Ok(aside)
-}
-
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-}
-
 fn ledger_text(l: &Ledger) -> String {
     let mut out = String::new();
     for r in &l.rows {
@@ -378,7 +316,7 @@ impl UsageStore for FileStore {
             }
             Err(why) => {
                 // Not ours to delete: keep the damaged file, start a new ledger.
-                let aside = err(set_aside(&path, unix_now()))?;
+                let aside = err(ruya_fs::move_aside(&path))?;
                 eprintln!(
                     "ruya-session: {} is damaged ({why}); kept as {}",
                     path.display(),
@@ -809,96 +747,18 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// The names of the damaged ledgers kept in `dir`, oldest first.
+    /// The names of the damaged ledgers kept in `dir`.
     fn set_asides(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
             .map(|d| {
                 d.flatten()
                     .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .filter(|n| set_aside_age(n).is_some())
+                    .filter(|n| n.starts_with("ledger.tsv.corrupt-"))
                     .collect()
             })
             .unwrap_or_default();
-        names.sort_by_key(|n| set_aside_age(n));
+        names.sort();
         names
-    }
-
-    #[test]
-    fn every_set_aside_is_kept_up_to_the_cap() {
-        let root = tmp("asides");
-        let dir = root.join("p1");
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let path = dir.join("ledger.tsv");
-        // One left by a version before RUY-1051, then two in the same second, then later ones.
-        fs::write(dir.join("ledger.corrupt"), "first\n").unwrap_or_else(|e| panic!("{e}"));
-        for (n, unix) in [(1, 100), (2, 100)] {
-            fs::write(&path, format!("bad {n}\n")).unwrap_or_else(|e| panic!("{e}"));
-            assert!(set_aside(&path, unix).is_ok());
-        }
-        assert_eq!(
-            set_asides(&dir),
-            [
-                "ledger.corrupt",
-                "ledger.corrupt-100",
-                "ledger.corrupt-100-1"
-            ],
-            "a second set-aside does not overwrite the first"
-        );
-        let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
-        assert_eq!(
-            (read("ledger.corrupt-100"), read("ledger.corrupt-100-1")),
-            ("bad 1\n".to_owned(), "bad 2\n".to_owned())
-        );
-        for (n, unix) in [(3, 200), (4, 300)] {
-            fs::write(&path, format!("bad {n}\n")).unwrap_or_else(|e| panic!("{e}"));
-            assert!(set_aside(&path, unix).is_ok());
-        }
-        assert_eq!(
-            set_asides(&dir),
-            [
-                "ledger.corrupt-100-1",
-                "ledger.corrupt-200",
-                "ledger.corrupt-300"
-            ],
-            "the newest MAX_SET_ASIDE are kept"
-        );
-        assert!(!path.exists());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_clock_running_backwards_never_deletes_the_newest_set_aside() {
-        let root = tmp("asides-clock");
-        let dir = root.join("p1");
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let path = dir.join("ledger.tsv");
-        for (name, body) in [
-            ("ledger.corrupt-100", "a\n"),
-            ("ledger.corrupt-200", "b\n"),
-            ("ledger.corrupt-300", "c\n"),
-        ] {
-            fs::write(dir.join(name), body).unwrap_or_else(|e| panic!("{e}"));
-        }
-        // Before NTP the clock says 50, then 40: each file just set aside is the newest.
-        for (body, unix) in [("d\n", 50), ("e\n", 40)] {
-            fs::write(&path, body).unwrap_or_else(|e| panic!("{e}"));
-            assert!(set_aside(&path, unix).is_ok());
-        }
-        let kept = set_asides(&dir);
-        let bodies: Vec<String> = kept
-            .iter()
-            .map(|n| fs::read_to_string(dir.join(n)).unwrap_or_default())
-            .collect();
-        assert_eq!(bodies, ["c\n", "d\n", "e\n"], "{kept:?}");
-        assert_eq!(
-            kept,
-            [
-                "ledger.corrupt-300",
-                "ledger.corrupt-300-1",
-                "ledger.corrupt-300-2"
-            ]
-        );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
