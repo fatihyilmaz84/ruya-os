@@ -182,7 +182,7 @@ Item {
             playWithDuck()
             openOptions(rom)
             compare(row().value, "Same as DuckStation")
-            compare(find("romControllerNote").text, "The controller is set on DuckStation's page.")
+            compare(find("romControllerNote").text, "What kind of controller this game sees is set on DuckStation's page.")
             verify(find("romControllerNote").visible)
             closeOptions()
             openOptions(duck)
@@ -201,6 +201,50 @@ Item {
             Input.mockSetProfileStatus("ListProfiles", "")
             keyClick(Qt.Key_Return)
             tryCompare(row(), "value", "Same as all games", 2000, "it asked again")
+        }
+
+        // The list is all the row needs: a game's page that could not read more than that leaves it as it is.
+        function test_the_row_stays_when_only_the_games_page_could_not_read() {
+            start()
+            openOptions(racer)
+            Input.mockSetProfileStatus("GetEffectiveProfile", "failed")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "controls")
+            tryVerify(() => findChild(find("page_controls"), "rowControlsRetry").activeFocus, 3000)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "gameOptions")
+            tryVerify(() => row().activeFocus, 2000, "Back lands on the row")
+            compare(GameControls.loadState, "failed")
+            compare(row().value, "Same as all games")
+            verify(!row().dimmed)
+        }
+
+        // The line about the emulator's page is whole, with the row under it, where there is least room.
+        function test_a_roms_line_fits_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                for (const scale of [100, 150, 200])
+                    for (const h of [720, 1080])
+                        out.push({ tag: lang + " " + h + " " + scale, lang: lang, scale: scale, h: h })
+            return out
+        }
+        function test_a_roms_line_fits(data) {
+            host.width = data.h * 16 / 9
+            host.height = data.h
+            DeviceSettings.language = data.lang
+            start()
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            playWithDuck()
+            openOptions(rom)
+            const note = find("romControllerNote")
+            compare(note.text, data.lang === "tr" ? "Oyunun hangi kontrolcüyü gördüğü DuckStation sayfasında ayarlanır."
+                                                  : "What kind of controller this game sees is set on DuckStation's page.")
+            const view = find("gameOptionsBody").viewport
+            const inView = item => item.mapToItem(view, 0, 0).y >= -0.5
+                                   && item.mapToItem(view, 0, item.height).y <= view.height + 0.5
+            tryVerify(() => inView(note) && inView(row()), 2000, "the line and the row are whole in the pane")
+            verify(note.width <= view.width + 0.5 && note.implicitWidth > 0)
         }
 
         // The pad in the hand is never a guest's or another player's.
@@ -351,6 +395,10 @@ Item {
             tryCompare(tc.shell, "currentPage", data.page)
             tryVerify(() => find("rowControlsRetry") && find("rowControlsRetry").activeFocus, 3000, "the focus is on Try again")
             verify(!find(data.pane).visible)
+            if (data.page === "controlsStick") {
+                verify(!find("stickPreview").visible, "no curve that was not read")
+                verify(!Input.mockTestRunning(ds), "and nothing reads the stick")
+            }
             compare(find("rowControlsUnread").label, "Controllers can't be read right now.")
             compare(find("page_" + data.page).hints.map(h => h.text), ["Select", "Back"])
             keyClick(Qt.Key_Return)
@@ -359,6 +407,8 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => find(data.first).activeFocus, 3000, "the rows are back, with the focus")
             verify(!find("controlsUnread").visible)
+            if (data.page === "controlsStick")
+                tryVerify(() => find("stickPreview").visible && Input.mockTestRunning(ds), 2000, "the preview is back")
             settled()
             compare(tc.shell.focusRepairs, 0)
             keyClick(Qt.Key_Escape)

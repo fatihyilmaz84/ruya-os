@@ -2860,20 +2860,20 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+798"/>
-        <location line="+275"/>
+        <location filename="../qml/GameControls.qml" line="+800"/>
+        <location line="+276"/>
         <source>Could not save to the USB drive</source>
         <translation>USB belleğe kaydedilemedi</translation>
     </message>
     <message>
-        <location line="-275"/>
-        <location line="+275"/>
+        <location line="-276"/>
+        <location line="+276"/>
         <location line="+38"/>
         <source>Try again.</source>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="-362"/>
+        <location line="-363"/>
         <source>Could not save the change</source>
         <translation>Değişiklik kaydedilemedi</translation>
     </message>
@@ -2898,7 +2898,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyunlar %1 düğmesini A, %2 düğmesini B olarak görür.</translation>
     </message>
     <message>
-        <location line="+623"/>
+        <location line="+624"/>
         <source>Saved to the USB drive</source>
         <translation>USB belleğe kaydedildi</translation>
     </message>
@@ -2908,13 +2908,13 @@ Bu geri alınamaz.</translation>
         <translation>Kontroller alındı</translation>
     </message>
     <message>
-        <location line="-350"/>
-        <location line="+355"/>
+        <location line="-351"/>
+        <location line="+356"/>
         <source>No room for more controls</source>
         <translation>Kontroller için yer kalmadı</translation>
     </message>
     <message>
-        <location line="-763"/>
+        <location line="-764"/>
         <source>Same as %1</source>
         <comment>A game&apos;s controls: as set for the app that runs it</comment>
         <translation>%1 ile aynı</translation>
@@ -2930,7 +2930,12 @@ Bu geri alınamaz.</translation>
         <translation>Değiştirildi</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+406"/>
+        <source>These controls have become too big to save.</source>
+        <translation>Bu kontroller kaydedilemeyecek kadar büyüdü.</translation>
+    </message>
+    <message>
+        <location line="+353"/>
         <source>That file can&apos;t be used</source>
         <translation>Bu dosya kullanılamıyor</translation>
     </message>
@@ -4143,8 +4148,8 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+27"/>
-        <source>The controller is set on %1&apos;s page.</source>
-        <translation>Kontrolcü ayarı %1 sayfasındadır.</translation>
+        <source>What kind of controller this game sees is set on %1&apos;s page.</source>
+        <translation>Oyunun hangi kontrolcüyü gördüğü %1 sayfasında ayarlanır.</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -9976,7 +9981,7 @@ Bu geri alınamaz.</translation>
         <translation>Sol çubuk sıfırlandı</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+38"/>
         <source>Position</source>
         <translation>Konum</translation>
     </message>

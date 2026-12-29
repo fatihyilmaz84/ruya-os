@@ -36,7 +36,7 @@ PadControlsPage {
 
     PadTest {
         id: stream
-        padId: page.gone || !page.pad ? "" : page.pad.id
+        padId: page.gone || !page.pad || page.unread ? "" : page.pad.id
         holdLeftStick: page.holdsStick
         covered: page.covered
         onInterrupted: page.centre()
@@ -69,6 +69,7 @@ PadControlsPage {
     Rectangle {
         id: preview
         objectName: "stickPreview"
+        visible: !page.unread       // a curve that was not read is not drawn; "can't be read" takes the page
         width: 760 * page.u
         height: Math.min(684 * page.u, parent.height)
         radius: Theme.radiusL * page.u
@@ -218,7 +219,9 @@ PadControlsPage {
     SettingsPane {
         id: body
         objectName: "stickBody"
-        anchors { left: parent.left; leftMargin: (760 + Theme.spaceXxl) * page.u; right: parent.right; top: parent.top; bottom: parent.bottom }
+        // Without the preview "can't be read" stands at the left, as wide as an options page's rows.
+        anchors { left: parent.left; leftMargin: page.unread ? 0 : (760 + Theme.spaceXxl) * page.u; right: parent.right
+                  rightMargin: page.unread ? Math.max(0, parent.width - 1100 * page.u) : 0; top: parent.top; bottom: parent.bottom }
         u: page.u
         focus: true
         onExitRequested: page.backRequested()

@@ -108,6 +108,7 @@ QtObject {
     // read. Nothing is edited then; the pages say so (PadControlsPage) and `refresh` asks again for what is missing.
     readonly property string loadState: item !== "" && belowFailed ? "failed" : readState
     property string readState: "loading"        // the same of ListProfiles and GetProfile
+    property string listState: "loading"        // the same of ListProfiles alone: for a page that shows `profiles` only
     property bool belowFailed: false            // GetEffectiveProfile's last answer; stays until the next one
     // The `key` whose GetProfile has answered (or needed none), null before any (RUY-714). While it
     // differs from `key` the shown pad's own profile is not known, and `stored` is null only because
@@ -187,6 +188,7 @@ QtObject {
         exportVolume = ""
         importing = false       // the old owner's ImportFinished is ignored; its hold on the queue ends
         readState = "loading"
+        listState = "loading"
         loadedKey = null
         if (owner !== "")
             refresh()
@@ -734,13 +736,13 @@ QtObject {
     }
 
     // "Could not save the change", or "Not saved for <pad>" when the pad is not the shown one (RUY-586, RUY-1712);
-    // for a full store or a profile that is too big, what helps or why (`refusedReason`).
+    // for a full store what helps (`refusedReason`), for a profile that is too big why.
     function showRefusedToast(forPadKey, status) {
         if (status === "full") {
             Notifications.show(qsTr("No room for more controls"), "error", "", "", refusedReason(status))
             return
         }
-        const detail = status === "too-large" ? refusedReason(status) : NamedToasts.tryAgain
+        const detail = status === "too-large" ? qsTr("These controls have become too big to save.") : NamedToasts.tryAgain
         const id = String(forPadKey).split("/")[0]
         const other = forPadKey !== padKey ? ControllerPads.controllers().find(p => p.id === id) : null
         if (other)
@@ -920,6 +922,7 @@ QtObject {
         function onProfilesListed(profile, status, profiles) {
             if (profile !== games.owner)
                 return
+            games.listState = status === "ok" ? "ok" : "failed"
             if (status !== "ok") {
                 games.readState = "failed"
                 return
@@ -1098,7 +1101,7 @@ QtObject {
         }
     }
 
-    // Why the service refused a file or a change, in words (never a path or a field: those are in the journal).
+    // Why the service refused a file, or what helps against a full store, in words (never a path or a field: those are in the journal).
     function refusedReason(status) {
         switch (status) {
         case "full": return qsTr("Reset the controls of a game you no longer play, then try again.")

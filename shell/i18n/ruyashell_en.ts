@@ -2872,20 +2872,20 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+798"/>
-        <location line="+275"/>
+        <location filename="../qml/GameControls.qml" line="+800"/>
+        <location line="+276"/>
         <source>Could not save to the USB drive</source>
         <translation>Could not save to the USB drive</translation>
     </message>
     <message>
-        <location line="-275"/>
-        <location line="+275"/>
+        <location line="-276"/>
+        <location line="+276"/>
         <location line="+38"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="-362"/>
+        <location line="-363"/>
         <source>Could not save the change</source>
         <translation>Could not save the change</translation>
     </message>
@@ -2910,7 +2910,7 @@ This can&apos;t be undone.</translation>
         <translation>Games see %1 as A and %2 as B.</translation>
     </message>
     <message>
-        <location line="+623"/>
+        <location line="+624"/>
         <source>Saved to the USB drive</source>
         <translation>Saved to the USB drive</translation>
     </message>
@@ -2920,13 +2920,13 @@ This can&apos;t be undone.</translation>
         <translation>Controls imported</translation>
     </message>
     <message>
-        <location line="-350"/>
-        <location line="+355"/>
+        <location line="-351"/>
+        <location line="+356"/>
         <source>No room for more controls</source>
         <translation>No room for more controls</translation>
     </message>
     <message>
-        <location line="-763"/>
+        <location line="-764"/>
         <source>Same as %1</source>
         <comment>A game&apos;s controls: as set for the app that runs it</comment>
         <translation>Same as %1</translation>
@@ -2942,7 +2942,12 @@ This can&apos;t be undone.</translation>
         <translation>Changed</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+406"/>
+        <source>These controls have become too big to save.</source>
+        <translation>These controls have become too big to save.</translation>
+    </message>
+    <message>
+        <location line="+353"/>
         <source>That file can&apos;t be used</source>
         <translation>That file can&apos;t be used</translation>
     </message>
@@ -4176,8 +4181,8 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+27"/>
-        <source>The controller is set on %1&apos;s page.</source>
-        <translation>The controller is set on %1&apos;s page.</translation>
+        <source>What kind of controller this game sees is set on %1&apos;s page.</source>
+        <translation>What kind of controller this game sees is set on %1&apos;s page.</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -10055,7 +10060,7 @@ This can&apos;t be undone.</translation>
         <translation>Left stick reset</translation>
     </message>
     <message>
-        <location line="+37"/>
+        <location line="+38"/>
         <source>Position</source>
         <translation>Position</translation>
     </message>

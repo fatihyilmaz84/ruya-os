@@ -357,7 +357,7 @@ Item {
             return [{ tag: "save full", method: "SaveProfile", status: "full", toast: full },
                     { tag: "assign full", method: "AssignProfile", status: "full", toast: full },
                     { tag: "too large", method: "SaveProfile", status: "too-large",
-                      toast: "Could not save the change / It is too big for a controls file." },
+                      toast: "Could not save the change / These controls have become too big to save." },
                     { tag: "failed", method: "SaveProfile", status: "failed", toast: "Could not save the change / Try again." }]
         }
         function test_a_refused_change_says_what_helps(row) {

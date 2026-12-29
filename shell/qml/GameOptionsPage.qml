@@ -119,7 +119,7 @@ Page {
     readonly property string controlsItem: GameOptions.controlsItem(item)
     readonly property string romApp: isRom ? playWith.currentApp : ""
     readonly property string romAppName: romApp !== "" ? playWith.nameOf(romApp) : ""
-    readonly property bool controlsFailed: GameControls.loadState === "failed"
+    readonly property bool controlsFailed: GameControls.listState === "failed"
     onControlsItemChanged: Qt.callLater(page.listControls)
     // The list has every item; a page over this one asks for itself.
     property bool controlsListed: false
@@ -251,7 +251,7 @@ Page {
             objectName: "romControllerNote"
             u: page.u
             visible: page.romApp !== ""
-            text: qsTr("The controller is set on %1's page.").arg(page.romAppName)
+            text: qsTr("What kind of controller this game sees is set on %1's page.").arg(page.romAppName)
         }
 
         // The game's own buttons and sticks (RUY-2454).
@@ -263,7 +263,7 @@ Page {
             dimmed: page.controlsFailed
             label: qsTr("Buttons and sticks")
             value: page.controlsFailed ? qsTr("Not available")
-                 : GameControls.loadState !== "ok" || (page.isRom && !page.playWith.ready) ? ""
+                 : GameControls.listState !== "ok" || (page.isRom && !page.playWith.ready) ? ""
                  : GameControls.valueText(GameControls.padInHand, page.controlsItem, page.romApp, page.romAppName)
             onActivated: {
                 if (page.controlsFailed) {                          // A says why, and asks again
