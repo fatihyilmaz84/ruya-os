@@ -60,6 +60,26 @@ Item {
         }
     }
 
+    // The PIN pad's list of admins, on the theme's ground with its hints, for the screenshots.
+    Component {
+        id: padComponent
+        Rectangle {
+            id: screen
+            property real u: 1
+            property alias pad: pinPad
+            anchors.fill: parent
+            color: Theme.background
+            HintBar {
+                x: screen.width * Theme.safeArea
+                y: screen.height * (1 - Theme.safeArea) - height
+                z: 1
+                u: screen.u
+                hints: pinPad.modalHints
+            }
+            PinPad { id: pinPad; anchors.fill: parent; u: screen.u }
+        }
+    }
+
     SignalSpy { id: joined; target: Input; signalName: "joinFinished" }
     SignalSpy { id: guests; target: Profiles; signalName: "guestCreated" }
 
@@ -104,31 +124,28 @@ Item {
             compare(part(second, "personPicture").status, Image.Ready)
         }
 
-        // A grid of 9 x 9 pixels over the disc.
-        function pixelsOf(disc) {
+        // Whether the middle of the disc, which is inside the circle at every size, shows more than its colour.
+        function showsAPicture(disc) {
             const image = grabImage(disc)
-            const found = []
-            for (let x = 1; x < 10; ++x)
-                for (let y = 1; y < 10; ++y)
-                    found.push(image.pixel(Math.round(image.width * x / 10), Math.round(image.height * y / 10)).toString())
-            return found
+            for (let x = 3; x <= 7; ++x)
+                for (let y = 3; y <= 7; ++y)
+                    if (!Qt.colorEqual(image.pixel(Math.round(image.width * x / 10), Math.round(image.height * y / 10)), disc.fill))
+                        return true
+            return false
         }
 
-        // Sizes no other test uses, so the second picture is not in the cache yet.
+        // Sizes no other test uses, so the new picture is not in the cache yet.
         function test_another_persons_picture_is_never_shown() {
             const disc = createTemporaryObject(discComponent, host, { picture: pictureOf("fox"), width: 212 })
             const picture = part(disc, "personPicture")
             tryCompare(picture, "status", Image.Ready)
+            verify(showsAPicture(disc))
             disc.fill = "#3a5bd9"
             disc.name = "Sam"
             disc.picture = pictureOf("whale")
             compare(picture.status, Image.Loading)
-            // The middle square of the grid is inside the circle: the colour alone, no letter, no old picture.
-            const image = grabImage(disc)
-            for (let x = 3; x <= 7; ++x)
-                for (let y = 3; y <= 7; ++y)
-                    verify(Qt.colorEqual(image.pixel(Math.round(image.width * x / 10), Math.round(image.height * y / 10)), disc.fill),
-                           "the colour alone at " + x + "," + y)
+            verify(!showsAPicture(disc), "the colour alone: no letter, no old picture")
+            compare(picture.status, Image.Loading)
             tryCompare(picture, "status", Image.Ready)
         }
 
@@ -136,14 +153,10 @@ Item {
             const disc = createTemporaryObject(discComponent, host, { picture: pictureOf("fox"), width: 214 })
             const picture = part(disc, "personPicture")
             tryCompare(picture, "status", Image.Ready)
-            const bare = createTemporaryObject(discComponent, host, { width: 302, name: "" })
-            const colourAlone = pixelsOf(bare)
-            bare.destroy()
             disc.width = 302
             compare(picture.status, Image.Loading)
-            verify(picture.visible)
-            const loading = pixelsOf(disc)
-            verify(loading.join() !== colourAlone.join(), "the old picture is still there")
+            verify(showsAPicture(disc), "the old picture is still there")
+            compare(picture.status, Image.Loading)
             tryCompare(picture, "status", Image.Ready)
         }
 
@@ -315,7 +328,47 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/person-" + name + ".png")
         }
 
-        // The picker, the rows of Settings and the chips over the Hub, with pictures, a letter and a guest.
+        // The list of admins: one with a picture, one with the letter.
+        function adminList(tag, u) {
+            Profiles.createProfile("p1", "1234", { name: "Grace", role: "admin" }, "5678")
+            tryVerify(() => Profiles.profiles.some(p => p.name === "Grace"))
+            Profiles.lock()                             // an admin who is signed in approves without the list
+            tryCompare(Profiles, "activeProfile", "")
+            const screen = createTemporaryObject(padComponent, host, { u: u })
+            screen.pad.approve()
+            tryVerify(() => findChild(screen, "pinAdmins").visible)
+            wait(600)
+            grabImage(screen).save(shotsDir + "/person-admins-" + tag + ".png")
+            screen.destroy()
+            wait(50)
+        }
+
+        // "Who's playing?": the Guest card without and with the focus, and the confirm step.
+        function whosPlaying(tag) {
+            const prompt = findChild(tc.shell, "whosPlaying")
+            const pad = Input.devices.find(d => d.id !== Input.players[0].device_id).id
+            Input.mockPadButton(pad, "south")
+            tryVerify(() => prompt.shown && prompt.pad === pad, 2000)
+            const cards = findChild(tc.shell, "whosPlayingCards")
+            tryVerify(() => cards.activeFocus)
+            shoot("whos-guest-unfocused-" + tag)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => findChild(tc.shell, "whosPlayingJoin").activeFocus, 2000)
+            shoot("whos-confirm-" + tag)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => cards.activeFocus, 2000)
+            while (cards.currentIndex < cards.count - 1)
+                keyClick(Qt.Key_Right)
+            // At 200 % the row is wider than the screen: it glides to the card before the picture is taken.
+            const card = cards.currentItem
+            tryVerify(() => card.x + card.width - cards.contentX <= cards.width + 1, 6000)
+            shoot("whos-guest-focused-" + tag)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !prompt.shown, 2000)
+        }
+
+        // The picker, the rows of Settings, "Who's playing?", the chips over the Hub and the PIN pad's admin list,
+        // with pictures, a letter and a guest.
         function screens(sizes) {
             for (const lang of ["en", "tr"]) {
                 for (const [w, h, size] of sizes) {
@@ -335,6 +388,9 @@ Item {
                         tc.shell.forceActiveFocus()
                         tryVerify(() => findChild(tc.shell, "profileList").activeFocus, 2000)
                         shoot("picker-" + tag)
+                        // Signed in with a pad in use, so that "Who's playing?" below asks another one.
+                        tryVerify(() => Input.devices.length >= 2, 2000)
+                        Input.mockPadButton(Input.devices[0].id, "dpad_left")
                         Profiles.switchTo("p1", "1234")
                         tryCompare(Profiles, "activeProfile", "p1")
                         tryVerify(() => findChild(tc.shell, "homePlay").activeFocus, 2000)
@@ -342,6 +398,7 @@ Item {
                         shoot("my-profile-" + tag)
                         tc.shell.openPage("settings", { category: "profiles" })
                         shoot("profiles-" + tag)
+                        whosPlaying(tag)
                         tryVerify(() => Input.devices.length >= 2 && Input.players.length === 1, 2000)
                         joined.clear()
                         Input.joinPlayer(Input.devices.find(d => d.id !== Input.players[0].device_id).id, "p2")
@@ -355,8 +412,17 @@ Item {
                         keyClick(Qt.Key_HomePage)
                         tryVerify(() => findChild(tc.shell, "systemActions").activeFocus, 2000)
                         shoot("hub-" + tag)
+                        // A held seat: the chip with a picture, then with the letter.
+                        Input.mockSeatHoldMs(60000)
+                        Input.mockRemoveDevice(Input.players.find(p => p.profile === "p2").device_id)
+                        tryVerify(() => Input.players.some(p => p.profile === "p2" && p.held), 2000)
+                        shoot("hub-held-picture-" + tag)
+                        Profiles.mockSetAvatar("p2", "")
+                        tryVerify(() => Profiles.profiles.find(p => p.id === "p2").avatar === "")
+                        shoot("hub-held-letter-" + tag)
                         tc.shell.destroy()
                         wait(50)
+                        adminList(tag, h / 1080 * scale / 100)
                     }
                 }
             }
