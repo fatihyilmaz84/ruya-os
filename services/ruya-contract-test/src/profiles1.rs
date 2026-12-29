@@ -34,6 +34,8 @@ struct Answers {
     guests_gate: Arc<async_lock::Mutex<()>>,
     /// The one admin and its PIN, for VerifyAdmin.
     admin: Option<(String, String)>,
+    /// The colour ids set by [`Profiles1::paint`]; the others are "blue".
+    colors: BTreeMap<String, String>,
 }
 
 /// A record of ListProfiles or ListLooks.
@@ -51,6 +53,10 @@ impl Answers {
             Some((admin, _)) if admin == id => "admin",
             _ => "standard",
         }
+    }
+
+    fn color(&self, id: &str) -> &str {
+        self.colors.get(id).map_or("blue", String::as_str)
     }
 }
 
@@ -90,7 +96,7 @@ impl Served {
                 ("name", "Player".into()),
                 ("player_name", "".into()),
                 ("avatar", "".into()),
-                ("color", "blue".into()),
+                ("color", answers.color(id).into()),
                 ("role", answers.role(id).into()),
                 ("has_pin", has_pin.into()),
             ])
@@ -111,7 +117,7 @@ impl Served {
                 ("guest", guest.into()),
                 ("player_name", "".into()),
                 ("avatar", "".into()),
-                ("color", if guest { "" } else { "blue" }.into()),
+                ("color", if guest { "" } else { answers.color(id) }.into()),
             ])
         };
         let kept = profiles.iter().map(|id| look(id, answers.role(id), false));
@@ -209,6 +215,12 @@ impl Profiles1 {
     /// `id` is an admin with this PIN from now on, "" for none.
     pub fn admin(&self, id: &str, pin: &str) {
         self.answers.lock().unwrap().admin = Some((id.into(), pin.into()));
+    }
+
+    /// The kept profile `id` has this colour from now on (no signal).
+    pub fn paint(&self, id: &str, color: &str) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.colors.insert(id.into(), color.into());
     }
 
     /// ListGuests gets no answer until the guard is dropped: the test acts between the two lists.

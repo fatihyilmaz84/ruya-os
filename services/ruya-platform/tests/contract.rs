@@ -16,6 +16,8 @@ use ruya_platform::gamedata::{
     Setting, SystemCount,
 };
 use ruya_platform::library1::{LibraryClient, LibraryRefusal, PlayApps, PlayWith};
+use ruya_platform::players::{Player, PLAYER_KEYS};
+use ruya_platform::players_dbus::{player_record, PlayersIface};
 use ruya_platform::procfs::{NoProcfs, SystemUsers};
 use ruya_platform::record::Table;
 use ruya_platform::registry::Registry;
@@ -37,6 +39,7 @@ use ruya_platform::{Platform, Status};
 const FILE: &str = "org.ruyaos.Platform1.xml";
 #[cfg(feature = "dev-mock")]
 const MOCK_FILE: &str = "org.ruyaos.Platform1Mock.xml";
+const PLAYERS: &str = "org.ruyaos.Platform1.Players";
 const ROMS: &str = "org.ruyaos.Platform1.Roms";
 const MANAGE: &str = "org.ruyaos.Platform1.Manage";
 const ROMS_MANAGE: &str = "org.ruyaos.Platform1.RomsManage";
@@ -266,6 +269,8 @@ fn platform1_matches_the_contract() {
         ),
         &[],
     );
+    let after = Arc::new(async_executor::Executor::new());
+    assert_serves(FILE, &PlayersIface::new(core.clone(), after), &[]);
     assert_serves(FILE, &roms(core.clone()), roms_not_built());
     assert_serves(
         FILE,
@@ -278,6 +283,7 @@ fn platform1_matches_the_contract() {
         FILE,
         &[
             "org.ruyaos.Platform1.Lifecycle",
+            PLAYERS,
             ROMS,
             ROMS_MANAGE,
             SAVES_MANAGE,
@@ -442,18 +448,7 @@ fn the_saves_door_is_tagged_and_names_no_profile() {
             "signal JobChanged",
         ]
     );
-    for (tag, value) in [("Stability", "experimental"), ("Since", "0")] {
-        let tags = member_annotations(&xml, &format!("org.ruyaos.{tag}")).expect("parses");
-        for name in &names {
-            let member = name.split_once(' ').expect("kind name").1;
-            let element = format!("{SAVES_MANAGE}.{member}");
-            assert_eq!(
-                tags.get(&element).map(String::as_str),
-                Some(value),
-                "{element}"
-            );
-        }
-    }
+    assert_experimental(&xml, SAVES_MANAGE, &names);
     let door = xml
         .split(&format!("<interface name=\"{SAVES_MANAGE}\">"))
         .nth(1);
@@ -461,6 +456,61 @@ fn the_saves_door_is_tagged_and_names_no_profile() {
         .and_then(|d| d.split("</interface>").next())
         .expect("the door");
     assert!(!door.contains("<arg name=\"profile\""));
+}
+
+/// Every one of `names` ("<kind> <member>") of `interface` is tagged experimental, Since 0.
+fn assert_experimental(xml: &str, interface: &str, names: &[&str]) {
+    for (tag, value) in [("Stability", "experimental"), ("Since", "0")] {
+        let tags = member_annotations(xml, &format!("org.ruyaos.{tag}")).expect("parses");
+        for name in names {
+            let member = name.split_once(' ').expect("kind name").1;
+            let element = format!("{interface}.{member}");
+            assert_eq!(
+                tags.get(&element).map(String::as_str),
+                Some(value),
+                "{element}"
+            );
+        }
+    }
+}
+
+/// RUY-2362: the whole of Players is one call and one signal that carries nothing, and a player is
+/// these seven keys: a place, a colour and what nobody shares yet.
+#[test]
+fn a_player_is_seven_keys_and_the_signal_carries_nothing() {
+    let xml = read_contract(FILE);
+    let members = &parse(&xml).expect("the contract parses")[PLAYERS];
+    let shapes: Vec<(&str, &str)> = members
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            ("method GetPlayers", "(out:s, out:aa{sv})"),
+            ("signal PlayersChanged", "()"),
+        ]
+    );
+    let names: Vec<&str> = members.keys().map(String::as_str).collect();
+    assert_experimental(&xml, PLAYERS, &names);
+
+    assert_eq!(block(FILE, "Player"), pairs(PLAYER_KEYS));
+    let record = player_record(&Player {
+        slot: 3,
+        away: true,
+        color: 0x5a_64_78,
+    });
+    let served = ("a player", record_signatures(&record));
+    assert_record_served(FILE, "Player", &[served]);
+    assert_eq!(record.len(), 7);
+    let text = |key: &str| {
+        <&str>::try_from(&*record[key])
+            .expect("a string")
+            .to_owned()
+    };
+    assert_eq!(text("name"), "Player 3");
+    assert_eq!((text("id"), text("avatar")), (String::new(), String::new()));
+    assert_eq!(bool::try_from(&*record["shared"]), Ok(false));
 }
 
 /// No record key either contract documents names a path, a mount, a volume, a directory or a drive's
@@ -1086,6 +1136,7 @@ fn the_mock_serves_the_contract_and_its_control_interface() {
     let objects = Objects::new(core, scenario, gd.clone(), after);
     assert_serves(FILE, &objects.lifecycle, &[]);
     assert_serves(FILE, &objects.manage, &[]);
+    assert_serves(FILE, &objects.players, &[]);
     assert_serves(FILE, &objects.roms, roms_not_built());
     assert_serves(FILE, &objects.roms_manage, roms_manage_not_built());
     assert_serves(FILE, &objects.saves_manage, &[]);
@@ -1150,6 +1201,29 @@ fn of_the_saves_the_door_calls_what_it_forwards_and_never_deletes() {
     assert_eq!(
         members(followers, "name", SAVES1),
         ["GamesChanged", "JobChanged"]
+    );
+}
+
+/// RUY-2362: of Input1 the door reads who is seated and hears that it changed: it seats nobody and moves
+/// no route. Of Profiles1 it never asks for the console's names or who has a PIN.
+#[test]
+fn of_the_people_the_door_reads_their_seats_and_their_looks_only() {
+    let baseline = baseline();
+    let methods = &baseline["method_callers"]["ruya-platform"]["methods"];
+    let followers = &baseline["signal_followers"]["followers"];
+    const INPUT1: &str = "org.ruyaos.Input1";
+    assert_eq!(members(methods, "destination", INPUT1), ["ListPlayers"]);
+    assert_eq!(members(followers, "name", INPUT1), ["PlayersChanged"]);
+    let doors = baseline["public_bus_doors"]["org.ruyaos.Platform1"].as_array();
+    assert!(doors.expect("the doors").iter().any(|door| door == PLAYERS));
+    const PROFILES1: &str = "org.ruyaos.Profiles1";
+    assert_eq!(
+        members(methods, "destination", PROFILES1),
+        ["ListLooks", "Get", "GetAll"]
+    );
+    assert_eq!(
+        members(followers, "name", PROFILES1),
+        ["ProfilesChanged", "PropertiesChanged"]
     );
 }
 

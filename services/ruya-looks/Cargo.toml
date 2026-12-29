@@ -11,6 +11,11 @@ ruya-fs = { path = "../ruya-fs" }  # the capped read of the file, never through 
 serde = { version = "1", features = ["derive"] }  # the file's blocks, unknown fields refused (already in the tree)
 toml = "0.8"  # looks.toml (already in the tree through ruya-systems)
 
+[features]
+# The image's catalogue built in (`IMAGE_LOOKS`), for ruya-platform's mock (RUY-2362); a service never
+# names the constant, which is then in no binary of the console (as ruya-systems' image-copy).
+image-copy = []
+
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # repo_file: the image's catalogue and the shell's colours
 tempfile = "3"

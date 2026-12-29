@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 ruya-ids = { path = "../ruya-ids" }  # the one profile-id rule and profile user name (RUY-1008)
 ruya-systems = { path = "../ruya-systems" }  # the systems file: the one parser, shared with ruya-gamedata; the known systems of `roms.<system>` (RUY-1295)
+ruya-looks = { path = "../ruya-looks" }  # a player's colour as a number (RUY-2362)
 ruya-flatpak = { path = "../ruya-flatpak" }  # the app-id grammar and the instance scope (RUY-1098)
 ruya-keyfile = { path = "../ruya-keyfile" }  # the one keyfile reader: the caller's .flatpak-info (RUY-1050)
 ruya-users = { path = "../ruya-users" }  # the caller's user name and the ruya-shell uid (RUY-1098)
@@ -44,7 +45,7 @@ ruya-seqpacket = { path = "../ruya-seqpacket" }  # the request's whole send with
 
 [features]
 # rustix/process: the mock opens a pidfd of its caller where the bus passes none (RUY-2460).
-dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:sha1", "ruya-systems/image-copy", "rustix/process"]
+dev-mock = ["dep:ruya-contract-test", "dep:libc", "dep:sha1", "ruya-systems/image-copy", "ruya-looks/image-copy", "rustix/process"]
 
 [[bin]]
 name = "ruya-platform"

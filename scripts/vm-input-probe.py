@@ -15,6 +15,8 @@
       then "pad id <its Input1 device id>" (or "pad not listed");
       --commands FILE taps a button for each new line "tap south|east" of FILE, printing "tapped <button>", seats it at
       a line "join PROFILE" as --join does (RUY-1936), and ends the pad at a line "quit" (RUY-1785)
+  python3 vm-input-probe.py table <seconds> --commands FILE    (root; RUY-2362, vm-platform-check.sh players) test pads
+      that come, go and join for each new line of FILE: "plug N", "unplug N", "join N PROFILE", "quit"
   python3 vm-input-probe.py confirm --profile p1
       (root; RUY-40, RUY-603) a uinput pad with Nintendo's vendor id: the Confirm button swaps Enter and
       Esc for BTN_EAST and BTN_SOUTH by mode; a second pad keeps its own mode (each pad confirms with
@@ -342,11 +344,31 @@ def join_by_name(bus, name, profile, timeout=5):
     return join_player(bus, device_id, profile)
 
 
-def print_join(profile):
-    """Seats the probe's pad as `profile`'s player 1 over a connection of its own; prints "joined <status> <slot>"."""
+def follow_commands(path, seconds, do):
+    """Gives each new line of the file `path` to `do(words)`, which prints its own answer (False: not a command it
+    knows), until the line "quit" or `seconds` ran out; the file is read again every 0.1 s."""
+    done = 0
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            lines = open(path).read().splitlines()
+        except OSError:
+            lines = []
+        for line in lines[done:]:
+            if line.split() == ["quit"]:
+                print("quit", flush=True)
+                return
+            if not do(line.split()):
+                print(f"unknown command {line!r}", flush=True)
+        done = max(done, len(lines))
+        time.sleep(0.1)
+
+
+def print_join(profile, name=NAME):
+    """Seats the probe's pad `name` as `profile` over a connection of its own; prints "joined <status> <slot>"."""
     bus = Bus()
     try:
-        status, slot = join_by_name(bus, NAME, profile)
+        status, slot = join_by_name(bus, name, profile)
     finally:
         bus.close()
     print(f"joined {status} {slot}", flush=True)
@@ -522,31 +544,49 @@ def cmd_pad(args):
         # the pad (its device and root's marker go, as at the end of the seconds); the file is read again every 0.1 s
         # until the seconds ran out.
         buttons = {"south": BTN_SOUTH, "east": BTN_EAST}
-        done = 0
-        end = time.monotonic() + args.seconds
-        while time.monotonic() < end:
-            try:
-                lines = open(args.commands).read().splitlines()
-            except OSError:
-                lines = []
-            for line in lines[done:]:
-                word = line.split()
-                if word == ["quit"]:
-                    print("quit", flush=True)
-                    return
-                if len(word) == 2 and word[0] == "join":
-                    print_join(word[1])
-                elif len(word) == 2 and word[0] == "tap" and word[1] in buttons:
-                    pad.emit(EV_KEY, buttons[word[1]], 1)
-                    time.sleep(0.1)
-                    pad.emit(EV_KEY, buttons[word[1]], 0)
-                    print(f"tapped {word[1]}", flush=True)
-                else:
-                    print(f"unknown command {line!r}", flush=True)
-            done = max(done, len(lines))
-            time.sleep(0.1)
+
+        def do(word):
+            if len(word) == 2 and word[0] == "join":
+                print_join(word[1])
+            elif len(word) == 2 and word[0] == "tap" and word[1] in buttons:
+                pad.emit(EV_KEY, buttons[word[1]], 1)
+                time.sleep(0.1)
+                pad.emit(EV_KEY, buttons[word[1]], 0)
+                print(f"tapped {word[1]}", flush=True)
+            else:
+                return False
+            return True
+
+        follow_commands(args.commands, args.seconds, do)
     finally:
         pad.close()
+
+
+def cmd_table(args):
+    """RUY-2362 (vm-platform-check.sh players): test pads that come, go and join on request, one line of the commands
+    file each: "plug <n>" (prints "plugged <n> <stable id>"; the same n has the same id each time), "unplug <n>"
+    ("unplugged <n>"), "join <n> <profile>" ("joined <status> <slot>"), "quit" (every pad goes)."""
+    pads = {}
+
+    def do(word):
+        if len(word) == 2 and word[0] == "plug" and word[1] not in pads:
+            n = word[1]
+            pads[n] = FakePad(0x1234, 0x5678 + int(n), f"vm-check/table{n}", f"{NAME} {n}")
+            print(f"plugged {n} {device_id_by_name(f'{NAME} {n}') or 'not listed'}", flush=True)
+        elif len(word) == 2 and word[0] == "unplug" and word[1] in pads:
+            pads.pop(word[1]).close()
+            print(f"unplugged {word[1]}", flush=True)
+        elif len(word) == 3 and word[0] == "join":
+            print_join(word[2], f"{NAME} {word[1]}")
+        else:
+            return False
+        return True
+
+    try:
+        follow_commands(args.commands, args.seconds, do)
+    finally:
+        for pad in pads.values():
+            pad.close()
 
 
 def cmd_navpad(args):
@@ -3067,6 +3107,9 @@ def main():
     p.add_argument("seconds", type=float)
     p.add_argument("--join", default="", help="seat the pad as this profile's player 1 first (RUY-121)")
     p.add_argument("--commands", default="", help="a file whose new lines 'tap south|east' tap that button, 'join PROFILE' seats the pad, 'quit' ends it (RUY-1785, RUY-1936)")
+    ta = sub.add_parser("table")
+    ta.add_argument("seconds", type=float)
+    ta.add_argument("--commands", required=True, help="a file of 'plug N', 'unplug N', 'join N PROFILE' and 'quit' lines (RUY-2362)")
     cf = sub.add_parser("confirm")
     cf.add_argument("--profile", required=True)
     hd = sub.add_parser("hold")
@@ -3158,7 +3201,7 @@ def main():
         sys.exit(1 if cmd_hold(args) else 0)
     if args.cmd == "owner":
         sys.exit(1 if cmd_owner(args) else 0)
-    {"listen": cmd_listen, "scan": cmd_scan, "uniq": cmd_uniq, "game": cmd_game, "open": cmd_open, "mkdev": cmd_mkdev, "restart": cmd_restart, "pad": cmd_pad, "navpad": cmd_navpad, "playing": cmd_playing}[args.cmd](args)
+    {"listen": cmd_listen, "scan": cmd_scan, "uniq": cmd_uniq, "game": cmd_game, "open": cmd_open, "mkdev": cmd_mkdev, "restart": cmd_restart, "pad": cmd_pad, "table": cmd_table, "navpad": cmd_navpad, "playing": cmd_playing}[args.cmd](args)
 
 
 if __name__ == "__main__":

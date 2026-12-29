@@ -7992,6 +7992,11 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Sees how many people play, and their colours</source>
+        <translation>Sees how many people play, and their colours</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Asks for your own copy of a game</source>
         <translation>Asks for your own copy of a game</translation>
     </message>

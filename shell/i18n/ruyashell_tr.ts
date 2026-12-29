@@ -7924,6 +7924,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+1"/>
+        <source>Sees how many people play, and their colours</source>
+        <translation>Kaç kişinin oynadığını ve renklerini görür</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Asks for your own copy of a game</source>
         <translation>Bir oyunun kendi kopyanızı ister</translation>
     </message>

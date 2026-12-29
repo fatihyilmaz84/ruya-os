@@ -1,5 +1,5 @@
 //! ruya-platform-mock: the Platform API on a developer's session bus (RUY-158; never in the image).
-//! It serves the service's own `org.ruyaos.Platform1` objects (Lifecycle, and Manage unchecked as
+//! It serves the service's own `org.ruyaos.Platform1` objects (Lifecycle, Players, and Manage unchecked as
 //! in `--session`) over the service's core, with who a caller is taken from a scenario file
 //! (`ruya_platform::mock`), plus the control interface `org.ruyaos.Platform1Mock`. Linux only: it
 //! reads the caller's environment from `/proc`. A bus that passes no pidfd of the caller
@@ -19,8 +19,12 @@
 //!     ruya-platform-mock remove-entry <entry-id>               the entry leaves the collection
 //!     ruya-platform-mock deliver-cover <entry-id> [<text>]     a new box art cover, a new token
 //!         (of the bytes of <text> when given, else the scenario's picture)
+//!     ruya-platform-mock join <slot> <profile-id>              a player sits down in seat 2 to 4
+//!     ruya-platform-mock leave <slot>                          and leaves it
+//!     ruya-platform-mock away <slot> <on|off>                  the seat's controller goes, or is back
+//!     ruya-platform-mock input <on|off>                        off: the controllers' service is silent
 //!
-//! `fire`, `switch-profile`, `fault`, `answer`, `remove-entry` and `deliver-cover` print the answer
+//! `fire`, `switch-profile`, `fault`, `answer`, `remove-entry`, `deliver-cover` and the four of the players print the answer
 //! and exit 0 once the mock answered; `launch` prints it too, and exits 1 when it is not `ok`.
 
 use std::error::Error;
@@ -43,7 +47,11 @@ const USAGE: &str = "usage: ruya-platform-mock --scenario <file> [--state <dir>]
        ruya-platform-mock fault <Register|SaveDone> [<status>]
        ruya-platform-mock answer <always|once|deny|cancel> [<entry-id>...] [--app <app-id>] [--wait <seconds>]
        ruya-platform-mock remove-entry <entry-id>
-       ruya-platform-mock deliver-cover <entry-id> [<text>]";
+       ruya-platform-mock deliver-cover <entry-id> [<text>]
+       ruya-platform-mock join <slot> <profile-id>
+       ruya-platform-mock leave <slot>
+       ruya-platform-mock away <slot> <on|off>
+       ruya-platform-mock input <on|off>";
 const MANAGE_INTERFACE: &str = "org.ruyaos.Platform1.Manage";
 
 fn main() {
@@ -63,6 +71,7 @@ fn main() {
             "DeliverCover",
             (args[1].as_str(), args.get(2).map_or("", String::as_str)),
         ),
+        Some(command @ ("join" | "leave" | "away" | "input")) => seats(command, &args[1..]),
         Some("--help") | Some("-h") => {
             println!("{USAGE}");
             Ok(())
@@ -73,6 +82,29 @@ fn main() {
     if let Err(err) = result {
         eprintln!("ruya-platform-mock: {err}");
         std::process::exit(1);
+    }
+}
+
+/// The players at the mock's seats (RUY-2362).
+fn seats(command: &str, args: &[String]) -> Result<(), Box<dyn Error>> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let slot = || {
+        words
+            .first()
+            .and_then(|s| s.parse::<u32>().ok())
+            .ok_or(USAGE)
+    };
+    let is_on = |word: &str| match word {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(USAGE),
+    };
+    match (command, words.as_slice()) {
+        ("join", [_, profile]) => control("JoinPlayer", (slot()?, *profile)),
+        ("leave", [_]) => control("LeavePlayer", (slot()?,)),
+        ("away", [_, away]) => control("SetAway", (slot()?, is_on(away)?)),
+        ("input", [on]) => control("StopInput", (!is_on(on)?,)),
+        _ => Err(USAGE.into()),
     }
 }
 
@@ -347,6 +379,7 @@ mod serve {
                 .method_timeout(Duration::from_secs(10))
                 .serve_at(OBJECT_PATH, objects.lifecycle)
                 .serve_at(OBJECT_PATH, objects.manage)
+                .serve_at(OBJECT_PATH, objects.players)
                 .serve_at(OBJECT_PATH, objects.roms)
                 .serve_at(OBJECT_PATH, objects.roms_manage)
                 .serve_at(OBJECT_PATH, objects.saves_manage)

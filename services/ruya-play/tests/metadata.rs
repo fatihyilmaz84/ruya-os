@@ -342,6 +342,10 @@ fn a_platform_word_gives_the_doors_one_line() {
     assert_eq!(with.replace(line, ""), without);
     assert_eq!(with.matches(line).count(), 1, "{with}");
 
+    fx.manifest["permissions"] = json!({"platform": ["lifecycle", "players"]});
+    let (m, a) = assessed(&fx, Tier::Unverified);
+    assert_eq!(metadata(&m, &a), with, "two words, one line");
+
     fx.manifest["requires"] = common::fx::rom_requires();
     let (m, a) = assessed(&fx, Tier::Unverified);
     assert_eq!(metadata(&m, &a), with);

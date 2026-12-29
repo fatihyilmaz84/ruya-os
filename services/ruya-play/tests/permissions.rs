@@ -138,6 +138,17 @@ fn inspect_names_a_platform_word_and_an_update_that_adds_or_drops_it() {
     assert!(triples(&r["permissions"]).contains(&word), "{:?}", r);
     assert_eq!(&*r["gate"], &Variant::from("allowed"));
 
+    // The words are told one by one, and the grant they share does not hide the second.
+    let players = json!({"platform": ["lifecycle", "players"]});
+    let h = installed_with(lifecycle(), asking(players, 2));
+    let r = record_of(&h);
+    let added = (
+        "platform:players".to_string(),
+        "Sees how many people play, and their colours".to_string(),
+        "low".to_string(),
+    );
+    assert_eq!(triples(&r["permissions_added"]), vec![added]);
+
     let h = installed_with(json!({}), asking(lifecycle(), 2));
     let r = record_of(&h);
     assert_eq!(triples(&r["permissions_added"]), vec![word.clone()]);

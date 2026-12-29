@@ -706,6 +706,7 @@ printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-platform\nExecStart=/x\n' 
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-library\nExecStart=/x\n' > "$sec/units/ruya-library.service"
 # RUY-1384, RUY-2196: ruya-gamedata, a follower as its own user, hears Devices1's VolumesChanged and Connected (the shipped Devices1.conf).
 printf '[Unit]\nDescription=t\n\n[Service]\nUser=ruya-gamedata\nExecStart=/x\n' > "$sec/units/ruya-gamedata.service"
+# RUY-2362: ruya-platform hears Input1's PlayersChanged (the shipped Input1.conf).
 # RUY-2208: ruya-platform, the saves door, hears Saves1's GamesChanged and JobChanged (the shipped Saves1.conf).
 cat > "$sec/baseline.json" <<'JSONEOF'
 {"units": {"ruya-aaa.service": {"max_exposure": 1.1, "reason": "t"}, "ruya-bbb@.service": {"max_exposure": 2.0, "reason": "t"},
@@ -724,6 +725,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
    {"sender": "ruya-library.service", "name": "org.ruyaos.Library1", "path": "/org/ruyaos/Library1", "interface": "org.ruyaos.Library1", "member": "InstalledAppsChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-saves.service", "name": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "GamesChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-saves.service", "name": "org.ruyaos.Saves1", "path": "/org/ruyaos/Saves1", "interface": "org.ruyaos.Saves1", "member": "JobChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
+   {"sender": "ruya-inputd.service", "name": "org.ruyaos.Input1", "path": "/org/ruyaos/Input1", "interface": "org.ruyaos.Input1", "member": "PlayersChanged", "follower": "ruya-platform", "follower_name": "org.ruyaos.Platform1", "reason": "t"},
    {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Storage", "member": "VolumesChanged", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"},
    {"sender": "ruya-devices.service", "name": "org.ruyaos.Devices1", "path": "/org/ruyaos/Devices1", "interface": "org.ruyaos.Devices1.Network", "member": "Connected", "follower": "ruya-gamedata", "follower_name": "org.ruyaos.GameData1", "reason": "t"}]},
  "ports": [{"port": "tcp:any:22", "reason": "sshd"}, {"port": "udp:any:68", "reason": "dhcp"}, {"port": "tcp:loopback:53", "reason": "stub"}, {"port": "udp:loopback:323", "reason": "chronyd"}],
@@ -731,7 +733,7 @@ cat > "$sec/baseline.json" <<'JSONEOF'
  "setid": [{"path": "/usr/bin/passwd", "reason": "t"}],
  "accounts": [{"name": "root", "reason": "t"}],
  "xwayland_domains": [{"domain": "xserver_t", "reason": "t"}],
- "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage", "org.ruyaos.Platform1.SavesManage"]}}
+ "public_bus_doors": {"_comment": "t", "org.ruyaos.Platform1": ["org.ruyaos.Platform1.Lifecycle", "org.ruyaos.Platform1.Players", "org.ruyaos.Platform1.Roms", "org.ruyaos.Platform1.RomsManage", "org.ruyaos.Platform1.SavesManage"]}}
 JSONEOF
 cat > "$sec/bin/systemd-analyze" <<'SHIMEOF'
 #!/bin/sh
@@ -857,9 +859,12 @@ expect_contains "measure prints a draft baseline" "$out" '"max_exposure": 1.1'
 # --- the bus receive rules (RUY-594) ---
 echo "vm-security-check.sh: the bus policy's receive rules"
 out="$(runsec)"
-for n in org.ruyaos.Input1 org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
+for n in org.ruyaos.Session1 org.ruyaos.Store1 org.ruyaos.Update1; do
     expect_contains "the shipped $n policy: its signals go to root and ruya-shell only" "$out" "PASS: busrecv: $n signals go to root and ruya-shell only"
 done
+# RUY-2362: of Input1 ruya-platform hears PlayersChanged only (Platform1.Players).
+expect_contains "the shipped Input1 policy: root, ruya-shell and the one signal ruya-platform follows" "$out" \
+    "PASS: busrecv: org.ruyaos.Input1 signals go to root and ruya-shell; followers hear only ruya-platform org.ruyaos.Input1.PlayersChanged"
 # RUY-1384, RUY-2196: ruya-gamedata, a follower that is not root, hears exactly Devices1's VolumesChanged and Connected.
 expect_contains "the shipped Devices1 policy: root, ruya-shell and the two signals ruya-gamedata follows" "$out" \
     "PASS: busrecv: org.ruyaos.Devices1 signals go to root and ruya-shell; followers hear only ruya-gamedata org.ruyaos.Devices1.Network.Connected, ruya-gamedata org.ruyaos.Devices1.Storage.VolumesChanged"
@@ -929,10 +934,10 @@ mkdir -p "$sec/units-dropin/ruya-platform.service.d"; cp "$sec/units/"* "$sec/un
 out="$(UNITS="$sec/units-dropin" runsec)"
 expect_contains "a drop-in that makes the door root: FAIL" "$out" "FAIL: unit ruya-platform.service runs as root, the baseline says ruya-platform"
 # RUY-157, RUY-1357, RUY-1390: the one public door (ADR-022): every user hears the signals of Platform1.Lifecycle,
-# Platform1.Roms and Platform1.RomsManage, nothing else of it (Manage's AccessRequested, AccessClosed,
+# Platform1.Players, Platform1.Roms and Platform1.RomsManage, nothing else of it (Manage's AccessRequested, AccessClosed,
 # ManageRequested and ManageClosed reach root and ruya-shell only)
 out="$(runsec)"
-expect_contains "the shipped Platform1 policy: a door for Lifecycle, Roms and RomsManage only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle, org.ruyaos.Platform1 org.ruyaos.Platform1.Roms, org.ruyaos.Platform1 org.ruyaos.Platform1.RomsManage"
+expect_contains "the shipped Platform1 policy: a door for Lifecycle, Players, Roms and RomsManage only" "$out" "PASS: busrecv: org.ruyaos.Platform1 signals go to root and ruya-shell; every user hears only org.ruyaos.Platform1 org.ruyaos.Platform1.Lifecycle, org.ruyaos.Platform1 org.ruyaos.Platform1.Players, org.ruyaos.Platform1 org.ruyaos.Platform1.Roms, org.ruyaos.Platform1 org.ruyaos.Platform1.RomsManage"
 sed 's/"public_bus_doors": {[^}]*}/"public_bus_doors": {}/' "$sec/baseline.json" > "$sec/baseline-nodoor.json"
 out="$(SEC_BASELINE="$sec/baseline-nodoor.json" SEC_BUSPOLICY="$busgood" SEC_X11DIR="$sec/x11" SEC_UNITDIRS="$sec/units" SEC_PASSWD="$sec/passwd" SEC_SHADOW="$sec/shadow" PATH="$sec/bin:$PATH" bash "$here/vm-security-check.sh" 2>&1)"
 expect_contains "a default receive allow for a name that is no door: FAIL" "$out" "FAIL: busrecv: org.ruyaos.Platform1.conf: unexpected receive rule allow for org.ruyaos.Platform1 in policy default"
@@ -11395,6 +11400,159 @@ printf '#!/bin/sh\nexit 0\n' > "$d/bin/systemctl"
 printf '#!/bin/sh\nexit 0\n' > "$d/bin/ldd"
 printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$d/bin/getent"
 }
+
+#@@ section platform-players
+# RUY-2362: vm-platform-check.sh players: who is playing, from a sandbox. The fake table.sh holds the seats and writes what
+# the real probe in A's sandbox writes for each change; a fake vm-input-probe.py table answers the pads' lines, a fake
+# systemctl plays ruya-inputd's and ruya-platform's stop and start, a fake busctl the services. FAKE_BUG breaks one fact.
+echo "== vm-platform-check.sh players: who is playing, from a sandbox (RUY-2362) =="
+pp="$tmp/platpl"; mkdir -p "$pp/bin" "$pp/home" "$pp/dropin"
+sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$pp/table.sh" <<'APPEOF'
+#!/bin/bash
+# table.sh <event> [args]: what A is told; $FAKE_DIR/two is who has seat 2.
+log="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestPlatformA/data/platform.log"
+logb="$FAKE_HOME/.var/app/@FIXTURE_NS@.TestPlatformB/data/platform.log"
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+one=1#3a5bd9; two=2#2e7d3a
+tell() {
+    local args='[]'; has signal_args && args='["p7"]'
+    printf 'signal PlayersChanged %s\nplayers ok %s\n' "$args" "$1" >> "$log"
+}
+over() { echo over >> "$log"; }
+case "$1" in
+start)
+    mkdir -p "$(dirname "$log")" "$(dirname "$logb")"
+    case "$2" in
+    *PlatformA)
+        if has input_open; then echo "REACHED Input1.ListPlayers"; else echo "refused Input1.ListPlayers org.freedesktop.DBus.Error.ServiceUnknown"; fi >> "$log"
+        echo "refused Input1.JoinPlayer org.freedesktop.DBus.Error.ServiceUnknown" >> "$log"
+        if has bad_record; then echo 'players BAD [["profile", ["s", "p1"]]]' >> "$log"; fi
+        echo "players ok $one-away" >> "$log" ;;
+    *) printf 'register ok\nlistening\n' >> "$logb"; has b_hears && echo "signal org.ruyaos.Platform1.Players.PlayersChanged 0" >> "$logb" ;;
+    esac ;;
+joined)   # <pad> <profile>
+    if [ "$2" = 1 ]; then tell "$one"; exit 0; fi
+    if [ -s "$FAKE_DIR/two" ]; then has same_seat || tell "$one"; fi
+    echo "$3" > "$FAKE_DIR/two"
+    if has grey; then tell "$one,2#5a6478"; else tell "$one,$two"; fi
+    has same_seat && over ;;
+unplugged)
+    if has never_away; then over; exit 0; fi
+    tell "$one,$two-away"
+    if [ -e "$FAKE_DIR/last" ]; then exit 0; fi
+    has hold_forever && { over; exit 0; }
+    : > "$FAKE_DIR/two"; tell "$one" ;;
+left) : > "$FAKE_DIR/two"; tell "$one" ;;
+switched)   # <profile>
+    echo "$2" > "$FAKE_DIR/active"; : > "$FAKE_DIR/two"
+    if [ "$2" != p1 ]; then has hears_others && tell "$one"; exit 0; fi
+    if has not_told_back; then over; else tell "$one-away"; fi ;;
+input-stopped) if has stays; then over; else tell "$one"; fi ;;
+input-started) tell "$one,$two" ;;
+door-restarted) if has no_owner; then over; else printf 'owner\nplayers ok %s\n' "$one,$two" >> "$log"; fi; : > "$FAKE_DIR/last" ;;
+esac
+exit 0
+APPEOF
+# The pads: each line of the commands file, its answer and the change A is told.
+cat > "$pp/pads.sh" <<'SHIMEOF'
+#!/bin/bash
+exec 3< "$1"
+while [ -e "$1" ]; do
+    while read -r word pad who <&3; do
+        case "$word" in
+        plug) echo "plugged $pad usb-1234-567$pad" ;;
+        join) bash "$FAKE_DIR/table.sh" joined "$pad" "$who"; echo "joined ok $pad" ;;
+        unplug) bash "$FAKE_DIR/table.sh" unplugged "$pad"; echo "unplugged $pad" ;;
+        quit) echo quit; echo quit >> "$FAKE_DIR/log"; exit 0 ;;
+        esac
+    done
+    "$REAL_SLEEP" 0.1
+done
+SHIMEOF
+cat > "$pp/bin/python3" <<'SHIMEOF'
+#!/bin/bash
+case "$1 $2" in
+*/vm-input-probe.py" table") exec bash "$FAKE_DIR/pads.sh" "$5" ;;
+esac
+exec "$RT_PYTHON3" "$@"
+SHIMEOF
+cat > "$pp/bin/busctl" <<'SHIMEOF'
+#!/bin/bash
+has() { case ",${FAKE_BUG:-}," in *",$1,"*) return 0 ;; esac; return 1; }
+[ "$2" = get-property ] && { echo "s \"$(cat "$FAKE_DIR/active")\""; exit 0; }
+case "$6" in
+ListProfiles) echo 'aa{sv} 1 4 "id" s "p1" "name" s "Player One" "player_name" s "One" "role" s "admin"' ;;
+CreateProfile)
+    echo "CreateProfile $*" >> "$FAKE_DIR/log"
+    case "$*" in *Two*) echo 'ssuu "ok" "p7" 0 0' ;; *) echo 'ssuu "ok" "p8" 0 0' ;; esac ;;
+DeleteProfile) echo "DeleteProfile $8 $9 ${10}" >> "$FAKE_DIR/log"; echo 'suu "ok" 0 0' ;;
+ListPlayers) echo "aa{sv} 1 5 \"slot\" u 1 \"profile\" s \"$(cat "$FAKE_DIR/active")\" \"device_id\" s \"\" \"held\" b false \"held_secs\" u 0" ;;
+SwitchTo) echo "SwitchTo $8 $9" >> "$FAKE_DIR/log"; bash "$FAKE_DIR/table.sh" switched "$8"; echo 'suu "ok" 0 0' ;;
+JoinPlayer) if [ -n "${FAKE_DOOR:-}" ] && ! has door_joins; then echo 'Call failed: Access denied' >&2; exit 1; fi; echo 'su "ok" 2' ;;
+LeavePlayer) bash "$FAKE_DIR/table.sh" left; echo 's "ok"' ;;
+*) echo 's "ok"' ;;
+esac
+SHIMEOF
+printf '#!/bin/bash\nwhile [ "$1" != -- ]; do shift; done; shift\nFAKE_DOOR=1 exec "$@"\n' > "$pp/bin/setpriv"
+printf '#!/bin/bash\nbash "$FAKE_DIR/table.sh" start "${@: -1}"\n' > "$pp/bin/systemd-run"
+cat > "$pp/bin/systemctl" <<'SHIMEOF'
+#!/bin/bash
+echo "systemctl $* [$(tail -n 1 "$FAKE_DIR/dropin/50-ruya-check-seat-hold.conf" 2>/dev/null)]" >> "$FAKE_DIR/log"
+case "$*" in
+"stop ruya-inputd") bash "$FAKE_DIR/table.sh" input-stopped ;;
+"start ruya-inputd") bash "$FAKE_DIR/table.sh" input-started ;;
+"restart ruya-platform") bash "$FAKE_DIR/table.sh" door-restarted ;;
+esac
+SHIMEOF
+printf '#!/bin/bash\ncase ",${FAKE_BUG:-}," in *,journal_names,*) echo "ruya-platform: p7 sat down" ;; esac\nprintf "ruya-platform: the active profile is now \\"%%s\\"\\n" "$(cat "$FAKE_DIR/active")"\n' > "$pp/bin/journalctl"
+printf '#!/bin/sh\n[ "$1" = info ] && exit 1\nexit 0\n' > "$pp/bin/flatpak"
+printf '#!/bin/sh\nexit 0\n' > "$pp/bin/ldd"
+printf '#!/bin/sh\nprintf "ruya-p1:x:1001:1001:RuyaOS profile:%%s:/usr/sbin/nologin\\n" "$FAKE_HOME"\n' > "$pp/bin/getent"
+chmod +x "$pp/bin"/*
+platpl() { # FAKE_BUG in the environment
+    rm -rf "$pp/work" "$pp/home/.var" "$pp/log" "$pp/two" "$pp/last"; echo p1 > "$pp/active"
+    FAKE_DIR="$pp" FAKE_HOME="$pp/home" REAL_SLEEP="$real_sleep" RT_PYTHON3="$rtroot/bin/python3" PLAT_WORK="$pp/work" \
+        SEATHOLD_DROPIN_DIR="$pp/dropin" VMT_DEADLINES="$vmt_deadlines" RT_SRC_ROOT="$rtroot/src" \
+        PATH="$pp/bin:$rtroot/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" players 2>&1
+}
+out="$(platpl; echo "exit $?")"; log="$(cat "$pp/log")"
+for want in "two profiles for the other seats: p7 and p8" "ruya-inputd runs with a 5 s seat hold" \
+    "Input1.ListPlayers is not reachable for an app" "Input1.JoinPlayer is not reachable for an app" \
+    "ListPlayers as ruya-platform: answered" "JoinPlayer as ruya-platform: AccessDenied" \
+    "player 1's controller: A sees 1" "a second player: A sees 1,2" "player 2 has the profile's green" \
+    "an empty seat 2 first: A sees 1 1,2" "the 5 s hold runs out: A sees 1,2-away 1" "player 2 leaves: A sees 1" \
+    "p8 is signed in" "A hears nothing while p8 is signed in" "p1 is back: A is told that seat 2 is empty" "has the controller again: A sees 1" \
+    "ruya-inputd is stopped: A sees 1" "the shell seats the players: A sees 1,2" "A hears that the door's name has a new owner" \
+    "ruya-platform was restarted: A sees 1,2" "A follows the new door: A sees 1,2-away" "every record is the contract's seven keys" \
+    "PlayersChanged has no arguments" "no name, no profile that was made and no pad's id" "B heard nothing of the players" \
+    "ALL CHECKS PASSED" "exit 0"; do
+    expect_contains "platform players: $want" "$out" "$want"
+done
+expect_lacks "platform players: no FAIL when all is well" "$out" "FAIL"
+expect_contains "platform players: a profile has a name and a colour of its own" "$log" "name s CanaryName Two player_name s CanaryName Two role s standard color s green"
+expect_contains "platform players: ruya-inputd restarts with the short hold" "$log" "systemctl restart ruya-inputd [Environment=RUYA_SEAT_HOLD_SECS=5]"
+expect_contains "platform players: and without it at the end" "$log" "systemctl restart ruya-inputd []"
+expect_contains "platform players: the pads are let go" "$log" "quit"
+for id in p7 p8; do expect_contains "platform players: $id is removed" "$log" "DeleteProfile p1 1234 $id"; done
+[ ! -e "$pp/dropin/50-ruya-check-seat-hold.conf" ] && pass "platform players: the drop-in is removed" || fail "platform players: the drop-in is left behind"
+for case in "input_open:FAIL: Input1.ListPlayers from the sandbox: 'REACHED Input1.ListPlayers'" \
+    "door_joins:FAIL: JoinPlayer as ruya-platform: su \"ok\" 2" \
+    "grey:FAIL: player 2's colour: 'players ok 1#3a5bd9,2#5a6478', want 2#2e7d3a" \
+    "same_seat:FAIL: another person on the same pad, an empty seat 2 first: A saw '1,2 '" \
+    "never_away:FAIL: player 2's controller is gone, and the 5 s hold runs out: A saw ''" \
+    "hold_forever:FAIL: player 2's controller is gone, and the 5 s hold runs out: A saw '1,2-away '" \
+    "hears_others:FAIL: A heard of p8's players: signal PlayersChanged [] players ok 1#3a5bd9" \
+    "not_told_back:FAIL: p1 is back: A sees '1,2', want seat 1 alone" \
+    "stays:FAIL: ruya-inputd is stopped: A sees '1,2', want 1" \
+    "no_owner:FAIL: A heard no NameOwnerChanged" \
+    "bad_record:FAIL: A got players BAD" \
+    "signal_args:FAIL: a signal carries more: signal PlayersChanged [\"p7\"]" \
+    "journal_names:FAIL: it names somebody: ruya-platform: p7 sat down" \
+    "b_hears:FAIL: B heard A's signals"; do
+    out="$(FAKE_BUG="${case%%:*}" platpl; echo "exit $?")"
+    expect_contains "platform players: ${case%%:*} FAILs" "$out" "${case#*:}"
+    expect_contains "platform players: ${case%%:*} ends failed" "$out" "exit 1"
+done
 
 #@@ section platform-rom-reader uses sample-fake
 # RUY-1308: vm-platform-check.sh rom-reader (ADR-048 A11 point 7): the sample as a Flatpak reads the seeded set it was
