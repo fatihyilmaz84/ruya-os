@@ -273,7 +273,7 @@ Item {
             compare(a[3], ['/id: "default" is a built-in profile'])
             a = save(profile("kid", { inherits: "ghost" }))
             compare(a[1], "invalid")
-            compare(a[3], ['/inherits: no profile "ghost"'])
+            compare(a[3], ['/inherits: no built-in profile "ghost"'])
             a = save(profile("big", { description: "x".repeat(70000) }))
             compare(a[1], "invalid")
             verify(a[3][0].indexOf("larger than 65536 bytes") >= 0, a[3])
@@ -303,14 +303,12 @@ Item {
             compare(answer(savedSpy, 5)[1], "failed")
         }
 
-        function test_deleting_a_parent_reparents_its_children() {
+        // A profile names one of the console's layouts, never another stored profile (06 section 7.1).
+        function test_a_stored_profile_is_no_parent() {
             compare(save(profile("base", { inherits: "nintendo" }))[1], "ok")
-            compare(save(profile("kid", { inherits: "base" }))[1], "ok")
-            Input.deleteProfile(tc.me, "base")
-            compare(answer(deletedSpy)[2], "ok")
-            const kid = list().find(r => r.id === "kid")
-            compare(kid.inherits, "nintendo")
-            compare(kid.layout, "nintendo")
+            const a = save(profile("kid", { inherits: "base" }))
+            compare(a[1], "invalid")
+            compare(a[3], ['/inherits: no built-in profile "base"'])
         }
 
         // ---- moving a profile to and from a USB drive -----------------------------------------

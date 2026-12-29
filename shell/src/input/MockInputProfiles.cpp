@@ -12,7 +12,6 @@
 
 namespace {
 constexpr int MaxBytes = 64 * 1024;
-constexpr int MaxLevels = 8;
 constexpr int MaxProfiles = 64;
 constexpr int MaxStoredConsoles = 256; // StoredConsoleProfiles' cap (book.rs MAX_ENTRIES)
 const QString DefaultId = QStringLiteral("default");
@@ -359,7 +358,7 @@ MockInputProfiles::MockInputProfiles(FamilyOf familyOf, AppIdOk appIdOk)
     : m_familyOf(std::move(familyOf))
     , m_appIdOk(std::move(appIdOk))
 {
-    const auto swap = [](const char *from, const char *to) {
+    const auto button = [](const char *from, const char *to) {
         return QJsonObject{{QStringLiteral("from"), QLatin1String(from)},
                            {QStringLiteral("to"), QJsonObject{{QStringLiteral("type"), QStringLiteral("button")},
                                                               {QStringLiteral("code"), QLatin1String(to)}}}};
@@ -371,17 +370,16 @@ MockInputProfiles::MockInputProfiles(FamilyOf familyOf, AppIdOk appIdOk)
                                      {QStringLiteral("name"), QStringLiteral("Default")},
                                      {QStringLiteral("description"), QStringLiteral("Every button as it is on the controller.")},
                                      {QStringLiteral("scope"), builtinScope},
-                                     {QStringLiteral("output"), QJsonObject{{QStringLiteral("type"), QStringLiteral("xbox")}}},
-                                     {QStringLiteral("mappings"), QJsonArray()},
+                                     {QStringLiteral("mappings"), QJsonArray{button("south", "south"), button("east", "east"),
+                                                                             button("west", "west"), button("north", "north")}},
                                  });
     QJsonObject nintendo = m_builtins.value(DefaultId);
     nintendo.insert(QStringLiteral("id"), NintendoId);
     nintendo.insert(QStringLiteral("name"), QStringLiteral("Nintendo layout"));
     nintendo.insert(QStringLiteral("description"),
                     QStringLiteral("South and east, west and north swapped, as the labels sit on a Nintendo controller."));
-    nintendo.insert(QStringLiteral("inherits"), DefaultId);
-    nintendo.insert(QStringLiteral("mappings"), QJsonArray{swap("south", "east"), swap("east", "south"),
-                                                            swap("west", "north"), swap("north", "west")});
+    nintendo.insert(QStringLiteral("mappings"), QJsonArray{button("south", "east"), button("east", "south"),
+                                                            button("west", "north"), button("north", "west")});
     m_builtins.insert(NintendoId, nintendo);
 }
 
@@ -413,7 +411,7 @@ QStringList MockInputProfiles::validate(const QString &text, QJsonObject *out)
     Check c;
     c.object(o, QString(),
              {QStringLiteral("schema_version"), QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("description"),
-              QStringLiteral("scope"), QStringLiteral("inherits"), QStringLiteral("match"), QStringLiteral("output"),
+              QStringLiteral("scope"), QStringLiteral("inherits"), QStringLiteral("match"),
               QStringLiteral("mappings"), QStringLiteral("layers"), QStringLiteral("chords"), QStringLiteral("macros"),
               QStringLiteral("settings")},
              {QStringLiteral("schema_version"), QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("scope")});
@@ -428,27 +426,22 @@ QStringList MockInputProfiles::validate(const QString &text, QJsonObject *out)
     if (o.contains(QStringLiteral("scope"))) {
         const QJsonObject s = o.value(QStringLiteral("scope")).toObject();
         const QString type = s.value(QStringLiteral("type")).toString();
-        const QString key = type == QLatin1String("platform") ? QStringLiteral("platform_id")
-                            : type == QLatin1String("game")   ? QStringLiteral("game_id")
-                                                              : QString();
+        const QString key = type == QLatin1String("game") ? QStringLiteral("game_id") : QString();
         if (type != QLatin1String("builtin") && type != QLatin1String("global") && key.isEmpty()) {
-            c.err(QStringLiteral("/scope"), QStringLiteral("type is not one of builtin, global, platform, game"));
+            c.err(QStringLiteral("/scope"), QStringLiteral("type is not one of builtin, global, game"));
         } else {
             const QStringList known = key.isEmpty() ? QStringList{QStringLiteral("type")} : QStringList{QStringLiteral("type"), key};
             c.object(s, QStringLiteral("/scope"), known, known);
             if (!key.isEmpty() && s.contains(key))
-                c.pattern(s.value(key), QStringLiteral("/scope/") + key, QStringLiteral("[A-Za-z0-9][A-Za-z0-9._-]{0,254}"));
+                c.pattern(s.value(key), QStringLiteral("/scope/") + key, QStringLiteral("[A-Za-z0-9][A-Za-z0-9._:-]{0,254}"));
         }
     }
     // The service's rule (RUY-596): the "controls-" prefix names the global slots, no other scope takes it.
     if (o.value(QStringLiteral("id")).toString().startsWith(QLatin1String("controls-"))
         && o.value(QStringLiteral("scope")).toObject().value(QStringLiteral("type")).toString() != QLatin1String("global"))
         c.err(QStringLiteral("/id"), QStringLiteral("the \"controls-\" prefix is reserved for global profiles"));
-    if (o.contains(QStringLiteral("inherits"))) {
+    if (o.contains(QStringLiteral("inherits")))
         c.pattern(o.value(QStringLiteral("inherits")), QStringLiteral("/inherits"), QStringLiteral("[a-z0-9][a-z0-9._-]{0,63}"));
-        if (o.value(QStringLiteral("inherits")) == o.value(QStringLiteral("id")))
-            c.err(QStringLiteral("/inherits"), QStringLiteral("a profile cannot inherit from itself"));
-    }
     if (o.contains(QStringLiteral("match")) && c.object(o.value(QStringLiteral("match")), QStringLiteral("/match"),
                                                         {QStringLiteral("family"), QStringLiteral("device")}, {})) {
         const QJsonObject m = o.value(QStringLiteral("match")).toObject();
@@ -458,11 +451,6 @@ QStringList MockInputProfiles::validate(const QString &text, QJsonObject *out)
         if (m.contains(QStringLiteral("device")))
             c.pattern(m.value(QStringLiteral("device")), QStringLiteral("/match/device"), QStringLiteral("[a-z0-9:-]{1,64}"));
     }
-    if (o.contains(QStringLiteral("output"))
-        && c.object(o.value(QStringLiteral("output")), QStringLiteral("/output"), {QStringLiteral("type")}, {QStringLiteral("type")}))
-        c.oneOf(o.value(QStringLiteral("output")).toObject().value(QStringLiteral("type")), QStringLiteral("/output/type"),
-                {QStringLiteral("xbox"), QStringLiteral("playstation"), QStringLiteral("generic"),
-                 QStringLiteral("keyboard_mouse"), QStringLiteral("none")});
     if (o.contains(QStringLiteral("mappings")))
         c.mappings(o.value(QStringLiteral("mappings")), QStringLiteral("/mappings"));
     if (o.contains(QStringLiteral("layers")))
@@ -531,60 +519,35 @@ const QJsonObject *MockInputProfiles::profile(const QString &console, const QStr
     return it != m_builtins.constEnd() ? &it.value() : nullptr;
 }
 
-QList<QJsonObject> MockInputProfiles::chain(const QMap<QString, QJsonObject> &stored, const QString &id, QString *status,
-                                            QString *why) const
+QList<QJsonObject> MockInputProfiles::chain(const QJsonObject &p) const
 {
-    QList<QJsonObject> out;
-    QSet<QString> seen;
-    QString cur = id;
-    for (;;) {
-        const QJsonObject p = stored.contains(cur) ? stored.value(cur) : m_builtins.value(cur);
-        if (p.isEmpty()) {
-            *status = QStringLiteral("invalid");
-            *why = QStringLiteral("no profile \"%1\"").arg(cur);
-            return {};
-        }
-        seen.insert(cur);
-        out.append(p);
-        if (cur == DefaultId)
-            return out;
-        const QString next = p.value(QStringLiteral("inherits")).toString(DefaultId);
-        if (seen.contains(next)) {
-            *status = QStringLiteral("not-allowed");
-            *why = QStringLiteral("\"%1\" would inherit from itself through \"%2\"").arg(id, next);
-            return {};
-        }
-        if (out.size() > MaxLevels) {
-            *status = QStringLiteral("not-allowed");
-            *why = QStringLiteral("\"%1\" would inherit through more than %2 levels").arg(id).arg(MaxLevels);
-            return {};
-        }
-        cur = next;
-    }
+    QList<QJsonObject> out{p};
+    const QString layout = p.value(QStringLiteral("inherits")).toString();
+    if (!layout.isEmpty())
+        out.append(m_builtins.value(layout));
+    if (out.constLast().value(QStringLiteral("id")).toString() != DefaultId)
+        out.append(m_builtins.value(DefaultId));
+    return out;
 }
 
 QVariantMap MockInputProfiles::summary(const QString &console, const QJsonObject &p) const
 {
     const Shelf shelf = m_shelves.value(console);
-    QString status;
-    QString why;
     const QString id = p.value(QStringLiteral("id")).toString();
-    QList<QJsonObject> own = chain(shelf.profiles, id, &status, &why);
+    QList<QJsonObject> own = chain(p);
     QStringList ids;
     for (const QJsonObject &c : own)
         ids.append(c.value(QStringLiteral("id")).toString());
     std::reverse(own.begin(), own.end());
     const Resolved resolved = merge(own);
-    QList<QJsonObject> parentChain = own;
-    if (!parentChain.isEmpty())
-        parentChain.removeLast();
-    const Resolved parent = merge(parentChain);
+    own.removeLast();
+    const Resolved parent = merge(own);
     const Resolved base;
     const bool builtin = p.value(QStringLiteral("scope")).toObject().value(QStringLiteral("type")).toString() == QLatin1String("builtin");
     const QJsonObject m = p.value(QStringLiteral("match")).toObject();
     const QJsonObject scope = p.value(QStringLiteral("scope")).toObject();
     const QString scopeType = scope.value(QStringLiteral("type")).toString();
-    const QString scopeId = scope.value(scopeType == QLatin1String("platform") ? QStringLiteral("platform_id") : QStringLiteral("game_id")).toString();
+    const QString scopeId = scope.value(QStringLiteral("game_id")).toString();
     return {
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), p.value(QStringLiteral("name")).toString()},
@@ -702,16 +665,8 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
         if (!shelf.profiles.contains(id) && shelf.profiles.size() >= MaxProfiles)
             return refuse(QStringLiteral("not-allowed"), id, QStringLiteral("/: at most %1 profiles per console profile").arg(MaxProfiles));
         const QString parent = p.value(QStringLiteral("inherits")).toString();
-        if (!parent.isEmpty() && !profile(console, parent))
-            return refuse(QStringLiteral("invalid"), id, QStringLiteral("/inherits: no profile \"%1\"").arg(parent));
-        QMap<QString, QJsonObject> trial = shelf.profiles;
-        trial.insert(id, p);
-        for (const QString &other : trial.keys()) {
-            QString status;
-            QString why;
-            if (chain(trial, other, &status, &why).isEmpty())
-                return refuse(status, id, QStringLiteral("/inherits: ") + why);
-        }
+        if (!parent.isEmpty() && !m_builtins.contains(parent))
+            return refuse(QStringLiteral("invalid"), id, QStringLiteral("/inherits: no built-in profile \"%1\"").arg(parent));
         shelf.profiles.insert(id, p);
         // A match that names another slot takes the profile out of its old one.
         for (auto it = shelf.global.begin(); it != shelf.global.end();) {
@@ -730,15 +685,6 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
             return answer(QStringLiteral("not-allowed"));
         if (!shelf.profiles.contains(id))
             return answer(QStringLiteral("unknown-profile"));
-        const QJsonValue grand = shelf.profiles.value(id).value(QStringLiteral("inherits"));
-        for (auto it = shelf.profiles.begin(); it != shelf.profiles.end(); ++it) {
-            if (it->value(QStringLiteral("inherits")).toString() != id)
-                continue;
-            if (grand.isUndefined())
-                it->remove(QStringLiteral("inherits"));
-            else
-                it->insert(QStringLiteral("inherits"), grand);
-        }
         for (auto it = shelf.global.begin(); it != shelf.global.end();) {
             if (it.value() == id)
                 it = shelf.global.erase(it);
@@ -783,14 +729,11 @@ QVariantMap MockInputProfiles::call(const QString &method, const QVariantMap &ar
             if (family.isNull())
                 return answer(QStringLiteral("unknown-device"), empty);
         }
-        const QString id = applying(console, family, device);
-        QString status;
-        QString why;
-        QList<QJsonObject> links = chain(shelf.profiles, id, &status, &why);
+        QList<QJsonObject> links = chain(*profile(console, applying(console, family, device)));
         QStringList ids;
         for (const QJsonObject &c : links)
             ids.append(c.value(QStringLiteral("id")).toString());
-        QJsonObject flat = links.isEmpty() ? QJsonObject() : links.constFirst();
+        QJsonObject flat = links.constFirst();
         std::reverse(links.begin(), links.end());
         const Resolved r = merge(links);
         flat.remove(QStringLiteral("inherits"));

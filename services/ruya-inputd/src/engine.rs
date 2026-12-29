@@ -2,8 +2,8 @@
 //! physical pad's state. Pure and unit-tested; the router calls `Engine::apply` on every input
 //! batch while the route is `app`.
 //!
-//! - **Inheritance** (`Resolved::merge`): parent first; a child's mapping replaces the parent's for
-//!   the same `from`, a child's setting the parent's field by field; what nobody sets is the
+//! - **Merging** (`Resolved::merge`): from the bottom; a profile's mapping replaces the one below for
+//!   the same `from`, its setting the one below field by field; what nobody sets is the
 //!   built-in default (inner 0.08, outer 0.02, anti 0, sensitivity 1, Linear, no inversion,
 //!   trigger threshold 0).
 //! - **Sticks** (on the vector, so the dead zone is round): `r` in 0..1, `r' = clamp((r - inner) /
@@ -177,10 +177,10 @@ pub fn trigger(v: i32, threshold: f64) -> i32 {
     trigger_value(((t - threshold) / (1.0 - threshold)).clamp(0.0, 1.0))
 }
 
-/// A profile and its parents, merged: what applies.
+/// A profile merged with all it stands on: what applies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resolved {
-    /// By `from`, the last profile of the chain that maps it wins.
+    /// By `from`: the most specific profile that maps it wins.
     pub mappings: BTreeMap<Input, Mapping>,
     pub left: StickSettings,
     pub right: StickSettings,
@@ -202,10 +202,10 @@ impl Default for Resolved {
 }
 
 impl Resolved {
-    /// `chain` from the root (the built-in default) to the most specific profile.
-    pub fn merge(chain: &[&Profile]) -> Resolved {
+    /// `profiles` from the bottom (the built-in default) to the most specific one.
+    pub fn merge<'a>(profiles: impl IntoIterator<Item = &'a Profile>) -> Resolved {
         let mut out = Resolved::default();
-        for p in chain {
+        for p in profiles {
             for m in p.mappings.iter().flatten() {
                 out.mappings.insert(m.from.clone(), m.clone());
             }
@@ -558,7 +558,7 @@ mod tests {
             r#"{{"schema_version":1,"id":"t","name":"T","scope":{{"type":"global"}},"mappings":{json_mappings},"settings":{settings}}}"#
         );
         let p = parse(&text).unwrap_or_else(|e| panic!("{e:?}"));
-        Engine::compile(&Resolved::merge(&[&p]))
+        Engine::compile(&Resolved::merge([&p]))
     }
 
     fn state(inputs: &[PadInput]) -> PadState {
@@ -719,12 +719,12 @@ mod tests {
         )
         .unwrap();
         let child = parse(
-            r#"{"schema_version":1,"id":"b","name":"B","scope":{"type":"global"},"inherits":"a",
+            r#"{"schema_version":1,"id":"b","name":"B","scope":{"type":"global"},
                 "mappings":[{"from":"south","to":{"type":"button","code":"south"}}],
                 "settings":{"left_stick":{"inner_deadzone":0.12}}}"#,
         )
         .unwrap();
-        let r = Resolved::merge(&[&parent, &child]);
+        let r = Resolved::merge([&parent, &child]);
         assert_eq!(r.mappings.len(), 2);
         assert_eq!(
             r.mappings[&Input::Named("south".into())].to.code.as_deref(),

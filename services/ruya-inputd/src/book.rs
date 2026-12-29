@@ -14,15 +14,12 @@
 //! - Built-in: `default` (every input to itself, the default stick settings of 06 §7) and
 //!   `nintendo` (the Nintendo button layout for games: south <-> east, west <-> north). They cannot
 //!   be saved over, deleted or stored.
-//! - A profile without `inherits` inherits from `default`. A chain walks at most 8 `inherits`
-//!   links (the one to `default` counts) and never loops; a save that would break either for the
-//!   profile or for one that inherits from it is refused (`not-allowed`), a parent that does not
-//!   exist too (`invalid`).
+//! - `inherits` names a layout, a built-in (`invalid` otherwise): where the four face buttons go,
+//!   under the profile's own mappings. No stored profile is another's parent.
 //! - At most 64 stored profiles per console profile.
 //! - Every file is validated when it is loaded; a file that fails (or whose name is not its id)
 //!   is left on disk, reported in the journal and not used.
-//! - Deleting a profile re-parents its children to its own parent; they keep their overrides. A
-//!   global assignment that named it is removed.
+//! - Deleting a profile removes the global assignment that named it.
 //! - Global assignments (RUY-545): one per slot, all controllers, a family or one device
 //!   (`Slot`); each names a built-in or a global profile whose `match` names that slot. A pad takes
 //!   its device's slot, else its family's, else all controllers', else `default`. Assigning or
@@ -44,8 +41,6 @@ use ruya_ids::valid_profile_id;
 
 pub const DEFAULT_ID: &str = "default";
 pub const NINTENDO_ID: &str = "nintendo";
-/// The most `inherits` links a chain may walk (06 §7).
-pub const MAX_LEVELS: usize = 8;
 /// The most stored profiles of one console profile.
 pub const MAX_PROFILES: usize = 64;
 /// The file of the assignments; not a profile id (ids start with a letter or digit).
@@ -53,9 +48,8 @@ pub const ASSIGNMENTS: &str = "_assignments.json";
 /// The file of the console profile's own input settings (the Confirm button, 06 section 11.2);
 /// not a profile id either.
 pub const SETTINGS: &str = "_settings.json";
-/// How many directory entries a read looks at for profiles; the control files do not count, they
-/// are read by name.
-const MAX_PROFILE_ENTRIES: usize = 256;
+/// The most profile files a read takes, those that are refused included: more fail it.
+const MAX_PROFILE_FILES: usize = 512;
 /// The largest control file that is read: a larger one fails the read, never a part of it.
 const MAX_CONTROL_BYTES: usize = 256 * 1024;
 /// How many console profiles `list_consoles` names.
@@ -151,9 +145,9 @@ fn read_capped(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
 }
 
 /// The profile files among directory entries, the regular `.json` files but the control files:
-/// (name, text). One that is gone meanwhile is none; one that cannot be read, or an entry that
-/// cannot, fails them all: which profile is missing would not be known. Text that is no UTF-8 is an
-/// empty one, which the loader reports.
+/// (name, text). One that is gone meanwhile is none; one that cannot be read, an entry that cannot, or
+/// more than `MAX_PROFILE_FILES` fails them all: which profile is missing would not be known. Text
+/// that is no UTF-8 is an empty one, which the loader reports.
 fn read_files(
     entries: impl Iterator<Item = io::Result<fs::DirEntry>>,
 ) -> io::Result<Vec<(String, String)>> {
@@ -175,6 +169,11 @@ fn read_files(
             read_capped(&entry.path(), profile::MAX_BYTES).map(Some)
         })?;
         if let Some(bytes) = bytes {
+            if out.len() == MAX_PROFILE_FILES {
+                return Err(io::Error::other(format!(
+                    "more than {MAX_PROFILE_FILES} profile files"
+                )));
+            }
             out.push((name, String::from_utf8(bytes).unwrap_or_default()));
         }
     }
@@ -187,7 +186,7 @@ impl ProfileStore for DirStore {
         let assignments = read_control(&dir, ASSIGNMENTS)?;
         let settings = read_control(&dir, SETTINGS)?;
         let profiles = match fs::read_dir(&dir) {
-            Ok(entries) => read_files(entries.take(MAX_PROFILE_ENTRIES))?,
+            Ok(entries) => read_files(entries)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
@@ -481,7 +480,7 @@ struct Shelf {
 }
 
 fn builtins() -> BTreeMap<String, Profile> {
-    let swap = |from: &str, to: &str| Mapping {
+    let button = |from: &str, to: &str| Mapping {
         from: Input::Named(from.to_owned()),
         to: Target {
             kind: "button".to_owned(),
@@ -501,8 +500,12 @@ fn builtins() -> BTreeMap<String, Profile> {
         scope: Scope::Builtin,
         inherits: None,
         matches: None,
-        output: Some("xbox".to_owned()),
-        mappings: Some(Vec::new()),
+        // A layout states all four, so that `default` can stand over `nintendo` (06 §7.1).
+        mappings: Some(
+            ["south", "east", "west", "north"]
+                .map(|b| button(b, b))
+                .to_vec(),
+        ),
         layers: None,
         chords: None,
         macros: None,
@@ -515,12 +518,11 @@ fn builtins() -> BTreeMap<String, Profile> {
             "South and east, west and north swapped, as the labels sit on a Nintendo controller."
                 .to_owned(),
         ),
-        inherits: Some(DEFAULT_ID.to_owned()),
         mappings: Some(vec![
-            swap("south", "east"),
-            swap("east", "south"),
-            swap("west", "north"),
-            swap("north", "west"),
+            button("south", "east"),
+            button("east", "south"),
+            button("west", "north"),
+            button("north", "west"),
         ]),
         ..default.clone()
     };
@@ -530,26 +532,50 @@ fn builtins() -> BTreeMap<String, Profile> {
         .collect()
 }
 
-/// What a read brought: the console profile's shelf, and the journal's lines about its files.
+/// What a read brought: the console profile's shelf, or why there is none, and the journal's lines
+/// about its files.
 pub struct Loaded {
-    shelf: Shelf,
+    shelf: io::Result<Shelf>,
     journal: Vec<String>,
+}
+
+impl Loaded {
+    /// A read that brought nothing.
+    pub fn failed(why: io::Error) -> Loaded {
+        Loaded {
+            shelf: Err(why),
+            journal: Vec::new(),
+        }
+    }
 }
 
 /// Reads a console profile's files. It needs no `Book`, so nobody waits for the storage but who
 /// asked. A garbled control file is set aside before anybody can write a new one; when that fails,
-/// so does the read.
-pub fn read(store: &dyn ProfileStore, console: &str) -> io::Result<Loaded> {
-    let (mut loaded, garbled) = shelve(console, store.read_all(console)?);
+/// so does the read, which still says what it set aside before.
+pub fn read(store: &dyn ProfileStore, console: &str) -> Loaded {
+    let files = match store.read_all(console) {
+        Ok(files) => files,
+        Err(e) => return Loaded::failed(e),
+    };
+    let (shelf, mut journal, garbled) = shelve(console, files);
     for (name, why) in garbled {
-        let aside = store.set_aside(console, name).map_err(|e| {
-            io::Error::new(e.kind(), format!("{name} {why}, setting it aside: {e}"))
-        })?;
-        loaded.journal.push(format!(
-            "{console}/{name} {why}: kept as {aside}, starting without it"
-        ));
+        match store.set_aside(console, name) {
+            Ok(aside) => journal.push(format!(
+                "{console}/{name} {why}: kept as {aside}, starting without it"
+            )),
+            Err(e) => {
+                let why = format!("{name} {why}, setting it aside: {e}");
+                return Loaded {
+                    shelf: Err(io::Error::new(e.kind(), why)),
+                    journal,
+                };
+            }
+        }
     }
-    Ok(loaded)
+    Loaded {
+        shelf: Ok(shelf),
+        journal,
+    }
 }
 
 /// A control file that is no such document: its name and what is wrong.
@@ -593,51 +619,29 @@ impl Default for Book {
     }
 }
 
-/// The chain of `id` from itself to `default`, or why it cannot be walked.
-fn walk<'a>(
-    id: &str,
-    stored: &'a BTreeMap<String, Profile>,
+/// The layout `p` names (`inherits`), or why there is none.
+fn layout_of<'a>(
+    p: &Profile,
     builtins: &'a BTreeMap<String, Profile>,
-) -> Result<Vec<&'a Profile>, (Status, String)> {
-    let mut chain = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut cur = id.to_owned();
-    loop {
-        let Some(p) = stored.get(&cur).or_else(|| builtins.get(&cur)) else {
-            return Err((Status::Invalid, format!("no profile \"{cur}\"")));
-        };
-        seen.insert(cur.clone());
-        chain.push(p);
-        if cur == DEFAULT_ID {
-            return Ok(chain);
-        }
-        let next = p.inherits.clone().unwrap_or_else(|| DEFAULT_ID.to_owned());
-        if seen.contains(&next) {
-            return Err((
-                Status::NotAllowed,
-                format!("\"{id}\" would inherit from itself through \"{next}\""),
-            ));
-        }
-        if chain.len() > MAX_LEVELS {
-            return Err((
-                Status::NotAllowed,
-                format!("\"{id}\" would inherit through more than {MAX_LEVELS} levels"),
-            ));
-        }
-        cur = next;
+) -> Result<Option<&'a Profile>, String> {
+    match &p.inherits {
+        None => Ok(None),
+        Some(id) => match builtins.get(id) {
+            Some(layout) => Ok(Some(layout)),
+            None => Err(format!("/inherits: no built-in profile \"{id}\"")),
+        },
     }
 }
 
 /// The shelf the files of a console profile make: every file is checked, one that fails is journaled
-/// and not used (it stays on disk). Apart from it, the control files that are garbled as a whole.
-fn shelve(console: &str, files: Files) -> (Loaded, Vec<Garbled>) {
+/// and not used (it stays on disk). Beside it the journal's lines, and the control files that are
+/// garbled as a whole.
+fn shelve(console: &str, files: Files) -> (Shelf, Vec<String>, Vec<Garbled>) {
     let mut garbled = Vec::new();
     let builtins = builtins();
     let mut journal = Vec::new();
     let mut shelf = Shelf::default();
-    // (slot, id); no slot for the one assignment of a file older than RUY-545, placed by its
-    // profile's match once the profiles are read.
-    let mut global: Vec<(Option<Slot>, String)> = Vec::new();
+    let mut global: Vec<(Slot, String)> = Vec::new();
     if let Some(text) = &files.settings {
         match serde_json::from_str::<serde_json::Value>(text) {
             Ok(v) if v.is_object() => match confirm_buttons_of(console, SETTINGS, &v, &mut journal)
@@ -651,16 +655,12 @@ fn shelve(console: &str, files: Files) -> (Loaded, Vec<Garbled>) {
     if let Some(text) = &files.assignments {
         let value = serde_json::from_str::<serde_json::Value>(text).ok();
         match value.as_ref().map(|v| (v.is_object(), v.get("global"))) {
-            // {"global": "<id>"}: the one assignment of a file older than RUY-545.
-            Some((true, Some(serde_json::Value::String(g)))) if profile::valid_id(g) => {
-                global.push((None, g.clone()))
-            }
             // {"global": {"all": "<id>", "family:<f>": "<id>", "device:<id>": "<id>"}}
             Some((true, Some(serde_json::Value::Object(slots)))) => {
                 for (key, id) in slots {
                     match (Slot::from_key(key), id.as_str()) {
                         (Some(slot), Some(id)) if profile::valid_id(id) => {
-                            global.push((Some(slot), id.to_owned()))
+                            global.push((slot, id.to_owned()))
                         }
                         _ => journal.push(format!(
                             "{console}/{ASSIGNMENTS}: the slot \"{key}\" is no assignment: not used"
@@ -681,28 +681,17 @@ fn shelve(console: &str, files: Files) -> (Loaded, Vec<Garbled>) {
             Ok(p) if p.scope == Scope::Builtin || builtins.contains_key(&p.id) => journal.push(
                 format!("profile file {console}/{name} claims a built-in profile: not used"),
             ),
-            Ok(p) => {
-                shelf.profiles.insert(p.id.clone(), p);
-            }
+            Ok(p) => match layout_of(&p, &builtins) {
+                Ok(_) => {
+                    shelf.profiles.insert(p.id.clone(), p);
+                }
+                Err(why) => journal.push(format!("profile file {console}/{name} refused: {why}")),
+            },
             Err(errors) => journal.push(format!(
                 "profile file {console}/{name} refused: {}",
                 errors.join("; ")
             )),
         }
-    }
-    // A chain that a hand-edited file broke is not used either (the files stay).
-    let broken: Vec<(String, String)> = shelf
-        .profiles
-        .keys()
-        .filter_map(|id| {
-            walk(id, &shelf.profiles, &builtins)
-                .err()
-                .map(|(_, why)| (id.clone(), why))
-        })
-        .collect();
-    for (id, why) in broken {
-        journal.push(format!("profile {console}/{id} not used: {why}"));
-        shelf.profiles.remove(&id);
     }
     for (slot, g) in global {
         let Some(p) = shelf.profiles.get(&g).or_else(|| builtins.get(&g)) else {
@@ -717,10 +706,7 @@ fn shelve(console: &str, files: Files) -> (Loaded, Vec<Garbled>) {
             ));
             continue;
         }
-        // The one assignment of an older file takes the slot its profile's match names.
-        let own = Slot::of(p);
-        let slot = slot.unwrap_or_else(|| own.clone());
-        if slot != own {
+        if slot != Slot::of(p) {
             journal.push(format!(
                 "{console}: \"{g}\" does not match the slot \"{}\": not assigned",
                 slot.key()
@@ -729,13 +715,12 @@ fn shelve(console: &str, files: Files) -> (Loaded, Vec<Garbled>) {
         }
         shelf.global.insert(slot, g);
     }
-    (Loaded { shelf, journal }, garbled)
+    (shelf, journal, garbled)
 }
 
 /// The settings file's `{"confirm_buttons": {"<device>": "south" | "east"}}` (RUY-603). A bad
-/// entry is journaled and not used; "family" is the same as no entry. The profile-wide
-/// `confirm_button` of RUY-40 is dropped (a pre-release draft): every pad is "family" until
-/// it is set again, and the next write leaves it out. An error is what is wrong with the whole.
+/// entry is journaled and not used; "family" is the same as no entry. An error is what is wrong with
+/// the whole.
 fn confirm_buttons_of(
     console: &str,
     name: &str,
@@ -743,11 +728,6 @@ fn confirm_buttons_of(
     journal: &mut Vec<String>,
 ) -> Result<BTreeMap<String, Confirm>, &'static str> {
     let mut out = BTreeMap::new();
-    if let Some(old) = v.get("confirm_button") {
-        journal.push(format!(
-            "{console}/{name}: the profile-wide confirm_button {old} is dropped (per controller since RUY-603)"
-        ));
-    }
     match v.get("confirm_buttons") {
         None => {}
         Some(serde_json::Value::Object(pads)) => {
@@ -818,16 +798,16 @@ impl Book {
 
     /// The end of the read that `begin_read` asked for. A console profile that cannot be read is
     /// journaled once per failure streak: the shell may ask for it again and again.
-    pub fn end_read(&mut self, console: &str, read: io::Result<Loaded>) -> Ended {
+    pub fn end_read(&mut self, console: &str, read: Loaded) -> Ended {
         match self.reading.remove(console) {
             Some(Reading::Wanted) => {}
             Some(Reading::Again) => return Ended::Dropped { again: true },
             Some(Reading::Dropped) | None => return Ended::Dropped { again: false },
         }
-        match read {
-            Ok(Loaded { shelf, journal }) => {
+        self.journal.extend(read.journal);
+        match read.shelf {
+            Ok(shelf) => {
                 self.unreadable.remove(console);
-                self.journal.extend(journal);
                 self.shelves.insert(console.to_owned(), shelf);
                 Ended::Read
             }
@@ -918,21 +898,24 @@ impl Book {
             .or_else(|| self.builtins.get(id))
     }
 
-    fn resolved(&self, console: &str, id: &str) -> Resolved {
-        match walk(id, &self.shelf(console).profiles, &self.builtins) {
-            Ok(mut chain) => {
-                chain.reverse();
-                Resolved::merge(&chain)
-            }
-            Err(_) => Resolved::default(),
+    /// The profile `id` and what it stands on, most specific first: its layout, then `default`.
+    fn chain<'a>(&'a self, console: &str, id: &str) -> Vec<&'a Profile> {
+        let own = self.profile(console, id);
+        let layout = own.and_then(|p| layout_of(p, &self.builtins).ok().flatten());
+        let mut chain: Vec<&Profile> = own.into_iter().chain(layout).collect();
+        if chain.last().is_none_or(|p| p.id != DEFAULT_ID) {
+            chain.extend(self.builtins.get(DEFAULT_ID));
         }
+        chain
+    }
+
+    fn resolved(&self, console: &str, id: &str) -> Resolved {
+        Resolved::merge(self.chain(console, id).into_iter().rev())
     }
 
     fn summary(&self, console: &str, p: &Profile) -> Summary {
         let shelf = self.shelf(console);
-        let chain: Vec<String> = walk(&p.id, &shelf.profiles, &self.builtins)
-            .map(|c| c.iter().map(|p| p.id.clone()).collect())
-            .unwrap_or_default();
+        let chain = self.chain(console, &p.id);
         let resolved = self.resolved(console, &p.id);
         let engine = Engine::compile(&resolved);
         let parent = match &p.scope {
@@ -954,7 +937,7 @@ impl Book {
             global_slot: slot.scope_id(),
             match_family: m.family.unwrap_or_default(),
             match_device: m.device.unwrap_or_default(),
-            layout: if chain.iter().any(|id| id == NINTENDO_ID) {
+            layout: if chain.iter().any(|p| p.id == NINTENDO_ID) {
                 "nintendo"
             } else {
                 "standard"
@@ -1028,27 +1011,24 @@ impl Book {
                 format!("/: at most {MAX_PROFILES} profiles per console profile"),
             );
         }
-        if let Some(parent) = &p.inherits {
-            if parent != &id && self.profile(console, parent).is_none() {
-                return refuse(
-                    Status::Invalid,
-                    &id,
-                    format!("/inherits: no profile \"{parent}\""),
-                );
-            }
+        if let Err(why) = layout_of(&p, &self.builtins) {
+            return refuse(Status::Invalid, &id, why);
         }
-        // The chains with the new profile in place: its own, and every profile's that inherits.
-        let mut trial = shelf.profiles.clone();
-        trial.insert(id.clone(), p.clone());
-        for other in trial.keys() {
-            if let Err((status, why)) = walk(other, &trial, &self.builtins) {
-                return refuse(status, &id, format!("/inherits: {why}"));
-            }
+        // The console writes a profile wider than it may have come; one it could not read back at
+        // the next start is refused.
+        let stored = p.to_json();
+        if stored.len() > profile::MAX_BYTES {
+            return refuse(
+                Status::Invalid,
+                &id,
+                format!(
+                    "/: {} bytes as the console stores it, larger than {} bytes",
+                    stored.len(),
+                    profile::MAX_BYTES
+                ),
+            );
         }
-        if let Err(e) = self
-            .store
-            .write(console, &format!("{id}.json"), &p.to_json())
-        {
+        if let Err(e) = self.store.write(console, &format!("{id}.json"), &stored) {
             self.journal
                 .push(format!("saving profile {console}/{id} failed: {e}"));
             return (Status::Failed, id, Vec::new());
@@ -1085,30 +1065,8 @@ impl Book {
         if self.builtins.contains_key(id) {
             return Status::NotAllowed;
         }
-        let Some(gone) = self.shelf(console).profiles.get(id).cloned() else {
+        if !self.shelf(console).profiles.contains_key(id) {
             return Status::UnknownProfile;
-        };
-        // Children first: they inherit from its parent now and keep their overrides.
-        let children: Vec<Profile> = self
-            .shelf(console)
-            .profiles
-            .values()
-            .filter(|p| p.inherits.as_deref() == Some(id))
-            .cloned()
-            .collect();
-        for mut child in children {
-            child.inherits = gone.inherits.clone();
-            if let Err(e) =
-                self.store
-                    .write(console, &format!("{}.json", child.id), &child.to_json())
-            {
-                self.journal
-                    .push(format!("re-parenting {console}/{} failed: {e}", child.id));
-                return Status::Failed;
-            }
-            if let Some(shelf) = self.shelves.get_mut(console) {
-                shelf.profiles.insert(child.id.clone(), child);
-            }
         }
         let mut global = self.shelf(console).global.clone();
         let before = global.len();
@@ -1255,24 +1213,22 @@ impl Book {
     ) -> Result<(String, Vec<String>), Status> {
         self.loaded(console)?;
         let id = self.applying(console, family, device);
-        self.effective_of(console, &id)
+        Ok(self.effective_of(console, &id))
     }
 
     /// `GetEffectiveProfile` for a first-party app, whose pads ignore the assignments (RUY-1789):
     /// the built-in `default`, as the router runs it for that app.
     pub fn effective_default(&self, console: &str) -> Result<(String, Vec<String>), Status> {
         self.loaded(console)?;
-        self.effective_of(console, DEFAULT_ID)
+        Ok(self.effective_of(console, DEFAULT_ID))
     }
 
-    /// The merged document and chain of the profile `id` (loaded).
-    fn effective_of(&self, console: &str, id: &str) -> Result<(String, Vec<String>), Status> {
-        let shelf = self.shelf(console);
-        let chain = walk(id, &shelf.profiles, &self.builtins).map_err(|_| Status::Failed)?;
+    /// The merged document and chain of the profile `id`.
+    fn effective_of(&self, console: &str, id: &str) -> (String, Vec<String>) {
+        let chain = self.chain(console, id);
+        let flat = self.resolved(console, id).flatten(chain[0]);
         let ids = chain.iter().map(|p| p.id.clone()).collect();
-        let top = chain[0].clone();
-        let flat = self.resolved(console, id).flatten(&top);
-        Ok((flat.to_json(), ids))
+        (flat.to_json(), ids)
     }
 
     /// The engine for a pad of `console` (the default one while its profiles are not read).
@@ -1411,73 +1367,57 @@ mod tests {
     }
 
     #[test]
-    fn inheritance_needs_a_parent_and_refuses_cycles_and_depth() {
+    fn a_profile_names_a_built_in_layout_and_nothing_else() {
         let mut b = book();
-        let (status, _, errors) = b.save("p1", &profile("a", r#""inherits":"ghost""#));
-        assert_eq!(status, Status::Invalid);
-        assert_eq!(errors, vec!["/inherits: no profile \"ghost\""]);
-        assert_eq!(
-            b.save("p1", &profile("a", r#""inherits":"nintendo""#)).0,
-            Status::Ok
-        );
-        assert_eq!(
-            b.save("p1", &profile("b", r#""inherits":"a""#)).0,
-            Status::Ok
-        );
-        // a -> b -> a
-        let (status, _, errors) = b.save("p1", &profile("a", r#""inherits":"b""#));
-        assert_eq!(status, Status::NotAllowed);
-        assert!(
-            errors[0].contains("would inherit from itself"),
-            "{errors:?}"
-        );
-        // Eight links are fine: c1 -> c2 -> ... -> c8 -> default.
-        let mut b = book();
-        for n in (1..=8).rev() {
-            let extra = if n == 8 {
-                String::new()
-            } else {
-                format!(r#""inherits":"c{}""#, n + 1)
-            };
-            assert_eq!(
-                b.save("p1", &profile(&format!("c{n}"), &extra)).0,
-                Status::Ok,
-                "c{n}"
-            );
+        assert_eq!(b.save("p1", &profile("a", "")).0, Status::Ok);
+        for parent in ["ghost", "a", "b"] {
+            let text = profile("b", &format!(r#""inherits":"{parent}""#));
+            let (status, _, errors) = b.save("p1", &text);
+            assert_eq!(status, Status::Invalid);
+            let line = format!("/inherits: no built-in profile \"{parent}\"");
+            assert_eq!(errors, [line]);
         }
-        // A ninth on top is refused...
-        let (status, _, errors) = b.save("p1", &profile("c0", r#""inherits":"c1""#));
-        assert_eq!(status, Status::NotAllowed);
-        assert!(errors[0].contains("more than 8 levels"), "{errors:?}");
-        // ... and so is a change below that would push a descendant over.
-        assert_eq!(
-            b.save("p1", &profile("c8", r#""inherits":"nintendo""#)).0,
-            Status::NotAllowed
-        );
+        for layout in ["default", "nintendo"] {
+            let text = profile("b", &format!(r#""inherits":"{layout}""#));
+            assert_eq!(b.save("p1", &text).0, Status::Ok);
+        }
     }
 
+    /// Each layout says where the four face buttons go, and nothing else (06 §7.1).
     #[test]
-    fn deleting_a_parent_reparents_its_children() {
+    fn a_layout_states_the_four_face_buttons() {
+        for layout in builtins().values() {
+            let mut from: Vec<&str> = Vec::new();
+            for m in layout.mappings.iter().flatten() {
+                match &m.from {
+                    Input::Named(name) => from.push(name),
+                    raw => panic!("{raw:?}"),
+                }
+            }
+            from.sort();
+            assert_eq!(from, ["east", "north", "south", "west"], "{}", layout.id);
+            assert_eq!(layout.settings, None);
+        }
+    }
+
+    /// A profile that is allowed as it comes, and too large as the console writes it, would be gone
+    /// at the next start.
+    #[test]
+    fn a_profile_that_could_not_be_read_back_is_refused() {
+        let mapping = r#"{"from":"south","to":{"type":"none"}}"#;
+        let layers: Vec<String> = (0..8)
+            .map(|n| {
+                let mappings = vec![mapping; 200].join(",");
+                format!(r#"{{"id":"l{n}","activation":"toggle","mappings":[{mappings}]}}"#)
+            })
+            .collect();
+        let text = profile("wide", &format!(r#""layers":[{}]"#, layers.join(",")));
+        assert_eq!(Book::validate(&text).0, Status::Ok);
         let mut b = book();
-        b.save(
-            "p1",
-            &profile(
-                "base",
-                r#""inherits":"nintendo","settings":{"trigger_threshold":0.2}"#,
-            ),
-        );
-        b.save("p1", &profile("kid", r#""inherits":"base","mappings":[{"from":"l1","to":{"type":"button","code":"r1"}}]"#));
-        assert_eq!(b.delete("p1", "base"), Status::Ok);
-        let kid = profile::parse(&b.get("p1", "kid").unwrap()).unwrap();
-        assert_eq!(kid.inherits.as_deref(), Some("nintendo"));
-        assert_eq!(kid.mappings.unwrap().len(), 1, "keeps its overrides");
-        let s = b
-            .list("p1")
-            .unwrap()
-            .into_iter()
-            .find(|s| s.id == "kid")
-            .unwrap();
-        assert_eq!(s.layout, "nintendo");
+        let (status, _, errors) = b.save("p1", &text);
+        assert_eq!(status, Status::Invalid);
+        assert!(errors[0].contains("as the console stores it"), "{errors:?}");
+        assert_eq!(ids(&mut b), ["default", "nintendo"]);
     }
 
     #[test]
@@ -1810,63 +1750,6 @@ mod tests {
             .any(|s| s.id == "every" && s.assigned));
     }
 
-    // The Dell's p1 before RUY-545: one assignment, `controls`, whose match names Nintendo pads.
-    #[test]
-    fn an_assignment_file_from_before_the_slots_still_loads() {
-        let store = MemStore::default()
-            .with(
-                "p1",
-                "controls.json",
-                r#"{"id":"controls","match":{"family":"nintendo"},"name":"Controls in games","schema_version":1,"scope":{"type":"global"},"settings":{"left_stick":{"inner_deadzone":0.2}}}"#,
-            )
-            .with("p1", ASSIGNMENTS, r#"{"global":"controls"}"#);
-        let mut b = opened(store);
-        let controls = engine_of(&b, "controls");
-        assert_ne!(controls, Engine::default());
-        assert_eq!(
-            b.engine_for("p1", "nintendo", "bluetooth-057e-2009-b7c0e1f2a3d4"),
-            controls,
-            "the Wii U Pro: the family's slot"
-        );
-        assert_eq!(
-            b.engine_for("p1", "playstation", "bluetooth-054c-0ce6-3f2a9c41d0b7"),
-            Engine::default(),
-            "the DualSense"
-        );
-        let s = b
-            .list("p1")
-            .unwrap()
-            .into_iter()
-            .find(|s| s.id == "controls")
-            .unwrap();
-        assert!(s.assigned);
-        assert_eq!(s.global_slot, "family:nintendo");
-        assert!(b.take_journal().is_empty());
-        // One without a match: all controllers'; a built-in too.
-        for (file, id) in [
-            (r#"{"global":"plain"}"#, "plain"),
-            (r#"{"global":"nintendo"}"#, "nintendo"),
-        ] {
-            let store = MemStore::default()
-                .with("p1", "plain.json", &profile("plain", ""))
-                .with("p1", ASSIGNMENTS, file);
-            let b = opened(store);
-            let s = b
-                .list("p1")
-                .unwrap()
-                .into_iter()
-                .find(|s| s.id == id)
-                .unwrap();
-            assert!(s.assigned && s.global_slot.is_empty(), "{file}");
-        }
-        // The next assignment writes the slots.
-        assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Ok);
-        assert_eq!(
-            files(&b)[ASSIGNMENTS],
-            r#"{"global":{"all":"nintendo","family:nintendo":"controls"}}"#
-        );
-    }
-
     #[test]
     fn a_slot_file_with_bad_entries_keeps_the_good_ones() {
         let store = MemStore::default()
@@ -1941,17 +1824,14 @@ mod tests {
 
     #[test]
     fn files_are_validated_on_load_and_bad_ones_are_not_used() {
-        let loop1 = profile("loop1", r#""inherits":"loop2""#);
-        let loop2 = profile("loop2", r#""inherits":"loop1""#);
         let store = [
             ("good.json", profile("good", r#""inherits":"nintendo""#)),
             ("bad.json", r#"{"schema_version":1,"id":"bad"}"#.to_owned()),
             ("other.json", profile("renamed", "")),
             ("nintendo.json", profile("nintendo", "")),
-            ("loop1.json", loop1),
-            ("loop2.json", loop2),
+            ("kid.json", profile("kid", r#""inherits":"good""#)),
             ("huge.json", " ".repeat(profile::MAX_BYTES + 1)),
-            (ASSIGNMENTS, r#"{"global":"good"}"#.to_owned()),
+            (ASSIGNMENTS, r#"{"global":{"all":"good"}}"#.to_owned()),
         ]
         .iter()
         .fold(MemStore::default(), |store, (name, text)| {
@@ -1969,19 +1849,17 @@ mod tests {
             "bad.json refused: /: \"name\" is required",
             "other.json holds the id \"renamed\"",
             "nintendo.json claims a built-in profile",
-            "loop1 not used",
+            "kid.json refused: /inherits: no built-in profile \"good\"",
             "huge.json refused: /: 65537 bytes, larger than 65536",
         ] {
             assert!(journal.contains(needle), "{needle:?} not in {journal}");
         }
     }
 
-    /// RUY-603: the settings document holds one entry per pad with a choice, written whole; the
-    /// profile-wide value of RUY-40 is not written again.
+    /// RUY-603: the settings document holds one entry per pad with a choice, written whole.
     #[test]
     fn the_confirm_buttons_are_written_per_pad() {
-        let store = MemStore::default().with("p1", SETTINGS, r#"{"confirm_button":"east"}"#);
-        let mut b = opened(store);
+        let mut b = book();
         assert_eq!(b.confirm_button("p1", "pad-a"), Confirm::Family);
         assert_eq!(
             b.set_confirm_button("p1", "pad-a", Confirm::East),
@@ -2238,11 +2116,14 @@ mod tests {
         assert!(b.begin_read("p1"));
         assert!(!b.begin_read("p1"), "under way");
         assert!(b.begin_read("p2"), "another's is its own");
-        let empty = || Ok(shelve("p1", Files::default()).0);
+        let empty = || read(&MemStore::default(), "p1");
         assert_eq!(b.end_read("p1", empty()), Ended::Read);
         assert!(!b.begin_read("p1"), "read once");
         // One that failed is asked for again.
-        assert_eq!(b.end_read("p2", Err(io::Error::other("no"))), Ended::Failed);
+        assert_eq!(
+            b.end_read("p2", Loaded::failed(io::Error::other("no"))),
+            Ended::Failed
+        );
         assert!(b.begin_read("p2"));
         // An end nobody waits for brings nothing.
         assert_eq!(b.end_read("p3", empty()), Ended::Dropped { again: false });
@@ -2373,7 +2254,7 @@ mod tests {
     fn a_garbled_control_file_is_kept_aside_and_the_profile_starts_without_it() {
         for (name, text) in [
             (ASSIGNMENTS, &br#"{"global":{"all":"nin"#[..]),
-            (ASSIGNMENTS, br#"{"global":7}"#),
+            (ASSIGNMENTS, br#"{"global":"nintendo"}"#),
             (ASSIGNMENTS, b"\xff\xfe"),
             (SETTINGS, b""),
             (SETTINGS, br#"{"confirm_buttons":"east"}"#),
@@ -2419,24 +2300,118 @@ mod tests {
         assert!(b.take_journal()[0].contains("is not an assignment file, setting it aside"));
     }
 
-    #[test]
-    fn the_control_files_are_read_however_many_profile_files_there_are() {
-        for profiles in [1, MAX_PROFILE_ENTRIES + 40] {
-            let dir = tempfile::tempdir().unwrap();
-            let p1 = dir.path().join("p1");
-            fs::create_dir_all(&p1).unwrap();
-            for n in 0..profiles {
-                fs::write(p1.join(format!("A{n}.json")), "").unwrap();
+    /// Makes a file one that can be read but not moved, until the answer is dropped.
+    #[cfg(windows)]
+    fn pinned(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let mut open = fs::OpenOptions::new();
+        let open = open.read(true).share_mode(FILE_SHARE_READ);
+        open.open(path).unwrap()
+    }
+
+    /// The folder is what a rename writes.
+    #[cfg(unix)]
+    fn pinned(path: &Path) -> impl Drop {
+        use std::os::unix::fs::PermissionsExt;
+        struct Folder(PathBuf);
+        impl Drop for Folder {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
             }
-            fs::write(p1.join(ASSIGNMENTS), "a").unwrap();
-            fs::write(p1.join(SETTINGS), "s").unwrap();
-            let files = DirStore::new(dir.path().to_owned()).read_all("p1").unwrap();
-            assert_eq!(files.assignments.as_deref(), Some("a"));
-            assert_eq!(files.settings.as_deref(), Some("s"));
-            // They are no profiles, but each may take the place of one in what is looked at.
-            assert!(files.profiles.iter().all(|(name, _)| name.starts_with('A')));
-            assert!(files.profiles.len() >= profiles.min(MAX_PROFILE_ENTRIES - 2));
         }
+        let folder = path.parent().unwrap().to_owned();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        Folder(folder)
+    }
+
+    /// The rename itself fails: the garbled file stays as it is, nothing is written over it, and the
+    /// next read sets it aside.
+    #[test]
+    fn a_control_file_whose_rename_fails_stays_until_it_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let p1 = dir.path().join("p1");
+        fs::create_dir_all(&p1).unwrap();
+        let path = p1.join(ASSIGNMENTS);
+        fs::write(&path, "garbled").unwrap();
+        let hold = pinned(&path);
+        #[cfg(unix)]
+        if fs::write(p1.join("probe"), "").is_ok() {
+            return; // root writes everywhere
+        }
+        let mut b = opened(DirStore::new(dir.path().to_owned()));
+        assert!(!b.is_read("p1"));
+        let journal = b.take_journal();
+        assert!(journal[0].contains("setting it aside: "), "{journal:?}");
+        assert_eq!(b.assign("p1", "global", "", "nintendo"), Status::Failed);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "garbled");
+        drop(hold);
+        b.read_now("p1");
+        assert!(b.is_read("p1") && !path.exists());
+        assert!(b.take_journal()[0].contains("kept as _assignments.json.corrupt-"));
+    }
+
+    /// A store that sets one file aside and then no other.
+    struct OneAside(MemStore);
+
+    impl ProfileStore for OneAside {
+        fn read_all(&self, console: &str) -> io::Result<Files> {
+            self.0.read_all(console)
+        }
+        fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
+            self.0.write(console, name, text)
+        }
+        fn remove(&self, console: &str, name: &str) -> io::Result<()> {
+            self.0.remove(console, name)
+        }
+        fn remove_all(&self, console: &str) -> io::Result<()> {
+            self.0.remove_all(console)
+        }
+        fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
+            let kept = self.0.set_aside(console, name);
+            self.0.refuse_writes();
+            kept
+        }
+        fn list_consoles(&self) -> io::Result<Vec<String>> {
+            self.0.list_consoles()
+        }
+    }
+
+    #[test]
+    fn a_read_that_fails_after_the_first_copy_still_names_it() {
+        let store =
+            MemStore::default()
+                .with("p1", SETTINGS, "garbled")
+                .with("p1", ASSIGNMENTS, "garbled");
+        let mut b = opened(OneAside(store));
+        assert!(!b.is_read("p1"));
+        let journal = b.take_journal();
+        assert_eq!(journal.len(), 2, "{journal:?}");
+        assert!(journal[0].contains("_settings.json is not a settings file: kept as "));
+        assert!(journal[1].contains("reading the profiles of p1 failed: _assignments.json"));
+    }
+
+    /// The copies and temporary files beside the profiles take no profile's place.
+    #[test]
+    fn only_profile_files_count_and_too_many_fail_the_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let p1 = dir.path().join("p1");
+        fs::create_dir_all(&p1).unwrap();
+        for n in 0..MAX_PROFILE_FILES {
+            fs::write(p1.join(format!("a{n}.json")), "").unwrap();
+        }
+        for name in [ASSIGNMENTS, SETTINGS] {
+            fs::write(p1.join(name), "{}").unwrap();
+            fs::write(p1.join(format!("{name}{}1", ruya_fs::ASIDE)), "").unwrap();
+            fs::write(p1.join(format!(".{name}.tmp")), "").unwrap();
+        }
+        let store = DirStore::new(dir.path().to_owned());
+        let files = store.read_all("p1").unwrap();
+        assert_eq!(files.profiles.len(), MAX_PROFILE_FILES);
+        assert!(files.assignments.is_some() && files.settings.is_some());
+        fs::write(p1.join("one-more.json"), "").unwrap();
+        let why = store.read_all("p1").unwrap_err().to_string();
+        assert_eq!(why, "more than 512 profile files");
     }
 
     #[test]

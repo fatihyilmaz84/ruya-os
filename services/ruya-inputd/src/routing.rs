@@ -67,7 +67,6 @@
 //!   announced for them, and no profile changes them yet (RUY-46).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -2934,7 +2933,7 @@ impl<B: Backend> Router<B> {
     /// (`profiles_changed`), and the Confirm button's change when the active pad has another one than
     /// the family's. A read that failed changes nothing and is no signal, so no client asks again
     /// because of it; one whose console profile was forgotten meanwhile brings nothing either.
-    pub fn profiles_loaded(&mut self, profile: &str, read: io::Result<Loaded>) {
+    pub fn profiles_loaded(&mut self, profile: &str, read: Loaded) {
         let before = self.active_mode();
         let ended = self.book.end_read(profile, read);
         self.drain_book();
@@ -3539,6 +3538,7 @@ mod tests {
     use crate::pad::code;
     use crate::sensors::{Contact, Touch};
     use std::collections::HashMap;
+    use std::io;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Call {
@@ -6539,28 +6539,6 @@ mod tests {
         assert!(list.iter().all(|s| s.id != "_settings"), "{list:?}");
     }
 
-    /// RUY-603: the profile-wide value of RUY-40 is dropped on load and the next write leaves it out.
-    #[test]
-    fn the_old_profile_wide_setting_is_dropped() {
-        let store = MemStore::default().with("p1", SETTINGS, r#"{"confirm_button":"east"}"#);
-        let mut r = unread(Book::new(Arc::new(store)));
-        let x = r.add_pad(family_pad("x", "xbox"), t0());
-        signed_in(&mut r, "p1");
-        finish_read(&mut r, "p1");
-        join(&mut r, x, "p1");
-        r.backend_mut().take();
-        r.input(x, &[press(PadButton::South), release(PadButton::South)]);
-        assert_eq!(keys_of(&mut r)[0].0, NavKey::Accept, "as on the controller");
-        assert_eq!(r.confirm_button(), "family");
-        assert!(r.confirm_buttons("p1").1.is_empty());
-        assert!(
-            journal(&mut r)
-                .iter()
-                .any(|l| l.contains("confirm_button \"east\" is dropped")),
-            "the drop is journaled"
-        );
-    }
-
     #[test]
     fn the_virtual_pad_never_sees_the_confirm_setting() {
         let events_for = |mode: &str| {
@@ -7162,7 +7140,7 @@ mod tests {
         tap(&mut r, a);
         signed_in(&mut r, "p1");
         asked(&mut r);
-        r.profiles_loaded("p1", Err(io::Error::other("the disk is gone")));
+        r.profiles_loaded("p1", Loaded::failed(io::Error::other("the disk is gone")));
         let (reads, said) = asked(&mut r);
         assert!(reads.is_empty(), "no loop");
         assert_eq!(
@@ -9874,11 +9852,6 @@ mod tests {
             let mut r = router();
             let a = r.add_pad(info, t0());
             sign_in(&mut r, a, "p1");
-            // A profile's output is no choice of the game's pads.
-            let profile = r#"{"schema_version":1,"id":"ps","name":"PS",
-                "scope":{"type":"global"},"output":{"type":"playstation"}}"#;
-            assert_eq!(r.save_profile("p1", profile).0, Status::Ok);
-            assert_eq!(r.assign_profile("p1", "global", "", "ps"), Status::Ok);
             game(&mut r, "i1", app_id, "p1", pads);
             let routed = makes(&r.backend_mut().take());
             assert_eq!(

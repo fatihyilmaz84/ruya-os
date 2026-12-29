@@ -39,11 +39,10 @@
                        profile
     "unknown-app"      not an installed app id (assignments, ownership modes)
     "invalid"          malformed argument, or a controller profile the schema or the service's rules
-                       refuse (errors says why), or a parent (`inherits`) that does not exist
+                       refuse (errors says why), or a layout (`inherits`) that is no built-in
     "not-allowed"      the action does not fit the current state (a button test under the route "app"
                        or "locked", saving over or deleting a built-in profile, saving a profile of scope
-                       "builtin", a cycle in `inherits`, a chain of more than 8 `inherits` links,
-                       more than 64 stored profiles of one console profile, JoinPlayer or LeavePlayer
+                       "builtin", more than 64 stored profiles of one console profile, JoinPlayer or LeavePlayer
                        with nobody signed in, LeavePlayer of seat 1, SetNavigator with nobody
                        signed in)
     "busy"             a button test already runs for that device
@@ -98,19 +97,20 @@
   Controller profiles are JSON text, schema docs/specs/schemas/input-profile-v1.json (06 §7; the
   format is public, docs/developers/controller-input.md). The service validates every profile on
   load, save and import: the schema, plus the rules it cannot express (64 KiB, macro limits, button
-  and axis names, dead zones that leave a range, no self-inheritance, plain-text names;
+  and axis names, dead zones that leave a range, plain-text names;
   services/ruya-inputd/src/profile.rs). Errors are "path: message" lines ("/mappings/0/to/code:
   "jump" is not a button"); they are for the journal and never shown to the player as they are.
-  Built-in profiles: "default" (every input to itself, the default stick settings) and "nintendo"
-  (south and east, west and north swapped; inherits "default"). A profile without inherits
-  inherits from "default". Stored per console profile in /var/lib/ruya-input/profiles/<profile>/
+  Built-in profiles, the layouts: "default" (by position) and "nintendo" (south and east, west and
+  north swapped). Each says where the four face buttons go, and nothing else. A profile states a layout
+  with inherits, under its own mappings; no stored profile is another's parent. What nobody sets is
+  every input to itself and the default stick settings. Stored per console profile in /var/lib/ruya-input/profiles/<profile>/
   (0700, owned by ruya-input).
   Profile summary (a{sv}), keys:
     id                  s   the profile id
     name                s
-    scope               s   "builtin" | "global" | "platform" | "game"
-    scope_id            s   the app id for platform and game, else ""
-    inherits            s   its parent as the file says ("" means "default")
+    scope               s   "builtin" | "global" | "game"
+    scope_id            s   the game_id of a game, else ""
+    inherits            s   the layout as the file names it, "" when it names none
     builtin             b
     assigned            b   the console profile's global assignment of its global_slot names it
     global_slot         s   the AssignProfile "global" scope_id its match names (RUY-545): "device:<id>"
@@ -118,8 +118,8 @@
                             (all controllers; every built-in)
     match_family        s   its own match.family, "" when none
     match_device        s   its own match.device (a stable device id), "" when none
-    layout              s   "nintendo" when its chain holds the built-in "nintendo", else "standard"
-    remapped            u   buttons it maps differently from its parent (the "changed" count of a
+    layout              s   "nintendo" when it is or names the built-in "nintendo", else "standard"
+    remapped            u   buttons it maps differently from its layout (the "changed" count of a
                             remap list on top of a layout)
     left_stick_changed  b   the resolved left stick settings differ from the built-in default's
     right_stick_changed b   the same for the right stick
@@ -159,10 +159,8 @@
         called slot. For a profile of scope "game" assigned is that of its item and slot, layout is
         "" when it names none, remapped counts its own mappings and changed says that it
         holds a value (a layout, a mapping, a setting), also one equal to what lies below.
-    SaveProfile: inherits names a built-in ("invalid" otherwise). It assigns nothing; a changed scope
-        or match takes an assigned profile out of its old slot. At most 256 stored profiles: "full"
+    SaveProfile: a changed scope or match takes an assigned profile out of its old slot. At most 256 stored profiles: "full"
         for a new id beyond them (today: 64, "not-allowed").
-    DeleteProfile: no profile has a stored parent, so none is given another.
 -->
 <node>
   <interface name="org.ruyaos.Input1">
@@ -546,10 +544,9 @@
     <!-- GetProfile: the profile as stored (only what it sets; a built-in as the console has it);
          "unknown-profile" for an id that is neither.
          SaveProfile creates or replaces (same id). Import is ValidateProfile, then SaveProfile.
-         Status "ok" (profile_id is the id), "invalid" (errors say why: the file, or a parent that
-         does not exist), "not-allowed" (a built-in id or scope, a cycle, more than 8 links for it or
-         for a profile that inherits from it, a 65th profile), "failed" (not written; nothing
-         changed). The stored text is the service's own writing of the profile (keys sorted, whole
+         Status "ok" (profile_id is the id), "invalid" (errors say why: the file, a layout that is
+         no built-in, or more than 64 KiB as the service writes it), "not-allowed" (a built-in id or
+         scope, a 65th profile), "failed" (not written; nothing changed). The stored text is the service's own writing of the profile (keys sorted, whole
          numbers without a fraction), not the caller's text.
          The "controls-" id prefix is reserved for global profiles (the shell's slot ids
          controls-all, controls-family-<f>, controls-device-<id>): a profile with that prefix and
@@ -561,15 +558,15 @@
       <arg name="profile_id" type="s" direction="out"/>
       <arg name="errors" type="as" direction="out"/>
     </method>
-    <!-- The file alone: "ok", or "invalid" with errors; its parent is checked by SaveProfile.
+    <!-- The file alone: "ok", or "invalid" with errors; its layout is checked by SaveProfile.
          Same rules as SaveProfile, including the reserved "controls-" id prefix (global only). -->
     <method name="ValidateProfile">
       <arg name="json" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
       <arg name="errors" type="as" direction="out"/>
     </method>
-    <!-- "ok", "unknown-profile", "not-allowed" (a built-in). Its children inherit from its parent
-         afterwards and keep their overrides; a global assignment that named it is removed. -->
+    <!-- "ok", "unknown-profile", "not-allowed" (a built-in). A global assignment that named it is
+         removed. -->
     <method name="DeleteProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="profile_id" type="s" direction="in"/>
@@ -581,7 +578,7 @@
          (a stable device id); a pad takes its device's slot, else its family's, else "", else
          "default". The profile is a built-in or a global profile whose global_slot (its match) is
          this scope_id; "invalid" for another slot, a malformed scope_id, or a profile of scope
-         platform or game; "unknown-profile" for an id that does not exist. profile_id "" empties
+         game; "unknown-profile" for an id that does not exist. profile_id "" empties
          that slot only ("ok" on a slot that is already empty: nothing changes, ProfilesChanged is
          still sent); assigning one slot never touches another. A SaveProfile that changes an
          assigned profile's match takes it out of its old slot. Any other scope answers

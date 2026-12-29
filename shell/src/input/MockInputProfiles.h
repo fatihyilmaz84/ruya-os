@@ -15,9 +15,8 @@
 // the service's rules in brief (services/ruya-inputd/src/book.rs and profile.rs). The built-ins
 // "default" and "nintendo"; per console profile the stored profiles and the global assignments by
 // slot (RUY-545: "" all controllers, "family:<f>", "device:<id>"; a pad takes the most specific);
-// SaveProfile's refusals (a built-in id or scope, a missing parent, a cycle, more than 8 links, a
-// 65th profile); DeleteProfile re-parents; the summary keys of the XML. Validation covers the
-// top level, ids, names, scope, inherits, match, output, mappings (inputs, targets, button and axis
+// SaveProfile's refusals (a built-in id or scope, a layout that is no built-in, a 65th profile); the
+// summary keys of the XML. Validation covers the top level, ids, names, scope, inherits, match, mappings (inputs, targets, button and axis
 // codes), settings (ranges, curves, inner + outer < 1), the list limits and the 64 KiB cap; the
 // complete rules are the service's (its Rust tests and tests/profile_schema.rs).
 class MockInputProfiles
@@ -53,9 +52,8 @@ private:
 
     static QStringList validate(const QString &text, QJsonObject *out);
     const QJsonObject *profile(const QString &console, const QString &id) const;
-    // From the profile to "default"; on failure `status` and `why` say what is wrong.
-    QList<QJsonObject> chain(const QMap<QString, QJsonObject> &stored, const QString &id, QString *status,
-                             QString *why) const;
+    // The profile, the layout it names, and "default" under them.
+    QList<QJsonObject> chain(const QJsonObject &p) const;
     QVariantMap summary(const QString &console, const QJsonObject &p) const;
     QString applying(const QString &console, const QString &family, const QString &device) const;
 

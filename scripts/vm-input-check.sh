@@ -370,7 +370,7 @@ profiles_check() {
     out="$(busctl --system call "$svc" "$path" "$ifc" DeleteProfile ss "$me" nintendo 2>&1)"
     case "$out" in *'"not-allowed"'*) ok "DeleteProfile of a built-in: not-allowed" ;; *) bad "DeleteProfile nintendo: $out" ;; esac
     out="$(busctl --system call "$svc" "$path" "$ifc" SaveProfile ss "$me" '{"schema_version":1,"id":"vm-check-orphan","name":"O","scope":{"type":"global"},"inherits":"ghost"}' 2>&1)"
-    case "$out" in *'"invalid"'*'no profile'*) ok "SaveProfile with a parent that does not exist: invalid" ;; *) bad "SaveProfile orphan: $out" ;; esac
+    case "$out" in *'"invalid"'*'no built-in profile'*) ok "SaveProfile with a layout that is no built-in: invalid" ;; *) bad "SaveProfile orphan: $out" ;; esac
     systemctl restart ruya-inputd
     sleep 1
     out="$(busctl --system call "$svc" "$path" "$ifc" ListProfiles s "$me" 2>&1)"

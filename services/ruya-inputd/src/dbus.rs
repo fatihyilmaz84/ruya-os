@@ -17,7 +17,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{interface, Connection, MatchRule, MessageStream};
 use zbus::{OwnedVariant, Variant};
 
-use crate::book::{self, ProfileStore, Summary};
+use crate::book::{self, Loaded, ProfileStore, Summary};
 use crate::pad::PadChoice;
 use crate::routing::{pads_for, Backend, DeviceRecord, Notice, Router, Status};
 use crate::seats::Player;
@@ -210,13 +210,13 @@ impl Shared {
             .spawn(move || {
                 // Whatever happens, the read ends: calls wait for it.
                 let read = catch_unwind(AssertUnwindSafe(|| book::read(&*store, &who)))
-                    .unwrap_or_else(|_| Err(io::Error::other("the read panicked")));
+                    .unwrap_or_else(|_| Loaded::failed(io::Error::other("the read panicked")));
                 if let Some(shared) = me.upgrade() {
                     shared.with(|r| r.profiles_loaded(&who, read));
                 }
             });
         if let Err(err) = spawned {
-            self.with(|r| r.profiles_loaded(&profile, Err(err)));
+            self.with(|r| r.profiles_loaded(&profile, Loaded::failed(err)));
         }
     }
 
