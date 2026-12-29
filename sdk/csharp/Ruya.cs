@@ -1009,7 +1009,7 @@ namespace Ruya
         /// How often you came back, from a pause or from behind Home. Compare it with the last value: another one is
         /// the moment for your pause menu. There is no notice before a pause.
         /// </summary>
-        public uint Resumed => now.resumed;
+        public uint Resumes => now.resumes;
         /// <summary>How long that was, the last time. Your clocks ran on: check your connections.</summary>
         public long PausedMs => now.paused_ms;
 
@@ -1032,18 +1032,19 @@ namespace Ruya
         /// <summary>
         /// Call it after you asked for your last write. It waits, without your thread, until every write and remove
         /// asked before it has ended, also one that failed, and then tells the console that it may end your game. So
-        /// name every Saves you use (a null among them is skipped), and write nothing after it. Quit when the task has
-        /// ended. Files you write yourself must be on the disk before the call. While Stopping is false it does nothing
-        /// and does not count for a later stop.
+        /// name every Saves you use, and write nothing after it. Quit when the task has ended. Pass null when you have
+        /// none: Open failed, or you write only files of your own; those must be on the disk before the call. Stopped
+        /// before your save was loaded? Write nothing, call it all the same, and quit. While Stopping is false it does
+        /// nothing and does not count for a later stop.
         /// </summary>
-        public Task Saved(params Saves[] saves)
+        public Task Saved(Saves first, params Saves[] more)
         {
-            if (saves == null)
-                throw new ArgumentNullException(nameof(saves));
             if (!Stopping)
                 return Task.CompletedTask;
             var pending = new List<Task>();
-            foreach (var one in saves)
+            if (first != null)
+                pending.Add(first.Pending);
+            foreach (var one in more ?? Array.Empty<Saves>())
             {
                 if (one != null)
                     pending.Add(one.Pending);
@@ -1224,7 +1225,7 @@ namespace Ruya
         internal struct ruya_lifecycle
         {
             public int stopping, ms_left, background;
-            public uint resumed;
+            public uint resumes;
             public long paused_ms;
             public FortyBytes reserved;
         }

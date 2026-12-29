@@ -65,11 +65,11 @@ static void on_interrupt(int sig)
 /* Looks for news from the console, once per pass of every loop. 1: go on; 0: we are to stop. */
 static int goes_on(void)
 {
-    const uint32_t resumed = g_life.resumed;
+    const uint32_t resumes = g_life.resumes;
     if (ruya_lifecycle_update(&g_life) > 0) {
         if (g_life.stopping)
             printf("Stopping: saving, %d ms left\n", g_life.ms_left);
-        else if (g_life.resumed != resumed)
+        else if (g_life.resumes != resumes)
             printf("Resume: back after %lld ms\n", (long long)g_life.paused_ms);
         else if (g_life.background)
             printf("Background: kept running behind Home\n");
@@ -570,7 +570,10 @@ int main(int argc, char **argv)
         return 1;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
-    ruya_lifecycle_catch_sigterm(); /* before SDL_Init, which else takes SIGTERM for itself */
+    /* A SIGTERM counts as the same stop. It comes alone when the console may not tell us, and when a loop of ours did not
+     * look for 5 seconds. Before SDL_Init, which else takes SIGTERM for itself. */
+    if ((i = ruya_lifecycle_catch_sigterm()) < 0)
+        printf("a SIGTERM will not be told: %s\n", strerror(-i));
     signal(SIGINT, on_interrupt);
 
     if (!app.headless) {

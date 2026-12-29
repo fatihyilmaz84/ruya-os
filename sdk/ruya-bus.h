@@ -117,6 +117,18 @@ typedef struct ruya_bus_timer {
 void ruya_bus_later(ruya_bus_timer *timer, int64_t ms, void (*fn)(void *arg), void *arg);
 void ruya_bus_never(ruya_bus_timer *timer);
 
+/* Asking again after an error, all zero at first: a second later, then twice as long each time, at most 30 s. An answer
+ * that says that there is no console for this program (-ENOSYS, -EPERM) ends it, until another service comes (`left`,
+ * `came`); but not after a call that worked: then the service is only not ready yet. */
+typedef struct ruya_bus_retry {
+    int worked;
+    int64_t ms;
+} ruya_bus_retry;
+void ruya_bus_worked(ruya_bus_retry *retry);
+void ruya_bus_retry_soon(ruya_bus_retry *retry); /* another service: from a second again */
+/* After the error `err`: fn(NULL) on `timer`, and 1. Or nothing on `timer`, and 0: it is over. */
+int ruya_bus_retry_later(ruya_bus_retry *retry, int err, ruya_bus_timer *timer, void (*fn)(void *arg));
+
 /* The signals of one interface, from the console's service and nobody else. Joining twice is fine.
  * left: the service went away or restarted, and has forgotten everything: drop or ask again what is on its way. A
  *   call still sent after it is answered with -EIO.

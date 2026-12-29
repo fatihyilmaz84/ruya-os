@@ -34,6 +34,8 @@
 #define MAX_CONNECTS 3
 #define CONNECT_PAUSE_MS 250
 #define BEGIN_PAUSE_MS 1000 /* before the thread is started again, when it could not start */
+#define FIRST_RETRY_MS 1000 /* ruya_bus_retry_later */
+#define LAST_RETRY_MS 30000
 #define MAX_LOSSES 2 /* a call whose answer was lost with the connection is sent again so often */
 /* The console takes 10 calls at once from a game, then 2 a second, and SaveDone is one of them. So this
  * library takes less: 6 at once, then one every 700 ms. What is left is for an urgent call, which SaveDone is. */
@@ -708,6 +710,30 @@ void ruya_bus_later(ruya_bus_timer *timer, int64_t ms, void (*fn)(void *arg), vo
     timer->on = 1;
     timer->next = timers;
     timers = timer;
+}
+
+void ruya_bus_retry_soon(ruya_bus_retry *retry)
+{
+    retry->ms = 0;
+}
+
+void ruya_bus_worked(ruya_bus_retry *retry)
+{
+    retry->worked = 1;
+    ruya_bus_retry_soon(retry);
+}
+
+int ruya_bus_retry_later(ruya_bus_retry *retry, int err, ruya_bus_timer *timer, void (*fn)(void *arg))
+{
+    if ((err == -ENOSYS || err == -EPERM) && !retry->worked) {
+        ruya_bus_never(timer);
+        return 0;
+    }
+    retry->ms = retry->ms ? retry->ms * 2 : FIRST_RETRY_MS;
+    if (retry->ms > LAST_RETRY_MS)
+        retry->ms = LAST_RETRY_MS;
+    ruya_bus_later(timer, retry->ms, fn, NULL);
+    return 1;
 }
 
 static void run_steps(void)

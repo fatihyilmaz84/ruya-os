@@ -731,8 +731,8 @@ static class Program
             Check(!life.Update());
         AppDomain.CurrentDomain.FirstChanceException -= count;
         Is(thrown, 1);
-        Check(!life.Stopping && !life.Background && life.Resumed == 0 && life.MsLeft == 0 && life.PausedMs == 0);
-        Check(life.Saved().IsCompleted);
+        Check(!life.Stopping && !life.Background && life.Resumes == 0 && life.MsLeft == 0 && life.PausedMs == 0);
+        Check(life.Saved(null).IsCompleted);
         Is(Lifecycle.CatchSigterm(), RuyaResult.NotOnRuyaOS);
     }
 
@@ -769,9 +769,9 @@ static class Program
         var life = new Lifecycle();
         Until(life, () => Fire("background", "0") == "ok"); // once the library has registered
         Until(life, () => life.Background);
-        Is(life.Resumed, 0u);
+        Is(life.Resumes, 0u);
         Is(Fire("resume", "7000"), "ok");
-        Until(life, () => life.Resumed == 1);
+        Until(life, () => life.Resumes == 1);
         Check(!life.Background && !life.Stopping);
         Is(life.PausedMs, 7000L);
 
@@ -786,7 +786,10 @@ static class Program
 
         Is(Saves.Open("one", out var one), RuyaResult.Ok);
         Is(Saves.Open("two", out var two), RuyaResult.Ok);
-        Throws<ArgumentNullException>(() => life.Saved(null));
+        // A call with no Saves at all would answer while a write runs: it must not compile. Saved(null) is said on purpose.
+        foreach (var saidSaved in typeof(Lifecycle).GetMethods().Where(m => m.Name == "Saved"))
+            Check(saidSaved.GetParameters().Length > 0 && !saidSaved.GetParameters()[0].IsDefined(typeof(ParamArrayAttribute)));
+        Check(life.Saved(null, null).IsCompleted);
         Check(life.Saved(one, two).IsCompleted); // without a stop it does nothing, also not for the next one
 
         // The console hears "saved" when the writes of both have ended, though one of them failed.
@@ -810,6 +813,7 @@ static class Program
         Check(last.IsCompleted);
         Is(last.Result, RuyaResult.Ok);
         Check(saved.Wait(10000));
+        Check(life.Saved(null).Wait(10000) && life.Saved(one, null).Wait(10000)); // a game without a Saves
         Check(!life.Update() && life.Stopping);
 
         // The guide's example, on the same stop.

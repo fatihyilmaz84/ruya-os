@@ -20,8 +20,9 @@ public class Example
     readonly Lifecycle life = new Lifecycle();
     Task saved; // the last save is under way, or done
 
-    // Once, first of all: without it a SIGTERM ends a .NET program at once.
-    public void Start() => Lifecycle.CatchSigterm();
+    // Once, first of all: without it a SIGTERM ends a .NET program at once. Look at the answer when you test on
+    // the console: only after Ok does a SIGTERM count as Stopping.
+    public RuyaResult Start() => Lifecycle.CatchSigterm();
 
     public byte[] Load()
     {
@@ -109,7 +110,7 @@ public class Example
         life.Update();
         if (life.Stopping && saved == null)
         {
-            Save(data);
+            Save(data); // it writes nothing when your save was not loaded: that would replace it
             saved = life.Saved(saves); // it waits for the write, not your thread
         }
         return saved != null && saved.IsCompleted;

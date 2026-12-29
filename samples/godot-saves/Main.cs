@@ -16,14 +16,16 @@ public partial class Main : Control
     int count;
     bool maySave; // only after the save was read, or when there is none
     bool saving;
-    int asked; // the count in the last write asked for
+    int written; // the count that is on the disk
     readonly Lifecycle life = new Lifecycle();
     Task leaving; // the console closes us, and the last writes are under way or done
 
     public override void _Ready()
     {
         // Close app also sends a SIGTERM, which would end the game at once, with no _ExitTree.
-        Lifecycle.CatchSigterm();
+        var signal = Lifecycle.CatchSigterm();
+        if (signal != RuyaResult.Ok)
+            GD.Print($"A SIGTERM will not be told: {signal}"); // NotOnRuyaOS without libruya.so
         ProcessMode = ProcessModeEnum.Always; // _Process also while a game has paused its tree
         label = GetNode<Label>("Label");
         var result = Saves.Open(null, out saves);
@@ -37,7 +39,7 @@ public partial class Main : Control
         }
         // NotFound from Open means no data folder: saves is null then.
         maySave = saves != null && (result == RuyaResult.Ok || result == RuyaResult.NotFound);
-        asked = count;
+        written = count;
         ListSlots();
         FindSeats();
         Input.JoyConnectionChanged += PadsChanged;
@@ -51,11 +53,9 @@ public partial class Main : Control
         life.Update();
         if (life.Stopping && leaving == null)
         {
-            if (maySave && asked != count)
-            {
-                asked = count;
-                _ = saves.WriteAsync(Slot(), BitConverter.GetBytes(asked)); // the presses made during the last write
-            }
+            // The presses made during the last write, or after one that failed. Not when the save was not loaded.
+            if (maySave && written != count)
+                _ = saves.WriteAsync(Slot(), BitConverter.GetBytes(count));
             leaving = life.Saved(saves); // it waits for the writes, no frame does
         }
         if (leaving != null && leaving.IsCompleted)
@@ -75,10 +75,12 @@ public partial class Main : Control
             return; // the loop below writes this press too
         saving = true;
         var result = RuyaResult.Ok;
-        while (result == RuyaResult.Ok && asked != count) // one write at a time
+        while (result == RuyaResult.Ok && written != count && leaving == null) // one write at a time
         {
-            asked = count;
+            int asked = count;
             result = await saves.WriteAsync(Slot(), BitConverter.GetBytes(asked)); // no frame waits for the disk
+            if (result == RuyaResult.Ok)
+                written = asked;
             if (!GodotObject.IsInstanceValid(this) || !IsInsideTree())
                 return;
         }
@@ -119,7 +121,7 @@ public partial class Main : Control
     public override void _ExitTree()
     {
         Input.JoyConnectionChanged -= PadsChanged;
-        if (maySave && asked != count)
+        if (leaving == null && maySave && written != count)
             saves.Write(Slot(), BitConverter.GetBytes(count));
         saves?.Dispose();
         GD.Print($"Closed at {count} presses");

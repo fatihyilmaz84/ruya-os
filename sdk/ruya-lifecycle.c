@@ -22,8 +22,6 @@
 #define LONGEST_MS 60000    /* the most the contract allows for a Stopping */
 #define COUNT_MS 100        /* how often ms_left is counted down */
 #define TELL_MS 1000        /* the longest ruya_lifecycle_saved waits */
-#define FIRST_RETRY_MS 1000 /* after an error; then twice as long each time */
-#define LAST_RETRY_MS 30000
 
 static atomic_int sigterm; /* it came */
 
@@ -37,8 +35,7 @@ static enum { NOBODY_WAITS, CONSOLE_WAITS, ANSWERING } save_wait; /* since a Sto
 /* The thread's own. */
 static ruya_bus_call registering, answering;
 static ruya_bus_timer retry, count;
-static int registered; /* it worked once */
-static int64_t retry_ms = FIRST_RETRY_MS;
+static ruya_bus_retry again;
 static int64_t stop_at; /* on ruya_bus_ran's clock */
 
 /* ---- The end of the game. */
@@ -125,15 +122,10 @@ static void ask(void *unused)
 static void on_registered(void *unused, int err, sd_bus_message *m)
 {
     (void)unused, (void)m;
-    if (err == 0) {
-        registered = 1;
-        retry_ms = FIRST_RETRY_MS;
-    } else if ((err == -ENOSYS || err == -EPERM) && !registered) {
-        /* No console for this program, until another service comes: on_left, on_came. */
-    } else { /* also not-allowed: the player can turn it on, or another player is signed in for now */
-        ruya_bus_later(&retry, retry_ms, ask, NULL);
-        retry_ms = retry_ms * 2 < LAST_RETRY_MS ? retry_ms * 2 : LAST_RETRY_MS;
-    }
+    if (err == 0)
+        ruya_bus_worked(&again);
+    else /* also not-allowed: the player can turn it on, or another player is signed in for now */
+        ruya_bus_retry_later(&again, err, &retry, ask);
 }
 
 /* ---- What the bus tells us. */
@@ -147,7 +139,7 @@ static void on_signal(const char *member, sd_bus_message *m)
     } else if (strcmp(member, "Resume") == 0 && ruya_sd.message_read(m, "t", &frozen_ms) > 0) {
         ruya_bus_lock();
         shown.background = 0;
-        shown.resumed++;
+        shown.resumes++;
         shown.paused_ms = frozen_ms < INT64_MAX ? (int64_t)frozen_ms : INT64_MAX;
         ruya_bus_unlock();
     } else if (strcmp(member, "Background") == 0) {
@@ -172,7 +164,7 @@ static void on_left(void)
     not_in_background();
     ruya_bus_drop(&answering);
     on_answered(NULL, 0, NULL);
-    retry_ms = FIRST_RETRY_MS;
+    ruya_bus_retry_soon(&again);
     ask(NULL);
 }
 
@@ -221,7 +213,7 @@ int ruya_lifecycle_update(ruya_lifecycle *lifecycle)
     count_now = shown.stopping && !counting;
     counting |= count_now;
     news = lifecycle->stopping != shown.stopping || lifecycle->background != shown.background ||
-           lifecycle->resumed != shown.resumed;
+           lifecycle->resumes != shown.resumes;
     *lifecycle = shown;
     told |= shown.stopping;
     ruya_bus_unlock();
@@ -262,9 +254,13 @@ void ruya_lifecycle_sigterm(void)
     atomic_store(&sigterm, 1);
 }
 
-static void on_sigterm(int unused)
+static void on_sigterm(int number)
 {
-    (void)unused;
+    if (ruya_bus_forked()) { /* a child that the game forked: nobody there looks at the flag, so it ends as ever */
+        signal(number, SIG_DFL);
+        raise(number); /* it is blocked in here, and comes when this returns */
+        return;
+    }
     ruya_lifecycle_sigterm();
 }
 

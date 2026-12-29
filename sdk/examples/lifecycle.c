@@ -46,17 +46,21 @@ int main(void)
     int quit = 0;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
-    ruya_lifecycle_catch_sigterm(); /* before SDL_Init */
+    /* Two ways to hear of a stop, and both end at `life.stopping`. The console says it first, to a game that has the
+     * permission. The SIGTERM comes after it, and alone on a PC, or without the permission. A game that did not look
+     * for 5 seconds must live through it to save at all. Call it before SDL_Init, which takes the signal too. */
+    if (ruya_lifecycle_catch_sigterm() < 0)
+        printf("example: a SIGTERM will not be told\n");
     load_game();
     while (!quit) { /* your game's frames */
         if (ruya_lifecycle_update(&life) > 0) {
             if (life.stopping) {
                 printf("example: %d ms to save\n", life.ms_left);
-                save_game();
+                save_game(); /* it writes nothing if the save could not be loaded */
                 ruya_lifecycle_saved(); /* after the last write: the console stops waiting */
                 quit = 1;
-            } else if (life.resumed != seen) {
-                seen = life.resumed;
+            } else if (life.resumes != seen) {
+                seen = life.resumes;
                 printf("example: back after %d ms: open the pause menu\n", (int)life.paused_ms);
             }
         }

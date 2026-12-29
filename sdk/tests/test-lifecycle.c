@@ -21,7 +21,7 @@ static int frame(void)
 {
     const ruya_lifecycle before = life;
     const int r = ruya_lifecycle_update(&life);
-    CHECK(r == (life.stopping != before.stopping || life.background != before.background || life.resumed != before.resumed),
+    CHECK(r == (life.stopping != before.stopping || life.background != before.background || life.resumes != before.resumes),
           "update says %d", r);
     CHECK(life.ms_left >= 0 && (life.stopping || !life.ms_left) && life.stopping >= before.stopping, "stopping %d, %d ms left",
           life.stopping, life.ms_left);
@@ -87,11 +87,11 @@ static void back_from_a_pause(void)
     quiet(300, "nothing happened");
     door->frozen_ms = 5000000000;
     tell(&door->do_resume);
-    FRAMES_UNTIL(life.resumed == 1);
+    FRAMES_UNTIL(life.resumes == 1);
     CHECK(life.paused_ms == 5000000000 && !life.background && !life.stopping, "%lld ms", (long long)life.paused_ms);
     door->frozen_ms = 5000000000; /* as long again: still another pause */
     tell(&door->do_resume);
-    FRAMES_UNTIL(life.resumed == 2);
+    FRAMES_UNTIL(life.resumes == 2);
     CHECK(ruya_lifecycle_update(&late) == 1 && memcmp(&late, &life, sizeof late) == 0, "a second struct");
     CHECK(REGISTERS == 1, "registered %d times", REGISTERS);
 }
@@ -101,10 +101,10 @@ static void behind_home(void)
     playing();
     tell(&door->do_background);
     FRAMES_UNTIL(life.background);
-    CHECK(!life.resumed, "resumed");
+    CHECK(!life.resumes, "it came back");
     door->frozen_ms = 700;
     tell(&door->do_resume);
-    FRAMES_UNTIL(life.resumed == 1);
+    FRAMES_UNTIL(life.resumes == 1);
     CHECK(!life.background && life.paused_ms == 700, "background %d, %lld ms", life.background, (long long)life.paused_ms);
 }
 
@@ -116,7 +116,7 @@ static void behind_home_at_a_restart(void)
     FRAMES_UNTIL(life.background);
     restart(200);
     FRAMES_UNTIL(!life.background && REGISTERS == 2);
-    CHECK(!life.resumed, "resumed");
+    CHECK(!life.resumes, "it came back");
     tell(&door->do_background); /* the new one is heard */
     FRAMES_UNTIL(life.background);
     shutdown(bus_fd, SHUT_RDWR);
@@ -312,6 +312,17 @@ static void not_allowed_then_allowed(void)
     FRAMES_UNTIL(life.stopping);
 }
 
+/* Another service may say something else, so it is asked at the first pace again. */
+static void not_allowed_at_a_restart(void)
+{
+    const int64_t *at = door->on[REGISTER].at;
+    says(REGISTER, "not-allowed", -1);
+    FRAMES_UNTIL(REGISTERS == 3); /* the next one is 4 s away */
+    restart(0);
+    FRAMES_UNTIL(REGISTERS == 5);
+    CHECK(at[4] - at[3] > 900 && at[4] - at[3] < 1900, "asked again after %d ms", (int)(at[4] - at[3]));
+}
+
 /* The longest pause between two asks is 30 s: 1, 2, 4, 8, 16, 30, 30... */
 static void never_allowed(void)
 {
@@ -320,7 +331,7 @@ static void never_allowed(void)
     FRAMES_UNTIL(ahead_ms > 200000);
     fast = 0;
     CHECK(REGISTERS >= 9 && REGISTERS <= 12, "asked %d times", REGISTERS);
-    CHECK(!life.stopping && !life.resumed && !life.background, "something happened");
+    CHECK(!life.stopping && !life.resumes && !life.background, "something happened");
 }
 
 static void it_is_over(const char *what, int calls)
@@ -498,7 +509,7 @@ static void *a_game_thread(void *unused)
     ruya_lifecycle own = {0};
     while (!own.stopping) {
         const int r = ruya_lifecycle_update(&own);
-        CHECK(r >= 0 && own.paused_ms == (int64_t)own.resumed * 100, "%u pauses, %lld ms", own.resumed, (long long)own.paused_ms);
+        CHECK(r >= 0 && own.paused_ms == (int64_t)own.resumes * 100, "%u pauses, %lld ms", own.resumes, (long long)own.paused_ms);
         usleep(100);
     }
     CHECK(own.ms_left > 0, "stopping without a time");
@@ -520,7 +531,7 @@ static void threads(void)
     for (int i = 0; i < 4; i++)
         pthread_join(thread[i], NULL);
     frame();
-    CHECK(life.resumed == 20 && DONES == 1, "%u pauses, %d SaveDones", life.resumed, DONES);
+    CHECK(life.resumes == 20 && DONES == 1, "%u pauses, %d SaveDones", life.resumes, DONES);
 }
 
 static void in_a_child(void)
@@ -542,7 +553,7 @@ static void in_a_child(void)
 
 static const struct test tests[] = {
     TEST(without_libsystemd), {"without_the_service", without_the_service, 0}, TEST(no_permission), TEST(not_an_app),
-    TEST(no_interface), TEST(not_allowed_then_allowed), TEST(never_allowed), TEST(back_from_a_pause), TEST(behind_home),
+    TEST(no_interface), TEST(not_allowed_then_allowed), TEST(not_allowed_at_a_restart), TEST(never_allowed), TEST(back_from_a_pause), TEST(behind_home),
     TEST(behind_home_at_a_restart), TEST(a_stranger), TEST(saved_in_time), TEST(saved_late), TEST(saved_too_early),
     TEST(stopped_twice), TEST(frozen_while_it_saves), TEST(no_answer_to_saved), TEST(refused_to_save), TEST(saved_past_the_pace),
     TEST(a_restart_before_saved), TEST(a_restart_during_saved), TEST(a_lost_connection), TEST(a_restart_without_the_interface),

@@ -49,8 +49,9 @@ public class Example
     readonly Lifecycle life = new Lifecycle();
     Task saved; // the last save is under way, or done
 
-    // Once, first of all: without it a SIGTERM ends a .NET program at once.
-    public void Start() => Lifecycle.CatchSigterm();
+    // Once, first of all: without it a SIGTERM ends a .NET program at once. Look at the answer when you test on
+    // the console: only after Ok does a SIGTERM count as Stopping.
+    public RuyaResult Start() => Lifecycle.CatchSigterm();
 
     public byte[] Load()
     {
@@ -138,7 +139,7 @@ public class Example
         life.Update();
         if (life.Stopping && saved == null)
         {
-            Save(data);
+            Save(data); // it writes nothing when your save was not loaded: that would replace it
             saved = life.Saved(saves); // it waits for the write, not your thread
         }
         return saved != null && saved.IsCompleted;
@@ -158,7 +159,7 @@ public class Example
 - **Start a new game by itself only after `NotFound`.** After another error there may be a save you did not load.
 - **Save with `saves.WriteAsync`** and look at its result: `Write` makes your thread wait for the disk. The writes and removes of one `Saves` go one after another in the order you make them, and `Read`, `List` and `Dispose` wait for them. So keep one `Saves`, and **dispose it before your program ends**: a write still under way is lost otherwise.
 - **The queue has a cost:** each `WriteAsync` keeps a copy of the data until it is written, without a limit, and `Dispose` waits for all of them. Start no new save of a slot while its last one runs: keep the newest data and write that afterwards.
-- **When the player closes your game** ([the chapter](fullscreen-and-lifecycle.md#quick-start-save-when-you-are-closed)): keep one `Lifecycle` and call `Update` once per frame, also while you load. On `Stopping` ask for your last write, call `Saved` with every `Saves` you use, and quit when its task has ended, as `MustQuit` above does; in Godot that is `GetTree().Quit()` in `_Process` ([`Main.cs` of the sample](../../samples/godot-saves/Main.cs)). `Saved` waits for the writes, not your thread, and only then tells the console to go on. You have 5 seconds; then the player is offered Force quit. Still save when something important happens: a crash, Force quit and a power cut give no notice.
+- **When the player closes your game** ([the chapter](fullscreen-and-lifecycle.md#quick-start-save-when-you-are-closed)): keep one `Lifecycle` and call `Update` once per frame, also while you load. On `Stopping` ask for your last write, call `Saved` with every `Saves` you use, and quit when its task has ended, as `MustQuit` above does; in Godot that is `GetTree().Quit()` in `_Process` ([`Main.cs` of the sample](../../samples/godot-saves/Main.cs)). `Saved` waits for the writes, not your thread, and only then tells the console to go on. You have 5 seconds; then the player is offered Force quit. **Stopped before your save was loaded? Write nothing:** call `Saved` and quit, or a new game's data replaces the player's save (`Save` above looks at `loaded`). Pass `null` to `Saved` when you write only files of your own, and have them on the disk before. Still save when something important happens: a crash, Force quit and a power cut give no notice.
 - **Call `Lifecycle.CatchSigterm()` once, at the start.** The console also sends a `SIGTERM`, and a .NET program that does not take it ends at once, without `Dispose`. After the call it counts as `Stopping`, and your game must quit by itself. In Unity it may answer `Busy` (the engine has the signal already); that is not verified, and `Stopping` from the console arrives all the same.
 - **The console tells only a game that asks:** a `.play` with [`permissions.platform: ["lifecycle"]`](play-packages.md#asking-to-be-told-when-you-are-paused-or-closed), a Flatpak with `--system-talk-name=org.ruyaos.Platform1`. Without it only the `SIGTERM` comes.
 - **In Godot, do not leave a save for the way out.** Close app also ends the sandbox's D-Bus proxy (console image 0.0.137), and Godot's D-Bus library then ends your game at once, before `_ExitTree` has finished. A game that saved only there lost its last presses in 3 of 3 tries; the sample, which saves on each press, kept them in every try. So write when something changes.
@@ -189,7 +190,7 @@ What the example does not show (each returns a `RuyaResult` unless said otherwis
 | `ruya_roms_member_name`, `_read` | `rom.MemberName(member)` (a string or null), `rom.Read(member, max, out data)` | at most 128 members; `TooBig` above `max` |
 | `ruya_roms_fd` | none | use `Path` or `Read` |
 | `ruya_players_update` | `players.Update()` (a `bool`), then `players.All` and `players.Source` | 1 to 4 players, by slot, with gaps; true when something changed; `Id` and `Avatar` are planned and empty |
-| `ruya_lifecycle_update` | `life.Resumed`, `PausedMs`, `Background`, `MsLeft` | open your pause menu when `Resumed` is another number than the last time; there is no notice before a pause |
+| `ruya_lifecycle_update` | `life.Resumes`, `PausedMs`, `Background`, `MsLeft` | open your pause menu when `Resumes` is another number than the last time; there is no notice before a pause |
 | `ruya_input_seat` | `Pads.Seat(path)` (an `int`) | 1 to 4, or 0: not known; once for each controller, when it connects, not every frame ([Controller input](controller-input.md)) |
 
 ## Nothing happens
