@@ -124,5 +124,6 @@ mkdir "$scratch/context"
 . "$root/scripts/lib-podman-image.sh"
 podman_image ruya-sdk-test "$cfile" "$scratch/context" "$scratch/image.log" || { tail -8 "$scratch/image.log"; echo "the image build failed"; exit 14; }
 [ "$image" = built ] && echo "image built: $imgtag"
-# The limit inside the container ends it also when the run that started it is gone.
-podman run --rm --network=none -v "$root":/src:ro -v "$RUYA_SDK_PLAN":/plan:ro "$imgtag" timeout -k 10 900 bash /src/scripts/revert-check-sdk.sh inner /src /plan
+# podman's limit ends the container also when the run that started it is gone. Not `timeout` as the container's first
+# process: as PID 1 it ends 125 at once and says nothing (coreutils 9.10).
+podman run --rm --network=none --timeout=900 --tmpfs /tmp:rw,exec -v "$root":/src:ro -v "$RUYA_SDK_PLAN":/plan:ro "$imgtag" bash /src/scripts/revert-check-sdk.sh inner /src /plan
