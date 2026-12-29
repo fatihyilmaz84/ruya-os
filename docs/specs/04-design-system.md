@@ -1262,7 +1262,9 @@ Drives that are not connected stand after the connected drives in use, before th
 **Cards.** `DialogCard`, 1020 wide at most, radius L, padding 48 and 60. In order: title (Title), the facts (Body, `text`), what
 happens (Body, `textDim`), "Asked by <app>." (Caption, only for an app's request), buttons 76 high, at least 300 wide.
 Cancel is first and has the focus; B is Cancel. One component, `GameDriveCard.qml` (a `RomDoorDialog`), for all of them;
-over an app through `ManageDrive.qml`, the last three rows through `DriveLeaveCard.qml`, which shows what `GameDriveAway.qml` asks. A drive without games says "Nothing on the drive changes." and no number.
+over an app through `ManageDrive.qml`, the last three rows through `DriveLeaveCard.qml`, which shows what `GameDriveAway.qml` asks. A drive without games says "Nothing on the drive changes." and no number. What was approved on the card was one
+person's: in Settings it closes when the signed-in person or their role changes, a refused "Try again" included
+(RUY-2495; an app's request ends with its host, and the question about a drive that leaves approves nothing).
 
 | Card | Second button | Kind |
 |---|---|---|

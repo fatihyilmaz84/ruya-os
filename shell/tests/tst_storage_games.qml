@@ -729,6 +729,37 @@ Item {
             compare(toasts().some(t => t.startsWith("Ruya Stick not")), data.told === true, toasts().join())
         }
 
+        // RUY-2495: the admin's word on the card was one person's. A refused add keeps it for Try again, never for the next one.
+        function test_an_approval_ends_with_its_person_data() {
+            return [{ tag: "typed, then a guest", who: "standard", next: () => Profiles.switchTo("p3", "") },
+                    { tag: "an admin's own, then a guest", who: "admin", next: () => Profiles.switchTo("p3", "") },
+                    { tag: "the role is lost", who: "admin", next: () => Profiles.mockSetRole("p1", "standard") }]
+        }
+        function test_an_approval_ends_with_its_person(data) {
+            plug("free")
+            start(data.who)
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockFault("failed")                    // an answer that offers Try again
+            press("gameDriveGo")
+            if (data.who !== "admin")
+                enterPin("1234")
+            cardOpen("refused")
+            const sent = calls("addLocation")
+            const person = Profiles.person
+            data.next()
+            tryVerify(() => Profiles.person !== person)
+            tryVerify(() => !card().shown && !card().opened, 2000, "the card is over")
+            GameData.mockFault("")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            wait(20)
+            compare(calls("addLocation"), sent, "nothing goes out")
+            if (data.tag === "the role is lost")
+                Profiles.mockSetRole("p1", "admin")
+        }
+
         // ---- a drive that goes and comes ----
         function test_rows_change_in_place_when_the_drive_goes_and_comes() {
             plug("added", { entries: 214, bytes: 18400000000 })
