@@ -3,17 +3,14 @@ import QtQuick
 import RuyaShell
 
 // Settings -> Manage profiles (T-315, admins only): who exists, a page for each other profile with
-// Rename / Delete (RUY-715), Add profile. Everything goes through org.ruyaos.Profiles1
-// (Profiles.createProfile / updateProfile / deleteProfile). Your own name and PIN are in
+// Rename / Delete (RUY-715), Add profile. Everything goes through org.ruyaos.Profiles1. Your own name and PIN are in
 // MyProfilePane.qml; the shared parts (PIN pad, rename/delete flow, focus return) in ProfilePaneBase.qml.
 //
 // Accept on another profile's row (a page row) opens its page, ManagedProfilePage (profileRequested);
 // Back there returns to this row. Accept on your own row opens nothing: it says it is under My profile.
 // A profile deleted on its page is gone from the list: the focus goes to the row at its place.
 //
-// Adding: "Add profile" opens an inline form (name via the on-screen keyboard, role, PIN
-// yes/no); "Create profile" then collects the new PIN twice (standard profiles with a PIN),
-// the admin's own PIN, and calls createProfile. See ProfileAddFlow.qml.
+// Adding: "Add profile" opens a popup, ProfileAddSheet.qml (04 §5.15).
 //
 // Where later work lands: a profile's role (T-211) and parental controls (T-212) are set with
 // further rows on the profile's page, beside Rename / Delete.
@@ -22,12 +19,7 @@ ProfilePaneBase {
 
     fallbackRow: addRow
 
-    property bool adding: false
-    property string newName: ""
-    property string newRole: "standard"
-    property bool newUsePin: false
-
-    // A new result is brought into view with the focused row (it sits above the Add form).
+    // A new result is brought into view with the focused row.
     onMessageChanged: Qt.callLater(ensureFocusedVisible)
 
     // A profile row was accepted: the Settings page opens that profile's page (ManagedProfilePage).
@@ -38,13 +30,9 @@ ProfilePaneBase {
     property string openedId: ""
     property string openedName: ""
     property int openedIndex: 0
-    // The profile's page is open over Settings (until this pane has the focus again).
-    property bool covered: false
-    onActiveFocusChanged: if (activeFocus) covered = false
 
     function openProfile(profile) {
         report("", false)
-        covered = true
         openedId = profile.id
         openedName = profile.name
         openedIndex = Profiles.profiles.findIndex(p => p.id === profile.id)
@@ -72,11 +60,6 @@ ProfilePaneBase {
         if (at >= 0) {
             openedIndex = at
             openedName = list[at].name
-            // The list is rebuilt on every change (a rename): the page below keeps its focus on the
-            // new row of the profile, not on one that is gone.
-            const row = covered ? rowFor(openedId) : null
-            if (row)
-                row.focus = true
             return
         }
         const next = list[Math.min(openedIndex, list.length - 1)]
@@ -89,86 +72,66 @@ ProfilePaneBase {
 
     Connections {
         target: Profiles
-        function onProfilesChanged() { Qt.callLater(pane.runPendingFocus) }
-    }
-
-    function startCreate() {
-        if (newName.trim().length === 0) {
-            Sfx.back()
-            report(qsTr("Enter a name first."), true)
-            return
+        function onProfilesChanged() {
+            pane.syncRows()
+            Qt.callLater(pane.runPendingFocus)
         }
-        report("", false)
-        beginModal()
-        addFlow.start(Profiles.activeProfile, newName.trim(), newRole, newUsePin)
     }
 
-    // The keyboard for the new profile's name, built when it first opens (T-349).
+    // Ids only: a row keeps its focus when the list is told again (over D-Bus after every rename and Add profile).
+    IdModel { id: profileIds }
+    function syncRows() {
+        profileIds.sync(Profiles.profiles.map(p => p.id))
+        reflow()
+    }
+    Component.onCompleted: {
+        syncRows()
+        const first = settingRows()[0]
+        if (first)
+            first.focus = true
+    }
+
+    // Built when it first opens (T-349), then kept: it holds what was typed until Settings closes.
     Loader {
-        id: nameEntrySlot
+        id: addSlot
         parent: pane.overlay
         width: parent ? parent.width : 0
         height: parent ? parent.height : 0
         active: false
         sourceComponent: Component {
-            TextEntry {
-                objectName: "profileNameEntry"
+            ProfileAddSheet {
+                objectName: "profileAddSheet"
                 u: pane.u
-                onAccepted: text => {
-                    pane.newName = text
-                    pane.report("", false)
-                }
             }
         }
     }
-    readonly property TextEntry nameEntry: nameEntrySlot.item as TextEntry
-
-    ProfileAddFlow {
-        id: addFlow
-        pad: pane.pad
-        onFinished: (status, id, attemptsLeft, retryAfterSecs) => {
-            if (status === "ok") {
-                const created = pane.newName.trim()
-                pane.newName = ""
-                pane.newRole = "standard"
-                pane.newUsePin = false
-                pane.adding = false
-                pane.report(qsTr("Profile “%1” created.").arg(created), false)
-                Notifications.showNamed(NamedToasts.profileCreated, created, "success")
-                pane.takeFocus(addRow)
-                pane.ensureFocusedVisible()
-            } else {
-                Sfx.back()
-                pane.report(pane.describe(status, attemptsLeft, retryAfterSecs, addFlow.name), true)
-            }
-        }
-    }
+    readonly property ProfileAddSheet addSheet: addSlot.item as ProfileAddSheet
 
     // The profiles that exist.
     Repeater {
-        model: Profiles.profiles
+        model: profileIds
 
         SettingRow {
             id: profileRow
-            required property var modelData
-            objectName: "profileRow_" + modelData.id
+            required property string itemId
+            readonly property var person: Profiles.profiles.find(p => p.id === itemId) ?? ({ name: "", role: "", hasPin: false, tint: "transparent" })
+            readonly property bool own: itemId === Profiles.activeProfile
+            objectName: "profileRow_" + itemId
             // Another profile opens its page; your own is under My profile (so this row opens nothing).
-            kind: modelData.id === Profiles.activeProfile ? "item" : "page"
+            kind: own ? "item" : "page"
             u: pane.u
-            swatch: modelData.tint
-            label: modelData.name
+            swatch: person.tint
+            label: person.name
             onActivated: {
-                if (modelData.id === Profiles.activeProfile)
+                if (own)
                     pane.report(qsTr("Your own profile is under My profile."), false)
                 else
-                    pane.openProfile(modelData)
+                    pane.openProfile(person)
             }
-            value: pane.roleText(modelData.role)
-                   + (modelData.hasPin ? " · " + qsTr("PIN") : "")
-                   + (modelData.id === Profiles.activeProfile ? " · " + qsTr("You") : "")
+            value: pane.roleText(person.role) + (person.hasPin ? " · " + qsTr("PIN") : "") + (own ? " · " + qsTr("You") : "")
         }
     }
-    // The result of the last action sits right under the list, above the Add form, so it is seen with the form open (RUY-52).
+    // The result of the last action sits right under the list (RUY-52).
     Text {
         objectName: "profilesMessage"
         width: parent ? parent.width : 0
@@ -187,48 +150,10 @@ ProfilePaneBase {
         u: pane.u
         visible: pane.isAdmin
         label: qsTr("Add profile")
-        value: pane.adding ? qsTr("Close") : ""
         onActivated: {
-            pane.adding = !pane.adding
-            if (pane.adding)
-                nameRow.forceActiveFocus()
-            Qt.callLater(pane.ensureFocusedVisible)
+            pane.report("", false)
+            addSlot.active = true
+            pane.addSheet.open()
         }
-    }
-
-    SettingRow {
-        id: nameRow
-        objectName: "rowNewName"
-        kind: "page"
-        u: pane.u
-        visible: pane.isAdmin && pane.adding
-        label: qsTr("Name")
-        value: pane.newName.length > 0 ? pane.newName : qsTr("Not set")
-        onActivated: {
-            pane.beginModal()
-            nameEntrySlot.active = true
-            pane.nameEntry.open(qsTr("Profile name"), pane.newName, { maxLength: 32, layout: "text" })
-        }
-    }
-    // RUY-716: no role choice any more. Kept guests are gone (temporary guests come from "Who's
-    // playing?"), so a profile made here is Standard; admins come from first setup.
-    ToggleRow {
-        id: pinRow
-        objectName: "rowNewPin"
-        u: pane.u
-        visible: pane.isAdmin && pane.adding && pane.newRole === "standard"
-        label: qsTr("Protect with a PIN")
-        checked: pane.newUsePin
-        onToggled: checked => pane.newUsePin = checked
-    }
-    SettingRow {
-        id: createRow
-        objectName: "rowCreate"
-        kind: "action"
-        emphasis: "primary"
-        u: pane.u
-        visible: pane.isAdmin && pane.adding
-        label: qsTr("Create profile")
-        onActivated: pane.startCreate()
     }
 }

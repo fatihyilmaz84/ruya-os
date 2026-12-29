@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: CC0-1.0
 /*
- * Saves, ROMs and controller seats on RuyaOS from C#: Unity, Godot with C#, or any .NET program. Copy this one file into your
+ * Saves, ROMs, who is playing and controller seats on RuyaOS from C#: Unity, Godot with C#, or any .NET program. Copy this one file into your
  * project and ship libruya.so (make -C sdk) with your game; there is nothing else to install. It needs C# 9 and
  * .NET Standard 2.1. The guide is docs/developers/engines.md.
  *
- * Names for later parts: no public type Input or Player, which clash in Unity and in Godot (Pads, RuyaPlayer).
+ * No public type here is called Input or Player, which clash in Unity and in Godot (Pads, RuyaPlayer).
  *
- * It calls ruya-saves, ruya-roms and ruya-input (the headers in sdk/) and keeps their rules:
+ * It calls ruya-saves, ruya-roms, ruya-players and ruya-input (the headers in sdk/) and keeps their rules:
  *   - An expected outcome is a RuyaResult, never an exception. Test `== RuyaResult.Ok`. Exceptions are for a
  *     mistake in your program only: a null argument, a text with a NUL in it, use after Dispose.
  *   - Without libruya.so (your editor on Windows, a PC) every call answers NotOnRuyaOS and nothing throws.
- *     Nothing here logs.
+ *     Nothing here logs. RuyaPlayers and Pads have no result: they give one "Player 1" and seat 0.
  *   - A method that fails gives null for what it was to give.
  *
  * Experimental: names may change; your app carries it, RuyaOS does not provide it.
@@ -861,6 +861,118 @@ namespace Ruya
         }
     }
 
+    // ---- Who is playing (sdk/ruya-players.h).
+
+    /// <summary>Where the players come from. For a debug line: a game draws the players it got.</summary>
+    public enum PlayersSource
+    {
+        /// <summary>The console has not answered yet.</summary>
+        NotYet = 0,
+        /// <summary>The console said so. It stays, also while the console does not answer.</summary>
+        Console = 1,
+        /// <summary>No libruya.so, no console, or your manifest lacks the permission.</summary>
+        NoConsole = 2,
+    }
+
+    /// <summary>One player, as of the Update that gave it. Yours to keep: it never changes.</summary>
+    public sealed class RuyaPlayer
+    {
+        /// <summary>The seat, 1 to 4: "Player 2", in the player's language. Pad n belongs to slot n.</summary>
+        public int Slot { get; internal set; }
+        /// <summary>
+        /// This seat has no controller now. Show it; never keep slot 1 from playing because of it.
+        /// </summary>
+        public bool Away { get; internal set; }
+        /// <summary>0xRRGGBB. Two players can have the same one: always show the number too.</summary>
+        public uint Color { get; internal set; }
+        /// <summary>
+        /// Another number: another person may sit here now. Compare this, never Slot alone. It is no identity: it
+        /// counts within this run of your game, and somebody who comes back has another one too. Never 0 and never
+        /// given twice.
+        /// </summary>
+        public uint Person { get; internal set; }
+        /// <summary>Planned: true when this person shows you their name.</summary>
+        public bool Shared { get; internal set; }
+        /// <summary>While Shared is false "Player 2", in English: write your own words from Slot then.</summary>
+        public string Name { get; internal set; }
+        /// <summary>Planned, "" while Shared is false. No proof of who it is, never the only key to a save.</summary>
+        public string Id { get; internal set; }
+        /// <summary>Planned, "" while Shared is false: what you ask the console for their picture with.</summary>
+        public string Avatar { get; internal set; }
+    }
+
+    /// <summary>
+    /// Who is playing. Keep one for as long as your game runs, and call Update once per frame. There is always
+    /// somebody: until the console has answered, and without one, that is one "Player 1"; after an answer the last
+    /// players stay. Any thread may use one of its
+    /// own.
+    /// </summary>
+    public sealed class RuyaPlayers
+    {
+        public const int Max = 4;
+
+        readonly byte[] record = new byte[Marshal.SizeOf<Native.ruya_players>()]; // all zero at the start
+        bool absent;
+
+        public RuyaPlayers()
+        {
+            // As ruya-players.c has it, for a game without the library.
+            All = new[] { new RuyaPlayer { Slot = 1, Color = 0x3a5bd9, Person = 1, Name = "Player 1", Id = "", Avatar = "" } };
+        }
+
+        /// <summary>
+        /// 1 to 4 players, by slot. Slots can have gaps: with 1 and 3 they are All[0] and All[1]. An Update that
+        /// changes something puts a new array here and leaves the old one as it was.
+        /// </summary>
+        public RuyaPlayer[] All { get; private set; }
+
+        public PlayersSource Source { get; private set; }
+
+        /// <summary>
+        /// True when something changed; the first call always says so. It never waits, and makes no garbage while
+        /// nothing changes.
+        /// </summary>
+        public bool Update()
+        {
+            if (absent)
+                return false;
+            try
+            {
+                if (Native.ruya_players_update(record) <= 0)
+                    return false;
+            }
+            catch (Exception e) when (Native.IsAbsent(e))
+            {
+                absent = true; // an exception in every frame would be slow
+                Source = PlayersSource.NoConsole;
+                return true;
+            }
+            var now = Native.Players(record);
+            Source = (PlayersSource)now.source;
+            var player = new[] { now.player.first, now.player.second, now.player.third, now.player.fourth };
+            var all = new RuyaPlayer[now.count];
+            for (int i = 0; i < all.Length; i++)
+                all[i] = Copy(player[i]);
+            All = all;
+            return true;
+        }
+
+        static RuyaPlayer Copy(Native.ruya_player player)
+        {
+            return new RuyaPlayer
+            {
+                Slot = player.slot,
+                Away = player.away != 0,
+                Color = player.color,
+                Person = player.person,
+                Shared = player.shared != 0,
+                Name = Native.Text(player.name),
+                Id = Native.Text(player.id),
+                Avatar = Native.Text(player.avatar),
+            };
+        }
+    }
+
     // ---- Controllers (sdk/ruya-input.h).
 
     /// <summary>What your engine cannot know about a controller.</summary>
@@ -940,6 +1052,34 @@ namespace Ruya
             public IntPtr id, sha1, title, system, region;
             public uint header, members, discs;
             public int available, identified;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ruya_player
+        {
+            public int slot, away;
+            public uint color, person;
+            public int shared;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 68)] public byte[] name;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 36)] public byte[] id;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 68)] public byte[] avatar;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] reserved;
+        }
+
+        /// <summary>The C array of RuyaPlayers.Max: not every runtime marshals an array of structs that hold arrays.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct FourPlayers
+        {
+            public ruya_player first, second, third, fourth;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ruya_players
+        {
+            public uint revision;
+            public int source, count;
+            public FourPlayers player;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 20)] public byte[] reserved;
         }
 #pragma warning restore 0649
 
@@ -1074,6 +1214,26 @@ namespace Ruya
             return Encoding.UTF8.GetString(bytes);
         }
 
+        /// <summary>The text in a char array of a struct.</summary>
+        internal static string Text(byte[] text)
+        {
+            int end = Array.IndexOf(text, (byte)0);
+            return Encoding.UTF8.GetString(text, 0, end < 0 ? text.Length : end);
+        }
+
+        internal static ruya_players Players(byte[] record)
+        {
+            var pin = GCHandle.Alloc(record, GCHandleType.Pinned);
+            try
+            {
+                return Marshal.PtrToStructure<ruya_players>(pin.AddrOfPinnedObject());
+            }
+            finally
+            {
+                pin.Free();
+            }
+        }
+
         internal static T At<T>(IntPtr array, int index)
         {
             return Marshal.PtrToStructure<T>(IntPtr.Add(array, index * Marshal.SizeOf<T>()));
@@ -1181,6 +1341,10 @@ namespace Ruya
                                                   out UIntPtr len);
         [DllImport(LibraryName)]
         static extern void ruya_roms_close(IntPtr rom);
+
+        // A byte array is lent as it is: a call in every frame copies and allocates nothing.
+        [DllImport(LibraryName)]
+        internal static extern int ruya_players_update([In, Out] byte[] players);
 
         [DllImport(LibraryName)]
         internal static extern int ruya_input_seat(IntPtr path);

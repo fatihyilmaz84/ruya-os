@@ -520,7 +520,7 @@ The player reads it as "Is told when it is paused or closed", low risk: an unsig
 { "permissions": { "platform": ["lifecycle", "players"] } }
 ```
 
-Then call `org.ruyaos.Platform1.Players.GetPlayers` ([Who is playing](players.md)): the seats, whether one has lost its controller, and each player's colour. The player reads it as "Sees how many people play, and their colours", low risk.
+The short way is the library `ruya-players`, one call per frame ([its quick start](players.md#quick-start)); it calls `org.ruyaos.Platform1.Players.GetPlayers` for you. The answer: the seats, whether one has lost its controller, and each player's colour. The player reads it as "Sees how many people play, and their colours", low risk.
 
 **The word opens the door and tells the player why; it is not what allows the call.** The console answers `GetPlayers` for every game that has the door, whichever word, or `requires.rom`, opened it, because the answer says nothing about a person. Write the word anyway when you use it: it is what the player reads. What says who somebody is (a player name, a picture, an ID) is planned, and needs that person's own yes, asked by the console, whatever your package says.
 

@@ -122,11 +122,21 @@ else
 fi
 make -C "$root/samples/hello-game" clean > /dev/null
 
-# RUY-2299: a game for one to four, on SDL's dummy screen with controllers that SDL makes itself: no RuyaOS, no mock.
+# RUY-2299, RUY-2366: a game for one to four, on SDL's dummy screen with controllers that SDL makes itself, then against
+# the same mock.
 if make -C "$root/samples/two-players" test; then
     summary="${summary}two-players: make test ok\n"
 else
     summary="${summary}two-players: FAILED (make test)\n"; fail=1
+fi
+# With no mock the test must fail and say what is missing.
+if absent=$(RUYA_PLATFORM_MOCK=/nonexistent/ruya-platform-mock make -C "$root/samples/two-players" test 2>&1); then
+    summary="${summary}two-players: FAILED (make test passed with no mock)\n"; fail=1
+elif printf '%s\n' "$absent" | grep -q "no Platform mock at /nonexistent/ruya-platform-mock"; then
+    summary="${summary}two-players: with no mock it fails and says so\n"
+else
+    summary="${summary}two-players: FAILED (no readable message with no mock)\n"; fail=1
+    printf '%s\n' "$absent"
 fi
 make -C "$root/samples/two-players" clean > /dev/null
 

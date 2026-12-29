@@ -3233,6 +3233,17 @@ out="$(FAKE_PROBE_FAIL=1 runplayers "$pl/with")"; rc=$?
 expect_contains "players: a FAIL of the probe fails the check" "$out" "SOME CHECKS FAILED"
 [ "$rc" = 1 ] && pass "players: a FAIL of the probe: exit 1" || fail "players: a FAIL of the probe: exit $rc"
 expect_contains "players: the profile is removed after a FAIL too" "$(cat "$tmp/players.log")" "DeleteProfile sss p1 1234 p7"
+# --- vm-input-check.sh, the block `bus_refuses` (RUY-2452): only access denied is a refusal --------------------------
+echo "vm-input-check.sh bus_refuses: another error than access denied FAILs"
+sed -n '/^# --- bus_refuses begin/,/^# --- bus_refuses end/p' "$here/vm-input-check.sh" > "$tmp/bus_refuses.sh"
+br_run() {
+    BR_OUT="$1" BR_RC="$2" bash -c 'ok() { echo "PASS: $*"; }; bad() { echo "FAIL: $*"; }; runuser() { echo "$BR_OUT"; return "$BR_RC"; }
+        . "$1"; bus_refuses nobody SetRoute s x' _ "$tmp/bus_refuses.sh" 2>&1
+}
+expect_contains "bus_refuses: access denied passes" "$(br_run "Call failed: Access denied" 1)" "PASS: SetRoute from nobody: access denied"
+expect_contains "bus_refuses: a wrong signature FAILs" "$(br_run "Call failed: Invalid arguments" 1)" "FAIL: SetRoute from nobody failed otherwise"
+expect_contains "bus_refuses: a call that works FAILs" "$(br_run 's "ok"' 0)" "FAIL: nobody could call SetRoute"
+
 # --- vm-input-check.sh profiles, the block `game controls` (RUY-2452): each assertion can fail ----------------------
 echo "vm-input-check.sh game controls: a game's profile over its emulator's, gone with ForgetItemControls"
 gc="$tmp/gamecontrols"; mkdir -p "$gc"
@@ -6071,7 +6082,7 @@ sv="$tmp/sv-root"; svb="$tmp/sv-bin"
 mkdir -p "$sv/scripts" "$sv/samples/rom-reader" "$sv/samples/chip8" "$sv/samples/common" "$sv/samples/two-players" "$sv/sdk" "$svb"
 cp "$here/sample-vm-files.sh" "$here/lib-samples.sh" "$sv/scripts/"
 echo source > "$sv/samples/rom-reader/Makefile"; echo source > "$sv/samples/chip8/Makefile"; echo source > "$sv/samples/two-players/Makefile"
-for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
+for f in samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-roms.c sdk/ruya-roms.h sdk/ruya-bus.c sdk/ruya-bus.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/Makefile sdk/VERSION sdk/ruya.map; do echo source > "$sv/$f"; done
 cat > "$svb/make" <<'EOF'
 #!/bin/bash
 [ "$1" = -C ] || exit 2
@@ -6098,8 +6109,8 @@ for s in rom-reader chip8 libruya.so two-players; do
     case "$s" in
     rom-reader) lib="$lib samples/$s/Makefile" ;;
     chip8) lib="$lib samples/$s/Makefile samples/common/ask-replace.c samples/common/ask-replace.h sdk/ruya-saves.c sdk/ruya-saves.h" ;;
-    libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h" ;;
-    two-players) lib="samples/$s/Makefile sdk/ruya-input.c sdk/ruya-input.h" ;;
+    libruya.so) lib="$lib sdk/Makefile sdk/VERSION sdk/ruya.map sdk/ruya-saves.c sdk/ruya-saves.h sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h" ;;
+    two-players) lib="samples/$s/Makefile sdk/ruya-input.c sdk/ruya-input.h sdk/ruya-players.c sdk/ruya-players.h sdk/ruya-bus.c sdk/ruya-bus.h" ;;
     esac
     # shellcheck disable=SC2086
     want="$(printf '%s\n' $lib scripts/lib-samples.sh scripts/sample-vm-files.sh | LC_ALL=C sort | tr '\n' ' ')"

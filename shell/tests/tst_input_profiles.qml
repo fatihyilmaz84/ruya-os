@@ -354,6 +354,16 @@ Item {
             Input.mockGuest("g1", false)
             const row = list().find(r => r.id === "rom")
             compare([row.scope, row.scope_id, row.assigned, row.layout, row.remapped, row.changed], ["game", rom, true, "", 1, true])
+            // The document keeps the macros and chords of every level, the game's where two have the same.
+            const wait = ms => [{ id: "m", steps: [{ type: "wait", ms: ms }] }]
+            const chord = inputs => [{ inputs: inputs, to: { type: "none" } }]
+            compare(save(of("emu", appItem, { macros: wait(10), chords: chord(["l1", "r1"]) }))[1], "ok")
+            compare(save(of("rom", rom, { macros: wait(20) }))[1], "ok")
+            const whole = JSON.parse(effective(tc.me, rom)[5])
+            compare([whole.macros, whole.chords, whole.layers], [wait(20), chord(["l1", "r1"]), undefined])
+            const wide = Array(200).fill({ from: "south", to: { type: "none" } })
+            const layers = Array.from({ length: 8 }, (_, n) => ({ id: "l" + n, activation: "toggle", mappings: wide }))
+            compare(save(of("rom", rom, { layers: layers }))[1], "too-large")
             // Only a profile of that item, and only an item that can have controls.
             for (const [scope, id] of [[rom, "emu"], [rom, "nintendo"], ["global", "rom"], ["steam:70", ""],
                                        ["flatpak:com.valvesoftware.Steam", ""], ["flatpak:org.ruyaos.RomManager", ""]])

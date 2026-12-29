@@ -1,7 +1,9 @@
 {
   "comment": ["The collection of the test of Ruya.cs. Its bytes are text, never a ROM."],
   "profile": "p1",
-  "profiles": ["p1"],
+  "profiles": ["p1", "p2", "p3"],
+  "colors": { "p1": "blue", "p2": "green", "p3": "green" },
+  "players": [ { "slot": 2, "profile": "p2" } ],
   "default_app": "test",
   "apps": {
     "test": { "app_id": "org.example.CSharpTest", "instance": "1" }

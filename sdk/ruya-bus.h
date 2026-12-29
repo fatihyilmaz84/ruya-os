@@ -60,6 +60,9 @@ int ruya_bus_forked(void);
 
 /* ---- On the thread. */
 
+/* -ENOSYS, in every part: no console for this program, or one without the interface that was asked. It ends a call at
+ * once, and holds for no longer than that call: the service may still be starting. */
+
 /* The answer of the console for each status word: 0 for "ok", else the errno (ruya-roms.h has the table). */
 int ruya_bus_status(const char *status);
 
@@ -104,6 +107,8 @@ void ruya_bus_never(ruya_bus_timer *timer);
 /* The signals of one interface, from the console's service and nobody else. Joining twice is fine.
  * left: the service went away or restarted, and has forgotten everything: drop or ask again what is on its way. A
  *   call still sent after it is answered with -EIO.
+ * listens: the part waits for signals also when it has no call and no timer, so a lost connection is made anew at once.
+ * came: the service is there, after a time in which this library knew that it was not. May be NULL.
  * lost: only our connection was lost, and there is a new one. The service still knows what this app began, and what
  *   it said meanwhile did not reach us. Calls whose answers were lost are on their way again already; drop those
  *   that must not be made twice. */
@@ -112,6 +117,8 @@ typedef struct ruya_bus_part {
     void (*signal)(const char *member, sd_bus_message *m);
     void (*left)(void);
     void (*lost)(void);
+    void (*came)(void);
+    int listens;
     int joined;
     struct ruya_bus_part *next;
 } ruya_bus_part;

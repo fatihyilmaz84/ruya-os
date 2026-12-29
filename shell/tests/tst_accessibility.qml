@@ -526,14 +526,14 @@ Item {
             tryVerify(() => !pad.shown, 2000, where + ": the pad closes")
         }
 
-        // Settings -> Profiles as an admin: Add profile with its form, the name keyboard and the PIN pad.
+        // Settings -> Profiles as an admin: the Add profile popup, the name keyboard and the PIN pad.
         function test_profiles_add_flow() {
             signInAsAdmin()
             openProfilesPane()
             goToRow("rowAdd")
             checkFocused("profiles add row")
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("rowNewName").activeFocus, 2000, "the form opens on the name row")
+            tryVerify(() => find("rowNewName") !== null && find("rowNewName").activeFocus, 2000, "the popup opens on the name row")
             checkFocused("add form name")
             compare(focused().Accessible.name, "Name, Not set")
             keyClick(Qt.Key_Down)
@@ -541,9 +541,12 @@ Item {
             tryVerify(() => find("rowNewPin").activeFocus)
             checkFocused("add form PIN toggle")
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("rowCreate").activeFocus)
+            tryVerify(() => find("formAccept").activeFocus)
             checkFocused("add form create")
-            verify(seen.indexOf("rowCreate: Create profile") >= 0, "Create is named: " + seen)
+            verify(seen.indexOf("formAccept: Create profile, unavailable") >= 0, "Create is named, and that it waits for a name: " + seen)
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("formCancel").activeFocus)
+            checkFocused("add form cancel")
 
             // The name keyboard.
             goToRow("rowNewName", Qt.Key_Up)
@@ -556,13 +559,15 @@ Item {
 
             // The admin PIN pad, reached through Create (a name is set so Create goes ahead).
             entry.accepted("Kit")
-            tryVerify(() => find("rowNewName").activeFocus, 2000)
-            goToRow("rowCreate")
+            tryVerify(() => find("rowNewPin").activeFocus, 2000, "the next row after the name")
+            goToRow("formAccept")
+            compare(focused().Accessible.name, "Create profile")
             keyClick(Qt.Key_Return)
             walkProfilesPad("add profile")
-            tryVerify(() => find("rowCreate").activeFocus, 2000, "focus returns to Create")
+            tryVerify(() => find("formAccept").activeFocus, 2000, "focus returns to Create")
             checkFocused("add form create after the pad")
-            walk(Qt.Key_Down, 8, "rows below the form")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowAdd").activeFocus, 2000, "Back closes the popup")
             compare(Profiles.profiles.length, 3, "nothing was created")
         }
 

@@ -184,6 +184,19 @@
     </message>
 </context>
 <context>
+    <name>FormSheet</name>
+    <message>
+        <location filename="../qml/FormSheet.qml" line="+32"/>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Select</source>
+        <translation>Seç</translation>
+    </message>
+</context>
+<context>
     <name>Glyphs</name>
     <message>
         <location filename="../qml/Glyphs.qml" line="+58"/>
@@ -573,7 +586,7 @@
 <context>
     <name>TextEntry</name>
     <message>
-        <location filename="../qml/TextEntry.qml" line="+67"/>
+        <location filename="../qml/TextEntry.qml" line="+69"/>
         <location line="+3"/>
         <source>Delete</source>
         <translation>Sil</translation>
@@ -600,14 +613,14 @@
         <translation>İptal etmek için Geri&apos;ye basın</translation>
     </message>
     <message>
-        <location line="+120"/>
+        <location line="+92"/>
         <source>Space</source>
         <translation>Boşluk</translation>
     </message>
     <message>
-        <location line="-125"/>
+        <location line="-97"/>
         <location line="+3"/>
-        <location line="+123"/>
+        <location line="+95"/>
         <source>Done</source>
         <translation>Bitti</translation>
     </message>

@@ -38,6 +38,18 @@ QtObject {
         }
     }
 
+    function forget() {
+        step = "idle"
+        oldPin = ""
+    }
+    // Ends it from outside; the owner closes the pad. The answer to a PIN that is being set is then nobody's.
+    function abandon() {
+        if (!active)
+            return
+        forget()
+        aborted()
+    }
+
     function askNewPin() {
         if (mode === "remove") {
             apply("")
@@ -64,10 +76,8 @@ QtObject {
             }
         }
         function onCancelled() {
-            if (flow.step === "oldPin" || flow.step === "newPin") {
-                flow.step = "idle"
-                flow.aborted()
-            }
+            if (flow.step === "oldPin" || flow.step === "newPin")
+                flow.abandon()
         }
     }
 
@@ -77,8 +87,7 @@ QtObject {
         function onSetPinFinished(id, status, attemptsLeft, retryAfterSecs) {
             if (flow.step !== "setting" || id !== flow.profileId)
                 return
-            flow.step = "idle"
-            flow.oldPin = ""
+            flow.forget()
             flow.finished(status, attemptsLeft, retryAfterSecs)
         }
     }

@@ -224,6 +224,15 @@ nav_input() {
     done
 }
 
+# --- bus_refuses begin (test-vm-checks.sh runs this block)
+# The bus refuses user $1 the Input1 call $2...: its access-denied error, not just any (a wrong signature is one too).
+bus_refuses() {
+    local who="$1" out; shift
+    out="$(runuser -u "$who" -- busctl --system call "$svc" "$path" "$ifc" "$@" 2>&1)" && { bad "$who could call $1: $out"; return; }
+    case "$out" in *"ccess denied"*|*AccessDenied*) ok "$1 from $who: access denied" ;; *) bad "$1 from $who failed otherwise: $out" ;; esac
+}
+# --- bus_refuses end
+
 unit_check() {
     echo "--- unit, user and bus policy"
     if systemctl is-active ruya-inputd >/dev/null; then ok "ruya-inputd is active"; else bad "ruya-inputd not active"; return 1; fi
@@ -236,16 +245,8 @@ unit_check() {
     out="$(busctl --system get-property "$svc" "$path" "$ifc" Route 2>&1)"
     echo "Route: $out"
     case "$out" in 's "shell"'|'s "locked"') ok "the Route property reads ($out)";; *) bad "Route: $out";; esac
-    if out="$(runuser -u nobody -- busctl --system call "$svc" "$path" "$ifc" ListDevices 2>&1)"; then
-        bad "nobody could call ListDevices: $out"
-    else
-        ok "a call from nobody is refused"
-    fi
-    if out="$(runuser -u "ruya-$me" -- busctl --system call "$svc" "$path" "$ifc" SetRoute ssssss app x org.x.Y flatpak:org.x.Y "$me" xbox 2>&1)"; then
-        bad "a profile user could call SetRoute: $out"
-    else
-        ok "a call from the profile user ruya-$me is refused"
-    fi
+    bus_refuses nobody ListDevices
+    bus_refuses "ruya-$me" SetRoute ssssss app x org.x.Y flatpak:org.x.Y "$me" xbox
     if lsmod | grep -qw '^joydev'; then bad "joydev is loaded (legacy js nodes, 06 section 3)"; else ok "joydev is not loaded"; fi
     if modprobe joydev >/dev/null 2>&1; then bad "modprobe joydev succeeded"; modprobe -r joydev; else ok "modprobe joydev is refused (blacklisted)"; fi
     if lsinitrd "/usr/lib/modules/$(uname -r)/initramfs.img" 2>/dev/null | grep -q 'joydev\.ko'; then bad "joydev is in the initramfs"; else ok "joydev is not in the initramfs"; fi
@@ -379,7 +380,7 @@ profiles_check() {
     case "$out" in *'"vm-check-keep"'*) ok "the profile survives a restart of the service" ;; *) bad "after the restart: $out" ;; esac
     out="$(busctl --system call "$svc" "$path" "$ifc" GetEffectiveProfile ssss "$me" "" "" "" 2>&1)"
     case "$out" in *'"ok"'*'inner_deadzone'*) ok "GetEffectiveProfile answers the merged profile" ;; *) bad "GetEffectiveProfile: ${out:0:200}" ;; esac
-    out="$(runuser -u nobody -- busctl --system call "$svc" "$path" "$ifc" ListProfiles s "$me" 2>&1)" && bad "nobody could call ListProfiles: $out" || ok "nobody cannot call ListProfiles"
+    bus_refuses nobody ListProfiles s "$me"
     out="$(busctl --system call "$svc" "$path" "$ifc" DeleteProfile ss "$me" vm-check-keep 2>&1)"
     case "$out" in *'"ok"'*) ok "DeleteProfile: ok" ;; *) bad "DeleteProfile: $out" ;; esac
     [ ! -e "$file" ] && ok "the file is gone" || bad "$file is still there"
@@ -974,7 +975,7 @@ print(status if not bad else status + ": " + "; ".join(bad))
     *'"not-allowed"'*) ok "StartTest: not-allowed (the route is $(busctl --system get-property "$svc" "$path" "$ifc" Route | cut -d'"' -f2))" ;;
     *) bad "StartTest: $out" ;;
     esac
-    out="$(runuser -u nobody -- busctl --system call "$svc" "$path" "$ifc" StartTest sb "$id" true 2>&1)" && bad "nobody could call StartTest: $out" || ok "nobody cannot call StartTest"
+    bus_refuses nobody StartTest sb "$id" true
     kill "$padpid" 2>/dev/null
     wait "$padpid" 2>/dev/null
 }

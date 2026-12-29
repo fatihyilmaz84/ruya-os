@@ -85,7 +85,7 @@ use crate::pad::{
     diff, OutEvent, PadAxis, PadButton, PadChoice, PadInput, PadKind, PadState, Rumble, TestEvent,
     ALL_AXES, PAD_PHYS_PREFIX, STICK_MAX, STICK_MIN, TRIGGER_MAX,
 };
-use crate::place::Running;
+use crate::place::{Level, Running};
 use crate::seats::{Joined, Player, Seats, SEATS};
 use crate::sensors::{Beat, Sensors};
 use crate::udev::UdevEvent;
@@ -172,6 +172,8 @@ pub enum Status {
     Busy,
     /// `JoinPlayer`: every seat is taken (RUY-121).
     Full,
+    /// `SaveProfile`: the profile is larger than one may be as the console stores it.
+    TooLarge,
     Failed,
 }
 
@@ -185,6 +187,7 @@ impl Status {
             Status::NotAllowed => "not-allowed",
             Status::Busy => "busy",
             Status::Full => "full",
+            Status::TooLarge => "too-large",
             Status::Failed => "failed",
         }
     }
@@ -2598,6 +2601,12 @@ impl<B: Backend> Router<B> {
         // Another game of the same run (a ROM opened from the emulator): the same pads, its controls.
         // A held game that is set aside gets its item with the route that brings it back.
         let another_game = same_owner && self.now_runs(runs.clone());
+        if another_game {
+            let item = runs.levels().first().map_or("nothing", Level::scope);
+            self.journal(format!(
+                "instance '{instance}' has the controls of {item} now"
+            ));
+        }
         if self.profile != profile {
             // A sign-in or switch: the pad that pressed since the last change is this profile's
             // controller, seat 1; a keyboard or touch sign-in has none (ADR-017 am. 6b). Every
@@ -7940,7 +7949,10 @@ mod tests {
         r.input(a, &[press(PadButton::South)]);
         let id = virtual_id(&r, a).unwrap();
         r.backend_mut().take();
+        journal(&mut r);
         emulator(&mut r, "app", ROMS[1], "xbox");
+        let line = format!("instance 'i1' has the controls of {} now", ROMS[1]);
+        assert_eq!(journal(&mut r), [line]);
         let calls = r.backend_mut().take();
         let up = vec![(id, vec![(code::EV_KEY, code::BTN_TL, 0)])];
         assert_eq!(writes(&calls), up, "its old target, once");
@@ -7951,8 +7963,10 @@ mod tests {
         // The same game said again, with a button held: nothing.
         r.input(a, &[press(PadButton::South)]);
         r.backend_mut().take();
+        journal(&mut r);
         emulator(&mut r, "app", ROMS[1], "xbox");
         assert!(writes(&r.backend_mut().take()).is_empty());
+        assert!(journal(&mut r).is_empty());
         r.input(a, &[release(PadButton::South)]);
         // Under the Hub, then back.
         emulator(&mut r, "overlay", ROMS[0], "xbox");

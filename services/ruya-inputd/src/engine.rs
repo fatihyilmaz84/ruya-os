@@ -18,13 +18,15 @@
 //!   input keeps its default (T-372 / T-373). `smoothing` is stored, not applied (no tick yet).
 //! - Guide never reaches the virtual pad, whatever a profile says (it belongs to the console).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::pad::{
     PadAxis, PadButton, PadInput, PadState, ALL_AXES, ALL_BUTTONS, STICK_MAX, STICK_MIN,
     TRIGGER_MAX,
 };
-use crate::profile::{self, Input, Mapping, Match, Profile, Settings, Stick, Target};
+use crate::profile::{
+    self, Chord, Input, Layer, Macro, Mapping, Match, Profile, Settings, Stick, Target,
+};
 
 /// The most a stick's two dead zones take together, after the merge (06 §7.1). The inner one is at most
 /// 0.9 (the format), so some is always left for the outer one.
@@ -186,6 +188,10 @@ pub struct Resolved {
     pub trigger_threshold: f64,
     /// The other settings, the most specific profile's value (applied by T-373).
     pub other: Settings,
+    /// Not applied yet (T-372), and merged as the mappings are: by id, a chord by its inputs.
+    pub layers: BTreeMap<String, Layer>,
+    pub chords: BTreeMap<BTreeSet<Input>, Chord>,
+    pub macros: BTreeMap<String, Macro>,
 }
 
 impl Default for Resolved {
@@ -196,6 +202,9 @@ impl Default for Resolved {
             right: StickSettings::default(),
             trigger_threshold: 0.0,
             other: Settings::default(),
+            layers: BTreeMap::new(),
+            chords: BTreeMap::new(),
+            macros: BTreeMap::new(),
         }
     }
 }
@@ -207,6 +216,16 @@ impl Resolved {
         for p in profiles {
             for m in p.mappings.iter().flatten() {
                 out.mappings.insert(m.from.clone(), m.clone());
+            }
+            for l in p.layers.iter().flatten() {
+                out.layers.insert(l.id.clone(), l.clone());
+            }
+            for c in p.chords.iter().flatten() {
+                let inputs = c.inputs.iter().cloned().collect();
+                out.chords.insert(inputs, c.clone());
+            }
+            for m in p.macros.iter().flatten() {
+                out.macros.insert(m.id.clone(), m.clone());
             }
             if let Some(s) = &p.settings {
                 if let Some(l) = &s.left_stick {
@@ -249,6 +268,9 @@ impl Resolved {
             }),
             mappings: Some(mappings.values().cloned().collect()),
             settings: Some(settings),
+            layers: some_of(&self.layers),
+            chords: some_of(&self.chords),
+            macros: some_of(&self.macros),
             ..top.clone()
         };
         if profile::parse(&whole.to_json()).is_ok() {
@@ -263,6 +285,11 @@ impl Resolved {
             ..whole
         }
     }
+}
+
+/// The values as a list of the format, `None` when there are none.
+fn some_of<K, V: Clone>(merged: &BTreeMap<K, V>) -> Option<Vec<V>> {
+    (!merged.is_empty()).then(|| merged.values().cloned().collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -860,6 +887,35 @@ mod tests {
         assert_eq!(document.matches, Some(Match { family, device }));
     }
 
+    /// Layers, chords and macros are in the document whichever profile has them, the most specific
+    /// one's where two have the same.
+    #[test]
+    fn a_document_has_the_layers_chords_and_macros_of_every_profile() {
+        let extras = |layer: &str, name: &str, chord: &str, ms: u32| {
+            format!(
+                r#""layers":[{{"id":"both","name":"{name}","activation":"toggle","mappings":[]}},
+                             {{"id":"{layer}","activation":"toggle","mappings":[]}}],
+                   "chords":[{{"inputs":{chord},"to":{{"type":"none"}}}}],
+                   "macros":[{{"id":"both","steps":[{{"type":"wait","ms":{ms}}}]}}]"#
+            )
+        };
+        let below = of("below", &extras("low", "Below", r#"["l1","r1"]"#, 10));
+        let above = of("above", &extras("top", "Above", r#"["r1","l1"]"#, 20));
+        let document = Resolved::merge([&below, &above]).document(&above, "default");
+        let document = parse(&document.to_json()).unwrap();
+        let layers = document.layers.unwrap();
+        let ids: Vec<&str> = layers.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, ["both", "low", "top"]);
+        assert_eq!(layers[0].name.as_deref(), Some("Above"));
+        assert_eq!(document.chords, above.chords, "the same two inputs");
+        assert_eq!(document.macros, above.macros);
+        let bare = of("bare", r#""settings":{}"#);
+        let document = Resolved::merge([&below, &bare]).document(&bare, "default");
+        assert_eq!(document.layers.unwrap().len(), 2);
+        assert_eq!(document.chords, below.chords);
+        assert_eq!(document.macros, below.macros);
+    }
+
     /// What a merge holds beyond the format's limits, and the console does not apply, is left out.
     #[test]
     fn a_document_is_always_a_valid_file() {
@@ -877,7 +933,8 @@ mod tests {
         assert!(r.mappings.len() > 256);
         let document = parse(&r.document(&b, "default").to_json()).unwrap();
         assert_eq!(document.mappings.unwrap().len(), 20);
-        let few = r#""mappings":[{"from":"paddle1","to":{"type":"none"}}],"chords":[]"#;
+        let few = r#""mappings":[{"from":"paddle1","to":{"type":"none"}}],
+            "chords":[{"inputs":["l1","r1"],"to":{"type":"none"}}]"#;
         let c = of("c", few);
         let document = Resolved::merge([&c]).document(&c, "default");
         assert_eq!(document.mappings.unwrap().len(), 21, "kept while it fits");

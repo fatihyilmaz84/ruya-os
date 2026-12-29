@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 /*
- * A door of org.ruyaos.Platform1.Roms that says what a test tells it to, also what the console never says: a
- * word nobody knows, a member named "../x", no answer at all. It is a process of its own on a bus of its own;
+ * A door of org.ruyaos.Platform1 (Roms, Players) that says what a test tells it to, also what the console never
+ * says: a word nobody knows, a member named "../x", no answer at all. It is a process of its own on a bus of its own;
  * the test and it share one block of memory. What the real door does is tested with the developer mock, by the
- * samples (samples/chip8, samples/rom-reader).
+ * samples.
  */
 #ifndef FAKE_DOOR_H
 #define FAKE_DOOR_H
@@ -55,8 +55,8 @@ int sd_bus_reply_method_errorf(sd_bus_message *call, const char *name, const cha
 sd_bus_message *sd_bus_message_ref(sd_bus_message *m);
 sd_bus_message *sd_bus_message_unref(sd_bus_message *m);
 
-enum method { LIST_ROMS, REQUEST, CANCEL, OPEN_ROM, METHODS };
-static const char *const method_names[METHODS] = {"ListRoms", "RequestRomAccess", "CancelRomAccess", "OpenRom"};
+enum method { LIST_ROMS, REQUEST, CANCEL, OPEN_ROM, GET_PLAYERS, METHODS };
+static const char *const method_names[METHODS] = {"ListRoms", "RequestRomAccess", "CancelRomAccess", "OpenRom", "GetPlayers"};
 
 #define REQUEST_ID "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" /* and one digit, the number of the question */
 
@@ -64,6 +64,12 @@ struct fake_rom {
     char id[40], system[40], sha1[48], title[40];
     uint32_t members, header;
     int away; /* its drive is not connected */
+};
+
+struct fake_player {
+    uint32_t slot, color;
+    int away, shared;
+    char name[300], id[80], avatar[300];
 };
 
 struct door {
@@ -93,7 +99,12 @@ struct door {
     atomic_int stranger;    /* the next answer comes from somebody else on the bus */
     atomic_int stop_ms;     /* the answer that hangs: stop the test for so long, and answer meanwhile */
     atomic_int withdrawn;   /* questions that a CancelRomAccess ended */
-    atomic_int do_answer, do_held, do_leave, do_come;
+    struct fake_player players[6];
+    atomic_int player_count;
+    atomic_int text_slot;   /* `slot` is a text */
+    atomic_int swapped;     /* another person took this seat: the next answer leaves it out, and PlayersChanged follows */
+    atomic_int changes;     /* after so many answers more, something changed again: PlayersChanged */
+    atomic_int do_answer, do_held, do_players, do_leave, do_come;
     atomic_int do_restart;  /* right after the next answer of OpenRom, before anything else: a new process has the name */
 };
 
@@ -157,6 +168,44 @@ static void append_list(sd_bus_message *m, const char *scope, uint32_t offset, u
     CHECKED(sd_bus_message_close_container(m));
 }
 
+/* Every other record has its keys the other way round, and each has one that nobody knows. */
+static void append_player(sd_bus_message *m, const struct fake_player *p, int turned)
+{
+    CHECKED(sd_bus_message_open_container(m, 'a', "{sv}"));
+    for (int i = 0; i < 8; i++)
+        switch (turned ? 7 - i : i) {
+        case 0:
+            if (fake.door->text_slot)
+                CHECKED(sd_bus_message_append(m, "{sv}", "slot", "s", "1"));
+            else
+                CHECKED(sd_bus_message_append(m, "{sv}", "slot", "u", p->slot));
+            break;
+        case 1: CHECKED(sd_bus_message_append(m, "{sv}", "away", "b", p->away)); break;
+        case 2: CHECKED(sd_bus_message_append(m, "{sv}", "color", "u", p->color)); break;
+        case 3: CHECKED(sd_bus_message_append(m, "{sv}", "a-new-key", "(ss)", "x", "y")); break;
+        case 4: CHECKED(sd_bus_message_append(m, "{sv}", "name", "s", p->name)); break;
+        case 5: CHECKED(sd_bus_message_append(m, "{sv}", "shared", "b", p->shared)); break;
+        case 6: CHECKED(sd_bus_message_append(m, "{sv}", "id", "s", p->id)); break;
+        case 7: CHECKED(sd_bus_message_append(m, "{sv}", "avatar", "s", p->avatar)); break;
+        }
+    CHECKED(sd_bus_message_close_container(m));
+}
+
+static void append_players(sd_bus_message *m)
+{
+    struct door *door = fake.door;
+    const uint32_t swapped = (uint32_t)atomic_exchange(&door->swapped, 0);
+    CHECKED(sd_bus_message_open_container(m, 'a', "a{sv}"));
+    for (int i = 0; i < door->player_count; i++)
+        if (!swapped || door->players[i].slot != swapped)
+            append_player(m, &door->players[i], i & 1);
+    CHECKED(sd_bus_message_close_container(m));
+    if (swapped || door->changes > 0)
+        door->do_players = 1;
+    if (door->changes > 0)
+        door->changes--;
+}
+
 static void append_files(sd_bus_message *m, const char *id)
 {
     struct door *door = fake.door;
@@ -209,7 +258,8 @@ static void answer_call(sd_bus_message *call, enum method method)
         CHECKED(sd_bus_reply_method_errorf(call, name, "as told"));
         return;
     }
-    CHECKED(sd_bus_message_read(call, "s", &text));
+    if (method != GET_PLAYERS)
+        CHECKED(sd_bus_message_read(call, "s", &text));
     if (method == LIST_ROMS) {
         CHECKED(sd_bus_message_read(call, "uu", &offset, &limit));
         if (strcmp(text, "held") != 0 && !door->allowed)
@@ -237,6 +287,11 @@ static void answer_call(sd_bus_message *call, enum method method)
             append_files(m, text);
         else
             CHECKED(sd_bus_message_append(m, "a(sh)", 0));
+    } else if (method == GET_PLAYERS) {
+        if (ok)
+            append_players(m);
+        else
+            CHECKED(sd_bus_message_append(m, "aa{sv}", 0));
     } else if (method == REQUEST) {
         char id[40] = "";
         if (ok)
@@ -314,14 +369,14 @@ static int on_call(sd_bus_message *call, void *arg, void *error)
     return 0;
 }
 
-static void send_signal(const char *member)
+static void send_signal(const char *interface, const char *member)
 {
     struct door *door = fake.door;
     sd_bus *from = fake.bus;
     sd_bus_message *m = NULL;
     if (door->stranger)
         CHECKED(sd_bus_open_system(&from));
-    CHECKED(sd_bus_message_new_signal(from, &m, "/org/ruyaos/Platform1", "org.ruyaos.Platform1.Roms", member));
+    CHECKED(sd_bus_message_new_signal(from, &m, "/org/ruyaos/Platform1", interface, member));
     CHECKED(sd_bus_message_set_destination(m, fake.client));
     if (strcmp(member, "RomAccessResponse") == 0) {
         char id[40];
@@ -404,11 +459,15 @@ static void run_door(struct door *door, int come)
                 }
             }
         if (door->do_held) {
-            send_signal("HeldChanged");
+            send_signal("org.ruyaos.Platform1.Roms", "HeldChanged");
             door->do_held = 0;
         }
+        if (door->do_players) {
+            send_signal("org.ruyaos.Platform1.Players", "PlayersChanged");
+            door->do_players = 0;
+        }
         if (door->do_answer) {
-            send_signal("RomAccessResponse");
+            send_signal("org.ruyaos.Platform1.Roms", "RomAccessResponse");
             door->do_answer = 0;
         }
         sd_bus_wait(fake.bus, 3000);

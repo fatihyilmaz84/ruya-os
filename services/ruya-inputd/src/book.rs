@@ -1,5 +1,5 @@
-//! Controller profiles per console profile (06-input.md §7): the built-in profiles, the stored
-//! ones, the global assignment, inheritance and what applies to a pad. Pure: files go through
+//! Controller profiles per console profile (06-input.md §7, §7.1): the built-in profiles, the stored
+//! ones, where each is assigned, and what a pad gets from them. Pure: files go through
 //! `ProfileStore` (`DirStore` on the console, `MemStore` in tests and development).
 //!
 //! Rules:
@@ -20,12 +20,13 @@
 //!   assignments (`full`).
 //! - Every file is validated when it is loaded; a file that fails (or whose name is not its id)
 //!   is left on disk, reported in the journal and not used.
-//! - Deleting a profile removes the global assignment that named it.
-//! - Global assignments (RUY-545): one per slot, all controllers, a family or one device
-//!   (`Slot`); each names a built-in or a global profile whose `match` names that slot. A pad takes
-//!   its device's slot, else its family's, else all controllers', else `default`. Assigning or
-//!   emptying a slot never touches another; a save that changes an assigned profile's `match`
-//!   takes it out of its old slot. Platform and game assignments are RUY-43.
+//! - Assignments: one per place, a level (all games, or one item: `Level`) and a slot there (all
+//!   controllers, a family, one device: `Slot`). Each names a profile whose own scope and `match` say
+//!   that place, or, for all games, a built-in. Changing one place never touches another; a save that
+//!   moves an assigned profile, and a delete, take it out of its place.
+//! - A pad gets one profile per level, that of its device's slot, else its family's, else all
+//!   controllers', merged from `default` up: all games, the app, the game. A guest's app and game are
+//!   the signed-in profile's (`Whose`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -1071,7 +1072,7 @@ impl Book {
         let stored = p.to_json();
         if stored.len() > profile::MAX_BYTES {
             return refuse(
-                Status::Invalid,
+                Status::TooLarge,
                 &id,
                 format!(
                     "/: {} bytes as the console stores it, larger than {} bytes",
@@ -1519,7 +1520,7 @@ mod tests {
         assert_eq!(Book::validate(&text).0, Status::Ok);
         let mut b = book();
         let (status, _, errors) = b.save("p1", &text);
-        assert_eq!(status, Status::Invalid);
+        assert_eq!(status, Status::TooLarge);
         assert!(errors[0].contains("as the console stores it"), "{errors:?}");
         assert_eq!(ids(&mut b), ["default", "nintendo"]);
     }
