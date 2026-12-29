@@ -11,7 +11,6 @@ The shell and the compositor must be stopped: the step sets the route itself.
 import os
 import re
 import subprocess
-import tempfile
 import threading
 import time
 
@@ -120,12 +119,14 @@ class Program:
     """A program that runs beside the step; what it said so far is in said()."""
 
     def __init__(self, command):
-        self.out = tempfile.TemporaryFile()
-        self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.STDOUT)
+        # A pipe: the user's systemd may not take a file of root's as the program's output.
+        self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        self.lines = []
+        self.reader = threading.Thread(target=lambda: self.lines.extend(self.process.stdout), daemon=True)
+        self.reader.start()
 
     def said(self):
-        # pread: the program writes at the same file offset.
-        return os.pread(self.out.fileno(), 1 << 20, 0).decode(errors="replace")
+        return "".join(self.lines)
 
     def ended(self, seconds):
         """All it said, once it ended by itself; it is ended after `seconds`."""
@@ -134,9 +135,8 @@ class Program:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
-        text = self.said()
-        self.out.close()
-        return text
+        self.reader.join(5)
+        return self.said()
 
 
 def sample(probe, args, command, bus, pads, name, expect):

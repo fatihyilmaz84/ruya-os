@@ -153,6 +153,16 @@ def sampled(first, second, kind=seat.Uinput):
     return wrong, asked
 
 
+program = seat.Program([sys.executable, "-c", "import time; print('one', flush=True); time.sleep(1.5); print('two')"])
+for _ in range(100):
+    if program.said():
+        break
+    seat.time.sleep(0.05)
+check("what a program said is there while it runs", program.said() == "one\n" and program.process.poll() is None, program.said())
+check("and all of it when it has ended", program.ended(20) == "one\ntwo\n", program.said())
+program = seat.Program([sys.executable, "-c", "import time; print('one', flush=True); time.sleep(60)"])
+check("one that does not end is ended", program.ended(1) in ("one\n", "") and program.process.poll() is not None)
+
 PLAY, STOP, GAIN = (0, 1), (0, 0), (0x60, 0xFFFF)
 wrong, asked = sampled([GAIN, PLAY, STOP], [GAIN, STOP])
 check("rumble on player 1's pad only passes; a stop and the gain are no rumble", not wrong, wrong)

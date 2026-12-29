@@ -101,7 +101,7 @@ test: all $(B)/example $(B)/example-roms $(B)/test-saves $(B)/case-tool $(B)/tes
 >$(B)/example-roms VERSION
 >$(B)/test-roms
 >$(B)/test-input tests/seats.txt
->python3 tests/check-test-pads.py
+>cd $(B) && python3 ../tests/check-test-pads.py
 
 # The parts that compile on Windows, and their tests, to be run there: build/test-roms-path.exe and build/test-input.exe.
 MINGW_CC ?= x86_64-w64-mingw32-gcc
