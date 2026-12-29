@@ -67,6 +67,7 @@ Item {
             DeviceSettings.language = "en"
             Display.setUiScale(0)
             clearToasts()
+            Profiles.mockSetRole("p1", "admin")             // a test takes it away
             if (tc.shell)
                 tc.shell.destroy()
             tc.shell = null
@@ -756,8 +757,6 @@ Item {
             keyClick(Qt.Key_Return)
             wait(20)
             compare(calls("addLocation"), sent, "nothing goes out")
-            if (data.tag === "the role is lost")
-                Profiles.mockSetRole("p1", "admin")
         }
 
         // ---- a drive that goes and comes ----

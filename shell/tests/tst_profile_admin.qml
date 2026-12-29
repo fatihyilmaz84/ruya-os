@@ -55,6 +55,10 @@ Item {
             deleteSpy.clear()
         }
 
+        function cleanup() {
+            Profiles.mockHoldTries(false)
+        }
+
         // The status UpdateProfile answers, as the active profile.
         function update(id, changes) {
             const before = updateSpy.count
@@ -120,7 +124,6 @@ Item {
             Profiles.mockAnswerTry(flow.request)
             tryCompare(finishedSpy, "count", 1)
             compare(finishedSpy.signalArguments[0][data.at], data.status)
-            Profiles.mockHoldTries(false)
         }
 
         // ---- service-level helpers (no UI) ----
