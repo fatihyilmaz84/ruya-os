@@ -711,8 +711,8 @@ TestCase {
     }
 }
 '@))
-    # RUY-2481: a component's `name:` before the TestCase is not its name; a file with no TestCase name says so.
-    [IO.File]::WriteAllText((Join-Path $dir "tst_d.qml"), "Item {`n    Component {`n        PersonDisc {`n            name: `"Sam`"`n        }`n    }`n    TestCase {`n        name: `"Td`"`n        function test_d() { grabImage(tc).save(shotsDir + `"/d.png`") }`n    }`n}`n")
+    # RUY-2481: a component's `name:`, before the TestCase or inside it, is not its name; a file with none says so.
+    [IO.File]::WriteAllText((Join-Path $dir "tst_d.qml"), "Item {`n    Component {`n        PersonDisc {`n            name: `"Sam`"`n        }`n    }`n    TestCase {`n        Component {`n            PersonDisc {`n                name: `"Inner`"`n            }`n        }`n        name: `"Td`"`n        function test_d() { grabImage(tc).save(shotsDir + `"/d.png`") }`n    }`n}`n")
     [IO.File]::WriteAllText((Join-Path $dir "tst_e.qml"), "TestCase {`n    function test_e() { grabImage(tc).save(shotsDir + `"/e.png`") }`n}`n")
     $plan = Get-ShotsPlan $dir
     Record "shots selection self-check (a test is run through the helper it calls, under its TestCase's own name; a picture no run test writes is named, and why)" (
