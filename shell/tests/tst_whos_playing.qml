@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Discs.js" as Discs
 import "HubKeys.js" as HubKeys
 import "SettingsNav.js" as SettingsNav
 
@@ -1698,6 +1699,7 @@ Item {
                         if (avatar !== "")
                             tryCompare(findChild(disc, "personPicture"), "status", Image.Ready)
                         wait(600)
+                        Discs.settle(tc, tc.shell, "the Daylight confirm step")
                         grabImage(tc.shell).save(shotsDir + "/whos-playing-daylight-" + lang + "-" + size[2] + "-"
                                                  + (avatar || "letter") + "-join.png")
                         tc.shell.destroy()
@@ -1720,15 +1722,18 @@ Item {
                     const tag = "whos-playing-" + lang + "-" + size[2]
                     askWith(host.dualSense)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-home.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-home.png")
                     keyClick(Qt.Key_Return)
                     tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
                     wait(400)
+                    Discs.settle(tc, tc.shell, tag + "-join.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-join.png")
                     Input.mockFailJoin("full")
                     keyClick(Qt.Key_Return)
                     tryVerify(() => Notifications.model.count === 1, 2000)
                     wait(600)
+                    Discs.settle(tc, tc.shell, tag + "-toast.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-toast.png")
                     Input.mockFailJoin("")
                     keyClick(Qt.Key_Escape)
@@ -1743,16 +1748,19 @@ Item {
                     keyClick(Qt.Key_Return)
                     tryVerify(() => find("whosPlayingMoveCancel").activeFocus, 2000)
                     wait(600)
+                    Discs.settle(tc, tc.shell, tag + "-move.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-move.png")
                     keyClick(Qt.Key_Right)
                     keyClick(Qt.Key_Return)
                     const pinPad = find("whosPlayingPin")
                     tryVerify(() => pinPad.shown && findChild(pinPad, "pinKeys").activeFocus, 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-pin.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-pin.png")
                     keyClick(Qt.Key_1)                          // digits typed: Back deletes (RUY-662)
                     keyClick(Qt.Key_2)
                     wait(300)
+                    Discs.settle(tc, tc.shell, tag + "-pindigits.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-pindigits.png")
                     keyClick(Qt.Key_Backspace)
                     keyClick(Qt.Key_Backspace)
@@ -1761,6 +1769,7 @@ Item {
                     keyClick(Qt.Key_Enter)
                     tryVerify(() => findChild(pinPad, "pinMessage").text !== "", 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-wrongpin.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-wrongpin.png")
                     keyClick(Qt.Key_Escape)                     // the empty pad: back to Move
                     tryVerify(() => find("whosPlayingMoveCancel").activeFocus, 2000)
@@ -1771,6 +1780,7 @@ Item {
                     playRacer()
                     askWith(host.pro)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-game.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-game.png")
                     keyClick(Qt.Key_Escape)
                     tryVerify(() => !find("whosPlaying").shown, 2000)
@@ -1780,6 +1790,7 @@ Item {
                     Input.mockPadButton(host.dualSense, "guide")
                     tryVerify(() => find("whosPlaying").shown, 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-waiting.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-waiting.png")
                     Profiles.mockSetAvailable(true)
                     tc.shell.destroy()

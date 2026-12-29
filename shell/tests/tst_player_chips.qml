@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Discs.js" as Discs
 
 // Who plays is visible (RUY-629, 04 section 5 "Player chip"): the top bar shows player 1's chip with the name, then
 // each other player's chip, over the open Ruya Hub too (RUY-2033). Players are seated through the mock Input service (nothing in the shell
@@ -291,12 +292,14 @@ Item {
                     join(host.xbox, "p1")
                     tryVerify(() => find("playerChip_2") !== null, 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, "players-daylight-home2")
                     grabImage(tc.shell).save(shotsDir + "/players-daylight-" + lang + "-" + size[2] + "-home2.png")
                     Profiles.mockSetAvatar("p1", "fox")
                     openHub()
                     join(host.pro, newGuest())
                     tryVerify(() => find("playerChip_3") !== null, 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, "players-daylight-hub3")
                     grabImage(tc.shell).save(shotsDir + "/players-daylight-" + lang + "-" + size[2] + "-hub3.png")
                     tc.shell.destroy()
                     wait(50)
@@ -318,11 +321,13 @@ Item {
                     tryVerify(() => find("playerChip_2") !== null, 2000)
                     wait(400)
                     const tag = "players-" + lang + "-" + size[2]
+                    Discs.settle(tc, tc.shell, tag + "-home2.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-home2.png")
                     Input.mockSeatHoldMs(60000)
                     Input.mockRemoveDevice(host.xbox)
                     tryVerify(() => find("playerChip_2") !== null && find("playerChip_2").held, 2000)
                     wait(300)
+                    Discs.settle(tc, tc.shell, tag + "-held.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-held.png")
                     Input.mockAddDevice({ id: host.xbox, family: "xbox" })
                     tryVerify(() => !find("playerChip_2").held, 2000)
@@ -332,16 +337,19 @@ Item {
                     tryVerify(() => Input.players.length === 3, 2000)
                     openHub()
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-hub3.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub3.png")
                     Input.mockRemoveDevice(host.pro)
                     tryVerify(() => find("playerChip_3") !== null && find("playerChip_3").held, 2000)
                     wait(300)
+                    Discs.settle(tc, tc.shell, tag + "-hub3-held.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub3-held.png")
                     Input.mockAddDevice({ id: host.pro, family: "switch" })
                     tryVerify(() => find("playerChip_3") !== null && !find("playerChip_3").held, 2000)
                     join(host.extra, newGuest())
                     tryVerify(() => find("playerChip_4") !== null, 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-hub4.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub4.png")
                     tc.shell.destroy()
                     wait(50)

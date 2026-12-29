@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Discs.js" as Discs
 import "SettingsNav.js" as SettingsNav
 
 // The one disc of a person (04 §5.19, RUY-2481): the picture, else the letter, a temporary guest as the grey
@@ -318,6 +319,20 @@ Item {
             verify(!edge().visible, "a letter needs none")
         }
 
+        // What keeps an empty disc out of the screenshots (Discs.js).
+        function test_the_shots_name_a_disc_without_its_picture() {
+            const disc = createTemporaryObject(discComponent, host, { picture: pictureOf("fox"), width: 216 })
+            compare(Discs.missing(disc, []).join(), "Ada, 216 px, fox.png, status " + Image.Loading)
+            Discs.settle(tc, disc, "the test")
+            compare(Discs.missing(disc, []).length, 0)
+            ignoreWarning(/Cannot open/)
+            disc.picture = Qt.resolvedUrl("no-such-picture.png")
+            tryCompare(part(disc, "personPicture"), "status", Image.Error)
+            compare(Discs.missing(disc, []).join(), "Ada, 216 px, no-such-picture.png, status " + Image.Error)
+            disc.visible = false
+            compare(Discs.missing(disc, []).length, 0, "a disc that is not shown is not waited for")
+        }
+
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
@@ -331,6 +346,7 @@ Item {
                     host.height = h
                     const gallery = createTemporaryObject(galleryComponent, host, { u: h / 1080 })
                     wait(500)
+                    Discs.settle(tc, gallery, "person-disc-" + theme + "-" + tag)
                     grabImage(gallery).save(shotsDir + "/person-disc-" + theme + "-" + tag + ".png")
                     gallery.destroy()
                     wait(50)
@@ -339,12 +355,14 @@ Item {
             DeviceSettings.theme = "dreamglass"
             tryCompare(Theme, "mix", 1, 3000)
             screens(sizes)
+            heldChips(sizes)
             host.width = window[0]
             host.height = window[1]
         }
 
         function shoot(name) {
             wait(600)
+            Discs.settle(tc, tc.shell, "person-" + name)
             grabImage(tc.shell).save(shotsDir + "/person-" + name + ".png")
         }
 
@@ -358,6 +376,7 @@ Item {
             screen.pad.approve()
             tryVerify(() => findChild(screen, "pinAdmins").visible)
             wait(600)
+            Discs.settle(tc, screen, "person-admins-" + tag)
             grabImage(screen).save(shotsDir + "/person-admins-" + tag + ".png")
             screen.destroy()
             wait(50)
@@ -385,6 +404,54 @@ Item {
             shoot("whos-guest-focused-" + tag)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !prompt.shown, 2000)
+        }
+
+        // Three seats held at once (a picture, a letter, a guest), over Home and over the Hub, on every theme.
+        function heldChips(sizes) {
+            for (const [w, h, size] of sizes) {
+                init()
+                Input.mockResetDevices()
+                Profiles.mockSetAvatar("p1", "fox")
+                Profiles.mockSetAvatar("p2", "rocket")
+                host.width = w
+                host.height = h
+                Profiles.lock()
+                tc.shell = createTemporaryObject(shellComponent, host)
+                tc.shell.forceActiveFocus()
+                tryVerify(() => findChild(tc.shell, "profileList").activeFocus, 2000)
+                tryVerify(() => Input.devices.length >= 3, 2000)
+                const pads = Input.devices.map(d => d.id)
+                Input.mockPadButton(pads[0], "dpad_left")
+                Profiles.switchTo("p1", "1234")
+                tryCompare(Profiles, "activeProfile", "p1")
+                tryVerify(() => Input.players.length === 1 && Input.players[0].device_id === pads[0], 2000)
+                guests.clear()
+                Profiles.createGuest()
+                tryCompare(guests, "count", 1)
+                Input.mockAddDevice({ id: "usb-2dc8-3106-0a1b2c3d4e5f", family: "generic" })
+                const seats = [[pads[1], "p2"], [pads[2], "p3"], ["usb-2dc8-3106-0a1b2c3d4e5f", guests.signalArguments[0][1]]]
+                joined.clear()
+                for (const [pad, profile] of seats)
+                    Input.joinPlayer(pad, profile)
+                tryCompare(joined, "count", 3)
+                Input.mockSeatHoldMs(60000)
+                for (const [pad] of seats)
+                    Input.mockRemoveDevice(pad)
+                tryVerify(() => Input.players.filter(p => p.held).length === 3, 2000, JSON.stringify(Input.players))
+                for (const theme of ["dreamglass", "midnight", "aurora", "ember", "daylight"]) {
+                    DeviceSettings.theme = theme
+                    tryCompare(Theme, "mix", 1, 3000)
+                    shoot("held-" + theme + "-" + size + "-home")
+                    keyClick(Qt.Key_HomePage)
+                    tryVerify(() => findChild(tc.shell, "systemActions").activeFocus, 2000)
+                    shoot("held-" + theme + "-" + size + "-hub")
+                    keyClick(Qt.Key_Escape)
+                    tryVerify(() => findChild(tc.shell, "homePlay").activeFocus, 2000)
+                }
+                tc.shell.destroy()
+                wait(50)
+            }
+            DeviceSettings.theme = "dreamglass"
         }
 
         // The picker, the rows of Settings, "Who's playing?", the chips over the Hub and the PIN pad's admin list,
@@ -432,14 +499,6 @@ Item {
                         keyClick(Qt.Key_HomePage)
                         tryVerify(() => findChild(tc.shell, "systemActions").activeFocus, 2000)
                         shoot("hub-" + tag)
-                        // A held seat: the chip with a picture, then with the letter.
-                        Input.mockSeatHoldMs(60000)
-                        Input.mockRemoveDevice(Input.players.find(p => p.profile === "p2").device_id)
-                        tryVerify(() => Input.players.some(p => p.profile === "p2" && p.held), 2000)
-                        shoot("hub-held-picture-" + tag)
-                        Profiles.mockSetAvatar("p2", "")
-                        tryVerify(() => Profiles.profiles.find(p => p.id === "p2").avatar === "")
-                        shoot("hub-held-letter-" + tag)
                         tc.shell.destroy()
                         wait(50)
                         adminList(tag, h / 1080 * scale / 100)
