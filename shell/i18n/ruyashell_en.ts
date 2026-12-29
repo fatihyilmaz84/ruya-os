@@ -44,6 +44,11 @@
         <translation>Icon font: Apache-2.0. Inter typeface: OFL-1.1.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Avatars by the RuyaOS project, ruyaos.org, CC BY-SA 4.0</source>
+        <translation>Avatars by the RuyaOS project, ruyaos.org, CC BY-SA 4.0</translation>
+    </message>
+    <message>
         <location line="+30"/>
         <source>System information</source>
         <translation>System information</translation>

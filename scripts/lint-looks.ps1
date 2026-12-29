@@ -237,7 +237,8 @@ function Test-Png([string]$rel, [object[]]$colours) {
     if ($head[0] -ne $side -or $head[1] -ne $side) { Fail "${rel}: $($head[0]) x $($head[1]), not $side x $side"; return }
     if ($head[2] -ne 8 -or $head[3] -ne 6 -or $head[4] -ne 0) { Fail "${rel}: not 8-bit RGBA without interlace"; return }
     $values = [int[]]@($colours | ForEach-Object { [Convert]::ToInt32($_.value.Substring(1), 16) })
-    $m = $picture::Measure($picture::Pixels($bytes), $side, $values)
+    try { $pixels = $picture::Pixels($bytes) } catch { Fail "${rel}: damaged: $($_.Exception.InnerException.Message)"; return }
+    $m = $picture::Measure($pixels, $side, $values)
     if ($m[0] -gt 0) { Fail "${rel}: $($m[0]) painted pixels outside the disc (transparent ground)" }
     if ($m[1] -lt 0.2) { Fail ("${rel}: only {0:P0} of the disc is open (transparent ground: at least 20 %)" -f $m[1]) }
     if ($m[2] -lt 200) { Fail "${rel}: no outline to measure ($($m[2]) pixels): an empty or all-over picture" ; return }
@@ -346,6 +347,11 @@ if ($SelfTest) {
         @{ Name = "a document type"; Want = "document type"; Do = { Edit-Fixture "$svgDir/$one.svg" "<svg " "<!DOCTYPE svg><svg " } },
         @{ Name = "another square"; Want = "not an svg of 200 x 200"; Do = { Edit-Fixture "$svgDir/$one.svg" "viewBox=`"0 0 200 200`"" "viewBox=`"0 0 100 100`"" } },
         @{ Name = "a large source"; Want = "svg: more than"; Do = { Edit-Fixture "$svgDir/$one.svg" "</svg>" ("<g/>" * 3000 + "</svg>") } },
+        @{ Name = "not XML"; Want = "not XML"; Do = { Edit-Fixture "$svgDir/$one.svg" "</svg>" "</g></svg>" } },
+        @{ Name = "text in a source"; Want = "holds text"; Do = { Edit-Fixture "$svgDir/$one.svg" "</svg>" "<g>words</g></svg>" } },
+        @{ Name = "an unknown key"; Want = "unknown key author"; Do = { Edit-Fixture $catalogue "id = `"$one`"`n" "id = `"$one`"`nauthor = `"x`"`n" } },
+        @{ Name = "no folder of sources"; Want = "missing: $svgDir`n"; Do = { Remove-Item -LiteralPath (Join-Path $base $svgDir) -Recurse -Force } },
+        @{ Name = "a damaged picture"; Want = "$one.png: damaged"; Do = { $b = $picture::Encode($side, 0xfff4e0, 0.6); Set-Picture ([byte[]]$b[0..99]) } },
         @{ Name = "a large picture"; Want = "png: more than"; Do = { Set-Picture (New-Object byte[] ($maxPng + 1)) } },
         @{ Name = "no PNG"; Want = "not a PNG"; Do = { Set-Picture (New-Object byte[] 100) } },
         @{ Name = "another size"; Want = "256 x 256, not"; Do = { Set-Picture ($picture::Encode(256, 0xffffff, 0.5)) } },

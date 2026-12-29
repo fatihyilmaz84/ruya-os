@@ -13,3 +13,8 @@ you changed, and share a changed picture under the same licence.
 The credit line to copy:
 
     Avatars by the RuyaOS project, ruyaos.org, CC BY-SA 4.0
+
+An extra permission, next to the licence: showing a player's avatar while running on RuyaOS needs no
+credit line of its own, because RuyaOS gives the credit itself (Settings, About). Every other use follows
+CC BY-SA 4.0: a picture in a game's own files, on a website or in a video carries the credit line and
+keeps the licence.

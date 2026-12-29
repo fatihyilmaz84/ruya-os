@@ -268,7 +268,7 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
 LABEL containers.bootc=1 \
       org.opencontainers.image.title="RuyaOS" \
       org.opencontainers.image.version="${RUYA_VERSION}" \
-      org.opencontainers.image.licenses="GPL-3.0-or-later AND (MIT OR Apache-2.0)"
+      org.opencontainers.image.licenses="GPL-3.0-or-later AND (MIT OR Apache-2.0) AND Apache-2.0 AND OFL-1.1 AND CC0-1.0 AND CC-BY-SA-4.0"
 
 # Warnings are fatal: the image was warning-free as of 0.0.2, keep it that way.
 RUN bootc container lint --fatal-warnings
