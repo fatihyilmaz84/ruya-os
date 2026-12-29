@@ -32,7 +32,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
         if (m_sweep == Sweep::Asked)
             m_sweepKeep.unite(listedIds()); // a profile made while the sweep asks is never swept
         emit profilesChanged();
-        emit activeProfileChanged(); // `active` resolves against the new list
+        announceActive(); // `active` resolves against the new list
         sweepWhenListed();
     });
     connect(m_backend.get(), &ProfilesBackend::guestsListed, this, [this](const QList<GuestInfo> &list) {
@@ -72,7 +72,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
     connect(m_backend.get(), &ProfilesBackend::activeChanged, this, [this](const QString &id) {
         if (id != m_active) {
             m_active = id;
-            emit activeProfileChanged();
+            announceActive();
         }
     });
     connect(m_backend.get(), &ProfilesBackend::availabilityChanged, this, [this](bool available) {
@@ -184,6 +184,16 @@ void Profiles::finishSweep(const QString &status, const QStringList &stored)
     }
 }
 
+void Profiles::announceActive()
+{
+    emit activeProfileChanged();
+    const QString now = m_active + QLatin1Char(' ') + active().value(QStringLiteral("role")).toString();
+    if (now == m_person)
+        return;
+    m_person = now;
+    emit personChanged();
+}
+
 QVariantMap Profiles::active() const
 {
     for (const QVariant &v : m_profiles) {
@@ -233,10 +243,12 @@ void Profiles::lock()
     m_backend->lock();
 }
 
-void Profiles::createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
-                             const QString &pin)
+int Profiles::createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
+                            const QString &pin)
 {
-    m_backend->createProfile(adminId, adminPin, profile, pin);
+    const int requestId = ++m_lastRequest;
+    m_backend->createProfile(requestId, adminId, adminPin, profile, pin);
+    return requestId;
 }
 
 void Profiles::setPin(const QString &id, const QString &oldPin, const QString &newPin)
@@ -244,9 +256,11 @@ void Profiles::setPin(const QString &id, const QString &oldPin, const QString &n
     m_backend->setPin(id, oldPin, newPin);
 }
 
-void Profiles::updateProfile(const QString &id, const QVariantMap &changes)
+int Profiles::updateProfile(const QString &id, const QVariantMap &changes)
 {
-    m_backend->updateProfile(id, changes);
+    const int requestId = ++m_lastRequest;
+    m_backend->updateProfile(requestId, id, changes);
+    return requestId;
 }
 
 void Profiles::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
@@ -256,7 +270,7 @@ void Profiles::deleteProfile(const QString &adminId, const QString &adminPin, co
 
 int Profiles::verifyAdmin(const QString &adminId, const QString &adminPin)
 {
-    const int tryId = ++m_lastTry;
+    const int tryId = ++m_lastRequest;
     m_backend->verifyAdmin(tryId, adminId, adminPin);
     return tryId;
 }
@@ -268,7 +282,7 @@ void Profiles::askAdminLockout(const QString &adminId)
 
 int Profiles::verifyPin(const QString &id, const QString &pin)
 {
-    const int tryId = ++m_lastTry;
+    const int tryId = ++m_lastRequest;
     m_backend->verifyPin(tryId, id, pin);
     return tryId;
 }

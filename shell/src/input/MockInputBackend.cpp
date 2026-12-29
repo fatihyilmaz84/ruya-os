@@ -92,7 +92,11 @@ MockInputBackend::MockInputBackend(QObject *parent)
               }
               return QString();
           },
-          validAppId)
+          validAppId,
+          [this](const QString &console) {
+              const bool guest = m_guests.contains(console) && console != m_profile;
+              return guest ? QLatin1String("") + m_profile : QString();
+          })
 {
     setDefaultDevices();
     m_clock.start();
@@ -321,7 +325,7 @@ static bool validPads(const QString &pads)
     return pads == QLatin1String("match") || pads == QLatin1String("xbox");
 }
 
-void MockInputBackend::setRoute(const QString &route, const QString &instance, const QString &appId,
+void MockInputBackend::setRoute(const QString &route, const QString &instance, const QString &appId, const QString &item,
                                 const QString &profile, const QString &pads)
 {
     const quint64 request = beginRoute();
@@ -329,12 +333,13 @@ void MockInputBackend::setRoute(const QString &route, const QString &instance, c
         {QStringLiteral("route"), route},
         {QStringLiteral("instance"), instance},
         {QStringLiteral("appId"), appId},
+        {QStringLiteral("item"), item},
         {QStringLiteral("profile"), profile},
         {QStringLiteral("pads"), pads},
     });
     QString status = QStringLiteral("ok");
     const bool padsOk = instance.isEmpty() ? pads.isEmpty() : validPads(pads);
-    const bool appOk = appId.isEmpty() || validAppId(appId);
+    const bool itemOk = item.isEmpty() == appId.isEmpty() && m_profiles.runs(appId, item);
     bool shapeOk = false;
     if (route == QLatin1String("app"))
         shapeOk = !instance.isEmpty() && !appId.isEmpty() && !profile.isEmpty();
@@ -346,7 +351,7 @@ void MockInputBackend::setRoute(const QString &route, const QString &instance, c
         shapeOk = instance.isEmpty() && appId.isEmpty() && profile.isEmpty();
     if (m_fail)
         status = QStringLiteral("failed");
-    else if (!shapeOk || !appOk || !padsOk)
+    else if (!shapeOk || !itemOk || !padsOk)
         status = QStringLiteral("invalid");
 
     if (status == QLatin1String("ok")) {
@@ -398,10 +403,11 @@ void MockInputBackend::setRoute(const QString &route, const QString &instance, c
     QTimer::singleShot(0, this, [this, request, status] { deliverRoute(request, status); });
 }
 
-void MockInputBackend::preparePads(int call, const QString &appId, const QString &profile, const QString &pads)
+void MockInputBackend::preparePads(int call, const QString &appId, const QString &item, const QString &profile, const QString &pads)
 {
     m_prepareCalls.append(QVariantMap{
         {QStringLiteral("appId"), appId},
+        {QStringLiteral("item"), item},
         {QStringLiteral("profile"), profile},
         {QStringLiteral("pads"), pads},
         {QStringLiteral("route"), m_route},
@@ -409,7 +415,7 @@ void MockInputBackend::preparePads(int call, const QString &appId, const QString
     QString status = QStringLiteral("ok");
     if (m_fail)
         status = QStringLiteral("failed");
-    else if (!validAppId(appId) || !validPads(pads))
+    else if (item.isEmpty() || !m_profiles.runs(appId, item) || !validPads(pads))
         status = QStringLiteral("invalid");
     else if (profile.isEmpty())
         status = QStringLiteral("unknown-profile");

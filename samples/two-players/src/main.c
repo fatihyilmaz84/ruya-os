@@ -5,6 +5,8 @@
  *  - on RuyaOS player 2 is player 2 in the game too, whichever controller came first (ruya_input_seat); on a PC,
  *    where nobody knows, a controller takes the first free place;
  *  - a player whose controller went keeps the place, and goes on when it is back;
+ *  - on RuyaOS the console says who sits where (ruya_players_update): each player has the colour they chose, and
+ *    another person in a seat starts at zero, and the points from before stay on the screen as a result;
  *  - SDL names the button (A or Cross) and rumbles.
  */
 #include <stdio.h>
@@ -14,6 +16,7 @@
 #include <SDL3/SDL.h>
 
 #include "ruya-input.h"
+#include "ruya-players.h"
 
 #define PLAYERS 4
 /* The world is 640x360 and SDL scales it to the screen: its 8 px font is 24 px at 1080p, the smallest text the guide
@@ -22,6 +25,7 @@
 #define WORLD_H 360.0f
 #define SAFE_X 32.0f
 #define SAFE_Y 18.0f
+#define RESULTS_X 440.0f
 #define SIZE 24.0f
 #define SPEED 160.0f /* a second */
 
@@ -29,9 +33,73 @@ struct player {
     int joined;       /* once; the place stays theirs */
     SDL_Gamepad *pad; /* NULL: no controller now */
     float x, y;
+    int points;       /* one for each press of the bottom button */
+    uint32_t person;  /* whose points they are: ruya_player.person, or 0 */
+    uint32_t colour;  /* the one this person chose, 0xRRGGBB; 0: the game's own */
 };
 
 static struct player players[PLAYERS];
+static ruya_players people; /* who sits where */
+static int answered;        /* the console has said it once */
+
+static struct result {
+    int player, points;
+} *results; /* of everybody who does not play any more, the last one at the end */
+static int result_count;
+
+/* What the console says of a place. NULL: it says that nobody sits there, or no console says anything. */
+static const ruya_player *person_at(const struct player *p)
+{
+    for (int i = 0; people.source == RUYA_PLAYERS_CONSOLE && i < people.count; i++)
+        if (people.player[i].slot == (int)(p - players) + 1)
+            return &people.player[i];
+    return NULL;
+}
+
+/* At the player's own spot, without a point. */
+static void start(struct player *p)
+{
+    p->points = 0;
+    p->x = WORLD_W * (float)(p - players + 1) / (PLAYERS + 1) - SIZE / 2;
+    p->y = WORLD_H / 2;
+}
+
+/* The points of whoever played here stay as a result. */
+static void put_aside(const struct player *p)
+{
+    struct result *more = p->points ? SDL_realloc(results, (size_t)(result_count + 1) * sizeof *more) : NULL;
+    if (!more)
+        return;
+    results = more;
+    results[result_count++] = (struct result){(int)(p - players) + 1, p->points};
+}
+
+/* Something changed in `people`. Somebody who is not there any more keeps what they had: the place is not drawn. */
+static void look_who_changed(void)
+{
+    if (people.source != RUYA_PLAYERS_CONSOLE) {
+        printf("two-players: %s\n", people.source == RUYA_PLAYERS_NOT_YET ? "asking who plays" : "no console: whoever has a controller plays");
+        return;
+    }
+    for (int i = 0; i < people.count; i++) {
+        const ruya_player *who = &people.player[i];
+        struct player *p = &players[who->slot - 1];
+        p->colour = who->color;
+        /* Who played here before the console's first answer goes on: it only says who they are. */
+        const int same = answered ? p->person == who->person : p->joined;
+        p->person = who->person;
+        if (same)
+            continue;
+        put_aside(p); /* another person may sit here now, whatever else is the same */
+        start(p);
+        printf("two-players: player %d starts at zero\n", who->slot);
+    }
+    answered = 1;
+    printf("two-players: the console says:");
+    for (int i = 0; i < people.count; i++)
+        printf(" %d #%06x%s", people.player[i].slot, (unsigned)people.player[i].color, people.player[i].away ? " (away)" : "");
+    putchar('\n');
+}
 
 static struct player *player_with(SDL_JoystickID id)
 {
@@ -73,8 +141,7 @@ static void controller_added(SDL_JoystickID id)
            SDL_GetGamepadName(pad), seat, path ? path : "no path");
     if (!p->joined) {
         p->joined = 1;
-        p->x = WORLD_W * (float)(p - players + 1) / (PLAYERS + 1) - SIZE / 2;
-        p->y = WORLD_H / 2;
+        start(p);
     }
 }
 
@@ -109,6 +176,7 @@ static void button_down(const SDL_GamepadButtonEvent *e)
     struct player *p = player_with(e->which);
     if (!p || e->button != SDL_GAMEPAD_BUTTON_SOUTH)
         return;
+    p->points++;
     SDL_RumbleGamepad(p->pad, 0x6000, 0x6000, 250); /* false when it has no motors, which is fine */
     printf("two-players: player %d pressed %s\n", (int)(p - players) + 1, south_of(p->pad));
 }
@@ -131,32 +199,59 @@ static void move(struct player *p, float seconds)
     p->y = SDL_clamp(p->y, SAFE_Y + 48, WORLD_H - SAFE_Y - SIZE); /* below the text */
 }
 
+static void ink(SDL_Renderer *r, uint32_t colour)
+{
+    SDL_SetRenderDrawColor(r, (Uint8)(colour >> 16), (Uint8)(colour >> 8), (Uint8)colour, 255);
+}
+
+#define DARK 0x0e1224
+#define LIGHT 0xf0f4ff
+
+/* What can be read on a colour: any player may have chosen a dark one. */
+static uint32_t readable_on(uint32_t colour)
+{
+    return ((colour >> 16 & 255) * 299 + (colour >> 8 & 255) * 587 + (colour & 255) * 114) / 1000 < 128 ? LIGHT : DARK;
+}
+
 static void draw(SDL_Renderer *r)
 {
-    static const SDL_Color colours[PLAYERS] = {{90, 190, 255, 255}, {255, 130, 110, 255}, {130, 220, 120, 255}, {255, 205, 60, 255}};
+    static const uint32_t own_colours[PLAYERS] = {0x5abeff, 0xff826e, 0x82dc78, 0xffcd3c};
     int anyone = 0;
-    SDL_SetRenderDrawColor(r, 14, 18, 36, 255);
+    ink(r, DARK);
     SDL_RenderClear(r);
     for (int i = 0; i < PLAYERS; i++) {
         const struct player *p = &players[i];
-        const SDL_FRect square = {p->x, p->y, SIZE, SIZE};
-        if (!p->joined)
+        const ruya_player *who = person_at(p);
+        const uint32_t colour = p->colour ? p->colour : own_colours[i];
+        const float line = SAFE_Y + 12.0f * i;
+        const SDL_FRect square = {p->x, p->y, SIZE, SIZE}, dot = {SAFE_X, line, 8, 8};
+        /* The console knows who left. Without one, a player whose controller went may come back. */
+        if (!p->pad && !(people.source == RUYA_PLAYERS_CONSOLE ? who != NULL : p->joined))
             continue;
         anyone = 1;
-        /* A number and not only a colour: not everyone tells the colours apart. */
-        SDL_SetRenderDrawColor(r, colours[i].r, colours[i].g, colours[i].b, 255);
-        if (p->pad) {
-            SDL_RenderDebugTextFormat(r, SAFE_X, SAFE_Y + 12.0f * i, "Player %d   %s: rumble", i + 1, south_of(p->pad));
+        ink(r, colour);
+        SDL_RenderFillRect(r, &dot);
+        if (p->pad && !(who && who->away)) { /* a controller that ran flat is still there for SDL: the console knows */
             SDL_RenderFillRect(r, &square);
-            SDL_SetRenderDrawColor(r, 14, 18, 36, 255);
+            ink(r, LIGHT);
+            SDL_RenderDebugTextFormat(r, SAFE_X + 16, line, "Player %d   %s: rumble   points: %d", i + 1, south_of(p->pad), p->points);
+            ink(r, readable_on(colour));
         } else {
-            SDL_RenderDebugTextFormat(r, SAFE_X, SAFE_Y + 12.0f * i, "Player %d   controller away", i + 1);
             SDL_RenderRect(r, &square); /* only its outline: nobody moves it */
+            ink(r, LIGHT);
+            SDL_RenderDebugTextFormat(r, SAFE_X + 16, line, "Player %d   controller away", i + 1);
         }
+        /* A number and not only a colour: not everyone tells the colours apart, and two players can have the same. */
         SDL_RenderDebugTextFormat(r, p->x + 8, p->y + 8, "%d", i + 1);
     }
+    for (int i = 0; i < 3 && i < result_count; i++) { /* the last three, beside who plays now */
+        const struct result *one = &results[result_count - 1 - i];
+        ink(r, LIGHT);
+        SDL_RenderDebugText(r, RESULTS_X, SAFE_Y, "Results");
+        SDL_RenderDebugTextFormat(r, RESULTS_X, SAFE_Y + 12.0f * (i + 1), "Player %d: %d", one->player, one->points);
+    }
     if (!anyone) {
-        SDL_SetRenderDrawColor(r, 240, 244, 255, 255);
+        ink(r, LIGHT);
         SDL_RenderDebugText(r, SAFE_X, SAFE_Y, "Connect a controller");
     }
     SDL_RenderPresent(r);
@@ -207,6 +302,8 @@ int main(int argc, char **argv)
                 break;
             }
         }
+        if (ruya_players_update(&people) > 0) /* it never waits */
+            look_who_changed();
         Uint64 now = SDL_GetTicks();
         float seconds = SDL_min((float)(now - last) / 1000.0f, 0.1f); /* a long pause must not move anyone far */
         last = now;
@@ -219,6 +316,7 @@ int main(int argc, char **argv)
 
     for (int i = 0; i < PLAYERS; i++)
         SDL_CloseGamepad(players[i].pad); /* NULL is fine */
+    SDL_free(results);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();

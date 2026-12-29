@@ -15,6 +15,8 @@ FocusScope {
     property bool dimmed: false
     // Dimmed, and Accept says a reason that stands nowhere on the screen now: the hint bar keeps its A (ControlState.resolveHints).
     property bool answers: false
+    // Its action runs and the label says so: the button stays at full contrast and keeps the focus, and Accept does nothing.
+    property bool busy: false
     // Accept is handled by the owner (AcceptHold: on release, with a long press): the button then lets the
     // key through instead of acting on the press, dimmed or not (HeroBlock, RUY-16); the owner's tap calls
     // `ControlState.activate(button)`, which emits `accepted()`, or `blocked()` while dimmed.
@@ -78,6 +80,12 @@ FocusScope {
     }
 
     // The one accept path of both button kinds (ControlState.press, then activate): a dimmed button emits `blocked()`.
-    Keys.onReturnPressed: event => ControlState.press(button, event)
-    Keys.onEnterPressed: event => ControlState.press(button, event)
+    function press(event) {
+        if (busy)
+            event.accepted = true
+        else
+            ControlState.press(button, event)
+    }
+    Keys.onReturnPressed: event => press(event)
+    Keys.onEnterPressed: event => press(event)
 }

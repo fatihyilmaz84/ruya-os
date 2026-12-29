@@ -2811,7 +2811,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+544"/>
+        <location filename="../qml/GameControls.qml" line="+548"/>
         <location line="+187"/>
         <source>Could not save to the USB drive</source>
         <translation>USB belleğe kaydedilemedi</translation>
@@ -2820,12 +2820,12 @@ Bu geri alınamaz.</translation>
         <location line="-215"/>
         <location line="+28"/>
         <location line="+187"/>
-        <location line="+36"/>
+        <location line="+38"/>
         <source>Try again.</source>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="-251"/>
+        <location line="-253"/>
         <source>Could not save the change</source>
         <translation>Değişiklik kaydedilemedi</translation>
     </message>
@@ -2861,13 +2861,23 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>No room for more controls</source>
+        <translation>Daha fazla kontrol ayarı için yer yok</translation>
+    </message>
+    <message>
+        <location line="+0"/>
         <source>That file can&apos;t be used</source>
         <translation>Bu dosya kullanılamıyor</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>It is larger than 64 KB.</source>
-        <translation>64 KB&apos;tan büyük.</translation>
+        <location line="+9"/>
+        <source>Reset the controls of a game you no longer play, then try again.</source>
+        <translation>Artık oynamadığınız bir oyunun kontrollerini sıfırlayıp yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is too big for a controls file.</source>
+        <translation>Bir kontrol dosyası için çok büyük.</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6199,32 +6209,22 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManageProfilesPane</name>
     <message>
-        <location filename="../qml/ManageProfilesPane.qml" line="+162"/>
+        <location filename="../qml/ManageProfilesPane.qml" line="+127"/>
         <source>Your own profile is under My profile.</source>
         <translation>Kendi profiliniz Profilim bölümünde.</translation>
     </message>
     <message>
-        <location line="-64"/>
-        <source>Enter a name first.</source>
-        <translation>Önce bir ad girin.</translation>
-    </message>
-    <message>
-        <location line="+38"/>
-        <source>Profile “%1” created.</source>
-        <translation>“%1” profili oluşturuldu.</translation>
-    </message>
-    <message>
-        <location line="-52"/>
+        <location line="-60"/>
         <source>Profile “%1” deleted.</source>
         <translation>“%1” profili silindi.</translation>
     </message>
     <message>
-        <location line="+83"/>
+        <location line="+64"/>
         <source>PIN</source>
         <translation>PIN</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>You</source>
         <translation>Siz</translation>
     </message>
@@ -6232,36 +6232,6 @@ Bu geri alınamaz.</translation>
         <location line="+21"/>
         <source>Add profile</source>
         <translation>Profil ekle</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Close</source>
-        <translation>Kapat</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Name</source>
-        <translation>Ad</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Not set</source>
-        <translation>Ayarlanmadı</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Profile name</source>
-        <translation>Profil adı</translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Protect with a PIN</source>
-        <translation>PIN ile koru</translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Create profile</source>
-        <translation>Profil oluştur</translation>
     </message>
 </context>
 <context>
@@ -6351,7 +6321,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>MyProfilePane</name>
     <message>
-        <location filename="../qml/MyProfilePane.qml" line="+59"/>
+        <location filename="../qml/MyProfilePane.qml" line="+60"/>
         <source>Profile renamed.</source>
         <translation>Profil yeniden adlandırıldı.</translation>
     </message>
@@ -7411,7 +7381,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>PinPad</name>
     <message>
-        <location filename="../qml/PinPad.qml" line="+72"/>
+        <location filename="../qml/PinPad.qml" line="+76"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -7431,7 +7401,12 @@ Bu geri alınamaz.</translation>
         <translation>Kimin PIN&apos;i?</translation>
     </message>
     <message>
-        <location line="+86"/>
+        <location line="+1"/>
+        <source>Repeat the PIN</source>
+        <translation>PIN&apos;i tekrar girin</translation>
+    </message>
+    <message>
+        <location line="+92"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Bir yöneticinin PIN&apos;ini girin</translation>
     </message>
@@ -7458,17 +7433,12 @@ Bu geri alınamaz.</translation>
         <translation>Giriş yapılamadı (%1).</translation>
     </message>
     <message>
-        <location line="-276"/>
+        <location line="-283"/>
         <source>Enter PIN for %1</source>
         <translation>%1 için PIN girin</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Confirm PIN</source>
-        <translation>PIN&apos;i onaylayın</translation>
-    </message>
-    <message>
-        <location line="+520"/>
+        <location line="+528"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Çok fazla deneme. %1 sn sonra tekrar deneyin.</translation>
     </message>
@@ -8462,14 +8432,53 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileAddFlow</name>
     <message>
-        <location filename="../qml/ProfileAddFlow.qml" line="+38"/>
-        <source>Choose a PIN</source>
-        <translation>Bir PIN seçin</translation>
+        <location filename="../qml/ProfileAddFlow.qml" line="+43"/>
+        <source>Choose a PIN for %1</source>
+        <translation>%1 için bir PIN seçin</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Enter your PIN to confirm</source>
-        <translation>Onaylamak için PIN&apos;inizi girin</translation>
+        <location line="+9"/>
+        <source>%1, enter your PIN</source>
+        <translation>%1, PIN&apos;inizi girin</translation>
+    </message>
+</context>
+<context>
+    <name>ProfileAddSheet</name>
+    <message>
+        <location filename="../qml/ProfileAddSheet.qml" line="+21"/>
+        <source>Add profile</source>
+        <translation>Profil ekle</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Create profile</source>
+        <translation>Profil oluştur</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Creating…</source>
+        <translation>Oluşturuluyor…</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Enter a name first.</source>
+        <translation>Önce bir ad girin.</translation>
+    </message>
+    <message>
+        <location line="+50"/>
+        <location line="+2"/>
+        <source>Name</source>
+        <translation>Ad</translation>
+    </message>
+    <message>
+        <location line="-1"/>
+        <source>Not set</source>
+        <translation>Ayarlanmadı</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Protect with a PIN</source>
+        <translation>PIN ile koru</translation>
     </message>
 </context>
 <context>
@@ -8498,7 +8507,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileManageFlow</name>
     <message>
-        <location filename="../qml/ProfileManageFlow.qml" line="+38"/>
+        <location filename="../qml/ProfileManageFlow.qml" line="+39"/>
         <source>Profile name</source>
         <translation>Profil adı</translation>
     </message>
@@ -8614,7 +8623,7 @@ Bu geri alınamaz.</translation>
         <translation>Bir şeyler ters gitti. Lütfen tekrar deneyin.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>The profile could not be created. Try again.</source>
         <translation>Profil oluşturulamadı. Yeniden deneyin.</translation>
     </message>
@@ -9161,7 +9170,7 @@ Bu geri alınamaz.</translation>
     <name>SettingsPage</name>
     <message>
         <location filename="../qml/SettingsPage.qml" line="+15"/>
-        <location line="+140"/>
+        <location line="+144"/>
         <source>Settings</source>
         <translation>Ayarlar</translation>
     </message>

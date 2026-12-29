@@ -1101,3 +1101,52 @@ fn a_file_moved_aside_is_kept_whole_under_a_name_that_says_what_it_was() {
     let time = name.strip_prefix("p1.json.corrupt-").expect(name);
     assert!(time.parse::<u64>().is_ok(), "{name}");
 }
+
+/// The copies kept of `ledger.tsv` in `dir` with their texts, by name.
+fn copies(dir: &Path) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .map(|e| (e.file_name().into_string().unwrap(), e.path()))
+        .filter_map(|(name, path)| {
+            let time = name.strip_prefix("ledger.tsv.corrupt-")?;
+            Some((time.to_owned(), std::fs::read_to_string(path).unwrap()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+fn copy(time: &str, text: &str) -> (String, String) {
+    (time.to_owned(), text.to_owned())
+}
+
+#[test]
+fn the_newest_copies_of_a_file_are_kept_and_none_replaces_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ledger.tsv");
+    let other = dir.path().join("open.tsv.corrupt-1");
+    std::fs::write(&other, "another file's").unwrap();
+    let set_aside = |text: &str, secs| {
+        std::fs::write(&path, text).unwrap();
+        crate::move_aside_at(&path, secs).unwrap();
+    };
+    set_aside("1", 100);
+    set_aside("2", 100);
+    assert_eq!(copies(dir.path()), [copy("100", "1"), copy("100-1", "2")]);
+    set_aside("3", 200);
+    set_aside("4", 300);
+    assert_eq!(
+        copies(dir.path()),
+        [copy("100-1", "2"), copy("200", "3"), copy("300", "4")],
+        "the newest MAX_ASIDE"
+    );
+    // A clock before NTP: what was just moved is still the newest.
+    set_aside("5", 50);
+    set_aside("6", 40);
+    assert_eq!(
+        copies(dir.path()),
+        [copy("300", "4"), copy("300-1", "5"), copy("300-2", "6")]
+    );
+    assert!(other.exists());
+}

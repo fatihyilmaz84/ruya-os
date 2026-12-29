@@ -489,10 +489,17 @@ void Input::assignProfile(const QString &profile, const QString &scope, const QS
                 Purpose::Plain);
 }
 
-void Input::getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId)
+void Input::getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId, const QString &item)
 {
     callProfile(QStringLiteral("GetEffectiveProfile"),
-                {{QStringLiteral("profile"), profile}, {QStringLiteral("device_id"), deviceId}, {QStringLiteral("app_id"), appId}},
+                {{QStringLiteral("profile"), profile}, {QStringLiteral("device_id"), deviceId}, {QStringLiteral("app_id"), appId},
+                 {QStringLiteral("item"), item}},
+                Purpose::Plain);
+}
+
+void Input::forgetItemControls(const QString &profile, const QString &item)
+{
+    callProfile(QStringLiteral("ForgetItemControls"), {{QStringLiteral("profile"), profile}, {QStringLiteral("item"), item}},
                 Purpose::Plain);
 }
 
@@ -672,8 +679,10 @@ void Input::onProfileReply(quint64 token, const QString &method, const QVariantM
                              args.value(QStringLiteral("profile_id")).toString(), status);
     else if (method == QLatin1String("GetEffectiveProfile"))
         emit effectiveProfileFetched(profile, args.value(QStringLiteral("device_id")).toString(),
-                                     args.value(QStringLiteral("app_id")).toString(), status,
+                                     args.value(QStringLiteral("app_id")).toString(), args.value(QStringLiteral("item")).toString(), status,
                                      reply.value(QStringLiteral("json")).toString(), reply.value(QStringLiteral("chain")).toStringList());
+    else if (method == QLatin1String("ForgetItemControls"))
+        emit itemControlsForgotten(profile, args.value(QStringLiteral("item")).toString(), status);
     else if (method == QLatin1String("ForgetConsoleProfile")) {
         // Not retried and not shown: the next start's sweep forgets what is left (RUY-468).
         if (status != QLatin1String("ok"))
@@ -748,11 +757,11 @@ void Input::mockSetProfileStatus(const QString &method, const QString &status)
         mock->setProfileStatus(method, status);
 }
 
-void Input::setRoute(const QString &route, const QString &instance, const QString &appId, const QString &profile,
-                     const QString &pads)
+void Input::setRoute(const QString &route, const QString &instance, const QString &appId, const QString &item,
+                     const QString &profile, const QString &pads)
 {
-    const bool same = route == m_route && instance == m_instance && appId == m_appId && profile == m_profile
-                      && pads == m_padChoice;
+    const bool same = route == m_route && instance == m_instance && appId == m_appId && item == m_item
+                      && profile == m_profile && pads == m_padChoice;
     // The same route again: nothing to do while its call is on its way or was answered "ok"; a
     // failed or refused one is sent again.
     if (same && (m_status.isEmpty() || m_status == QLatin1String("ok")))
@@ -762,6 +771,7 @@ void Input::setRoute(const QString &route, const QString &instance, const QStrin
         m_route = route;
         m_instance = instance;
         m_appId = appId;
+        m_item = item;
         m_profile = profile;
         m_padChoice = pads;
         emit routeChanged();
@@ -779,10 +789,10 @@ void Input::setRoute(const QString &route, const QString &instance, const QStrin
     send();
 }
 
-int Input::preparePads(const QString &appId, const QString &profile, const QString &pads)
+int Input::preparePads(const QString &appId, const QString &item, const QString &profile, const QString &pads)
 {
     const int call = ++m_lastPrepare;
-    m_backend->preparePads(call, appId, profile, pads);
+    m_backend->preparePads(call, appId, item, profile, pads);
     return call;
 }
 
@@ -811,7 +821,7 @@ void Input::send()
         m_status.clear();
         emit statusChanged();
     }
-    m_backend->setRoute(m_route, m_instance, m_appId, m_profile, m_padChoice);
+    m_backend->setRoute(m_route, m_instance, m_appId, m_item, m_profile, m_padChoice);
 }
 
 QVariantList Input::mockCalls() const

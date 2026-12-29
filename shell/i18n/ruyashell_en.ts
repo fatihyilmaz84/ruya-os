@@ -2823,7 +2823,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>GameControls</name>
     <message>
-        <location filename="../qml/GameControls.qml" line="+544"/>
+        <location filename="../qml/GameControls.qml" line="+548"/>
         <location line="+187"/>
         <source>Could not save to the USB drive</source>
         <translation>Could not save to the USB drive</translation>
@@ -2832,12 +2832,12 @@ This can&apos;t be undone.</translation>
         <location line="-215"/>
         <location line="+28"/>
         <location line="+187"/>
-        <location line="+36"/>
+        <location line="+38"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="-251"/>
+        <location line="-253"/>
         <source>Could not save the change</source>
         <translation>Could not save the change</translation>
     </message>
@@ -2873,13 +2873,23 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>No room for more controls</source>
+        <translation>No room for more controls</translation>
+    </message>
+    <message>
+        <location line="+0"/>
         <source>That file can&apos;t be used</source>
         <translation>That file can&apos;t be used</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>It is larger than 64 KB.</source>
-        <translation>It is larger than 64 KB.</translation>
+        <location line="+9"/>
+        <source>Reset the controls of a game you no longer play, then try again.</source>
+        <translation>Reset the controls of a game you no longer play, then try again.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>It is too big for a controls file.</source>
+        <translation>It is too big for a controls file.</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6260,32 +6270,22 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManageProfilesPane</name>
     <message>
-        <location filename="../qml/ManageProfilesPane.qml" line="+162"/>
+        <location filename="../qml/ManageProfilesPane.qml" line="+127"/>
         <source>Your own profile is under My profile.</source>
         <translation>Your own profile is under My profile.</translation>
     </message>
     <message>
-        <location line="-64"/>
-        <source>Enter a name first.</source>
-        <translation>Enter a name first.</translation>
-    </message>
-    <message>
-        <location line="+38"/>
-        <source>Profile “%1” created.</source>
-        <translation>Profile “%1” created.</translation>
-    </message>
-    <message>
-        <location line="-52"/>
+        <location line="-60"/>
         <source>Profile “%1” deleted.</source>
         <translation>Profile “%1” deleted.</translation>
     </message>
     <message>
-        <location line="+83"/>
+        <location line="+64"/>
         <source>PIN</source>
         <translation>PIN</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>You</source>
         <translation>You</translation>
     </message>
@@ -6293,36 +6293,6 @@ This can&apos;t be undone.</translation>
         <location line="+21"/>
         <source>Add profile</source>
         <translation>Add profile</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Close</source>
-        <translation>Close</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Name</source>
-        <translation>Name</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Not set</source>
-        <translation>Not set</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Profile name</source>
-        <translation>Profile name</translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Protect with a PIN</source>
-        <translation>Protect with a PIN</translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Create profile</source>
-        <translation>Create profile</translation>
     </message>
 </context>
 <context>
@@ -6413,7 +6383,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>MyProfilePane</name>
     <message>
-        <location filename="../qml/MyProfilePane.qml" line="+59"/>
+        <location filename="../qml/MyProfilePane.qml" line="+60"/>
         <source>Profile renamed.</source>
         <translation>Profile renamed.</translation>
     </message>
@@ -7478,7 +7448,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>PinPad</name>
     <message>
-        <location filename="../qml/PinPad.qml" line="+72"/>
+        <location filename="../qml/PinPad.qml" line="+76"/>
         <source>Select</source>
         <translation>Select</translation>
     </message>
@@ -7498,7 +7468,12 @@ This can&apos;t be undone.</translation>
         <translation>Whose PIN?</translation>
     </message>
     <message>
-        <location line="+86"/>
+        <location line="+1"/>
+        <source>Repeat the PIN</source>
+        <translation>Repeat the PIN</translation>
+    </message>
+    <message>
+        <location line="+92"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
@@ -7526,17 +7501,12 @@ This can&apos;t be undone.</translation>
         <translation>Could not sign in (%1).</translation>
     </message>
     <message>
-        <location line="-276"/>
+        <location line="-283"/>
         <source>Enter PIN for %1</source>
         <translation>Enter PIN for %1</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Confirm PIN</source>
-        <translation>Confirm PIN</translation>
-    </message>
-    <message>
-        <location line="+520"/>
+        <location line="+528"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Too many attempts. Try again in %1 s.</translation>
     </message>
@@ -8535,14 +8505,53 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfileAddFlow</name>
     <message>
-        <location filename="../qml/ProfileAddFlow.qml" line="+38"/>
-        <source>Choose a PIN</source>
-        <translation>Choose a PIN</translation>
+        <location filename="../qml/ProfileAddFlow.qml" line="+43"/>
+        <source>Choose a PIN for %1</source>
+        <translation>Choose a PIN for %1</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Enter your PIN to confirm</source>
-        <translation>Enter your PIN to confirm</translation>
+        <location line="+9"/>
+        <source>%1, enter your PIN</source>
+        <translation>%1, enter your PIN</translation>
+    </message>
+</context>
+<context>
+    <name>ProfileAddSheet</name>
+    <message>
+        <location filename="../qml/ProfileAddSheet.qml" line="+21"/>
+        <source>Add profile</source>
+        <translation>Add profile</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Create profile</source>
+        <translation>Create profile</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Creating…</source>
+        <translation>Creating…</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Enter a name first.</source>
+        <translation>Enter a name first.</translation>
+    </message>
+    <message>
+        <location line="+50"/>
+        <location line="+2"/>
+        <source>Name</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <location line="-1"/>
+        <source>Not set</source>
+        <translation>Not set</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Protect with a PIN</source>
+        <translation>Protect with a PIN</translation>
     </message>
 </context>
 <context>
@@ -8571,7 +8580,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfileManageFlow</name>
     <message>
-        <location filename="../qml/ProfileManageFlow.qml" line="+38"/>
+        <location filename="../qml/ProfileManageFlow.qml" line="+39"/>
         <source>Profile name</source>
         <translation>Profile name</translation>
     </message>
@@ -8688,7 +8697,7 @@ This can&apos;t be undone.</translation>
         <translation>Something went wrong. Please try again.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>The profile could not be created. Try again.</source>
         <translation>The profile could not be created. Try again.</translation>
     </message>
@@ -9240,7 +9249,7 @@ This can&apos;t be undone.</translation>
     <name>SettingsPage</name>
     <message>
         <location filename="../qml/SettingsPage.qml" line="+15"/>
-        <location line="+140"/>
+        <location line="+144"/>
         <source>Settings</source>
         <translation>Settings</translation>
     </message>

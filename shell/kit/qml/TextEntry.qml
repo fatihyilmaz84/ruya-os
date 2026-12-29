@@ -38,6 +38,8 @@ FocusScope {
     // Done works on an empty field (a search whose empty answer is "everything": RUY-1634); a name or a value is never empty.
     property bool allowEmpty: false
     property bool shown: false
+    // The keyboard's own scrim; off where the host already draws one (a FormSheet).
+    property bool scrimShown: true
 
     property bool shift: false            // one-shot: applies to the next character
     property bool symbols: false          // symbols page instead of letters
@@ -89,29 +91,8 @@ FocusScope {
     signal accepted(string text)
     signal cancelled()
 
-    property Item previousFocus: null
-    // The focus scopes `previousFocus` stood in, from the inside out, up to the first one that holds this entry too. Kept from
-    // the opening: an item that is gone has no parent to ask.
-    property var scopesAround: []
-
-    function scopesOf(item) {
-        const holdsEntry = scope => {
-            for (let p = entry.parent; p; p = p.parent) {
-                if (p === scope)
-                    return true
-            }
-            return false
-        }
-        const found = []
-        for (let p = item?.parent ?? null; p && !holdsEntry(p); p = p.parent) {
-            if (p.activeFocus)          // around the item with the focus, only a scope has it too
-                found.push(p)
-        }
-        return found
-    }
-    function canTakeFocus(item) {
-        return item !== null && item.visible === true && item.enabled === true
-    }
+    // The item that had the focus at the opening gets it back.
+    FocusReturn { id: focusReturn; owner: entry }
 
     function open(title, initialText, options) {
         const o = options ?? {}
@@ -127,22 +108,15 @@ FocusScope {
         keyboardMode = false
         focusRow = 1
         focusCol = 0
-        previousFocus = Window.activeFocusItem
-        scopesAround = scopesOf(previousFocus)
+        focusReturn.note(Window.activeFocusItem)
         shown = true
         forceActiveFocus()
     }
 
     function close() {
         const had = activeFocus
-        const scopes = scopesAround
-        let back = canTakeFocus(previousFocus) ? previousFocus : null
         shown = false
-        previousFocus = null
-        scopesAround = []
-        if (!back && had)
-            back = scopes.find(s => canTakeFocus(s)) ?? null
-        back?.forceActiveFocus()
+        focusReturn.take(had)?.forceActiveFocus()
     }
 
     function finish() {
@@ -346,7 +320,9 @@ FocusScope {
     Behavior on opacity { NumberAnimation { duration: Theme.pageMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeSnap } }
 
     Rectangle {
+        objectName: "entryScrim"
         anchors.fill: parent
+        visible: entry.scrimShown
         color: Theme.scrim
     }
 

@@ -114,12 +114,12 @@ public:
 
     // Sends the route unless it is the one already asked for and that call did not fail.
     // `pads`: which pads the app gets for its run, "match" or "xbox" ("" with no instance; Input1.xml).
-    Q_INVOKABLE void setRoute(const QString &route, const QString &instance, const QString &appId,
+    Q_INVOKABLE void setRoute(const QString &route, const QString &instance, const QString &appId, const QString &item,
                               const QString &profile, const QString &pads);
     // Input1.PreparePads (RUY-837): the profile's virtual pads before the game starts, so a game that
     // opens its pad once at start-up finds it. Returns the call's number; padsPrepared brings the service's
     // answer with it. How long a launch waits for that, and which answer is its own, is LaunchPads.qml's.
-    Q_INVOKABLE int preparePads(const QString &appId, const QString &profile, const QString &pads);
+    Q_INVOKABLE int preparePads(const QString &appId, const QString &item, const QString &profile, const QString &pads);
 
     QVariantList devices() const { return m_devices; }
     QString devicesState() const { return m_devicesState; }
@@ -162,7 +162,7 @@ public:
 
     // Controller profiles (RUY-42, api/dbus/org.ruyaos.Input1.xml): one call each, the answer as the
     // signal named after it. `profile` is the console profile ("p1"); summaries are maps with the
-    // XML's keys (id, name, scope, scope_id, inherits, builtin, assigned, global_slot, match_family,
+    // XML's keys (id, name, scope, scope_id, inherits, builtin, assigned, slot, match_family,
     // match_device, layout, remapped, left_stick_changed, right_stick_changed, changed). A refused
     // save's "path: message" lines are written to the journal; never show them as they are.
     Q_INVOKABLE void listProfiles(const QString &profile);
@@ -172,7 +172,11 @@ public:
     Q_INVOKABLE void deleteProfile(const QString &profile, const QString &profileId);
     Q_INVOKABLE void assignProfile(const QString &profile, const QString &scope, const QString &scopeId,
                                    const QString &profileId);
-    Q_INVOKABLE void getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId);
+    // What applies in the game `item` (a Library item id) of `appId`; item "": what a game of that app
+    // stands on; both "": all games.
+    Q_INVOKABLE void getEffectiveProfile(const QString &profile, const QString &deviceId, const QString &appId, const QString &item);
+    // Every profile of one item goes, for every controller; the answer is itemControlsForgotten.
+    Q_INVOKABLE void forgetItemControls(const QString &profile, const QString &item);
     // RUY-468: a console profile (deleted, or a temporary guest that went) loses its controller
     // profiles; the answer is consoleProfileForgotten, a status other than "ok" is also logged
     // (never retried: the next start's sweep does). Profiles calls both (06 §7 "Storage").
@@ -234,11 +238,11 @@ public:
     // players' change may come first).
     Q_INVOKABLE void mockRemovalDevicesDelayMs(int ms);
     Q_INVOKABLE int mockReplayPending() const;
-    // Every SetRoute that reached the mock service: [{ route, instance, appId, profile, pads }].
+    // Every SetRoute that reached the mock service: [{ route, instance, appId, item, profile, pads }].
     Q_INVOKABLE QVariantList mockCalls() const;
     Q_INVOKABLE void mockClearCalls();
     // PreparePads (RUY-837): the mock answers after `ms` (0 by default; -1: never); every call as
-    // { appId, profile, pads, route }; the app id whose prepared pads wait for a route ("" for none).
+    // { appId, item, profile, pads, route }; the app id whose prepared pads wait for a route ("" for none).
     Q_INVOKABLE void mockPrepareDelayMs(int ms);
     Q_INVOKABLE QVariantList mockPrepareCalls() const;
     Q_INVOKABLE QString mockPreparedAppId() const;
@@ -334,7 +338,8 @@ signals:
     void profileDeleted(const QString &profile, const QString &profileId, const QString &status);
     void profileAssigned(const QString &profile, const QString &scope, const QString &scopeId,
                          const QString &profileId, const QString &status);
-    void effectiveProfileFetched(const QString &profile, const QString &deviceId, const QString &appId,
+    void itemControlsForgotten(const QString &profile, const QString &item, const QString &status);
+    void effectiveProfileFetched(const QString &profile, const QString &deviceId, const QString &appId, const QString &item,
                                  const QString &status, const QString &json, const QStringList &chain);
     void consoleProfileForgotten(const QString &profile, const QString &status);
     void storedConsoleProfilesListed(const QString &status, const QStringList &profiles);
@@ -388,6 +393,7 @@ private:
     QString m_route;
     QString m_instance;
     QString m_appId;
+    QString m_item;
     QString m_profile;
     QString m_padChoice;
     QString m_status;

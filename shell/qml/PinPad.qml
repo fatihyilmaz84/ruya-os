@@ -11,6 +11,10 @@ import RuyaShell
 //   "collect"          collect(prompt, false): hands the PIN to the caller (collected(pin)),
 //                      calls no service. A prompt that names somebody has "%1" for it and passes the name
 //                      apart, collect(prompt, confirm, name), so only the name is cut in a long title.
+//                      A caller whose service refused the PIN asks again with what the service said (RUY-2128):
+//                      collect(prompt, confirm, name, { message, lockSecs, admin }) opens on that message or that countdown.
+//                      `admin` is the id of the admin whose PIN it is: collected(pin, admin) hands it back, and an answer
+//                      to Profiles.askAdminLockout(admin) starts the countdown.
 //   "collect-confirm"  collect(prompt, true): asks twice; on a mismatch shows "PINs don't
 //                      match" and starts over.
 //   "admin"            verifyAdmin(prompt, adminId): checks an admin's PIN with Profiles.verifyAdmin
@@ -76,7 +80,7 @@ FocusScope {
     property Item owner: null
 
     signal closed()
-    // collect modes: the PIN the user entered (and confirmed); collectAdmin(): and whose it is ("" in the others).
+    // collect modes: the PIN the user entered (and confirmed), and the id of the admin whose it is ("" when none was named).
     signal collected(string pin, string admin)
     signal cancelled()                  // collect and admin modes: closed without a PIN
     // admin and player modes: the PIN was right (the pad has closed). `pin` is the player's PIN in
@@ -90,7 +94,7 @@ FocusScope {
     readonly property bool namesProfile: mode === "verify" || mode === "player"
     // The title is a sentence and, in "%1" of it, a name; `titleName` "" is a sentence alone.
     readonly property string titleSentence: choosing ? qsTr("Whose PIN?") : namesProfile ? qsTr("Enter PIN for %1")
-                                            : stage === 1 ? qsTr("Confirm PIN") : prompt
+                                            : stage === 1 ? qsTr("Repeat the PIN") : prompt
     readonly property string titleName: choosing ? "" : namesProfile ? (profile.name ?? "") : stage === 1 ? "" : promptName
 
     // The pad's parts, in design px (times du).
@@ -110,15 +114,26 @@ FocusScope {
     // Where the title of the keys step starts; the list's starts there too (04 "PIN pad").
     readonly property real keysTop: (height - naturalHeight * keysFit) / 2 + Theme.bandShift(height, u, naturalHeight * keysFit)
 
+    // Closed from outside, as with Back, whatever is typed.
+    function giveUp() {
+        if (!shown)
+            return
+        entered = ""
+        firstEntry = ""
+        cancel()
+    }
     // The screen saver starts (T-202): a PIN pad never stays up, half typed, behind it.
     Connections {
         target: IdleClock
-        function onSaverStarted() {
-            if (pad.shown) {
-                pad.entered = ""
-                pad.firstEntry = ""
-                pad.cancel()
-            }
+        function onSaverStarted() { pad.giveUp() }
+    }
+    // A PIN that somebody's action asks for is asked of nobody else (RUY-2128). Not a sign-in (verify) nor a joining player's
+    // own PIN (player): those are about the profile they name, whoever is signed in.
+    Connections {
+        target: Profiles
+        function onPersonChanged() {
+            if (!["verify", "player"].includes(pad.mode))
+                pad.giveUp()
         }
     }
 
@@ -152,9 +167,16 @@ FocusScope {
         adminId = ""
     }
 
-    function collect(promptText, confirm, name) {
+    function collect(promptText, confirm, name, options) {
+        const o = options ?? {}
         forgetAdmins()
-        ask(confirm ? "collect-confirm" : "collect", promptText, name ?? "", "")
+        ask(confirm ? "collect-confirm" : "collect", promptText, name ?? "", o.admin ?? "")
+        message = o.message ?? ""
+        lockSecs = o.lockSecs ?? 0
+        if (locked || message !== "") {
+            Sfx.error()
+            shakeDots()
+        }
     }
 
     function approve() {

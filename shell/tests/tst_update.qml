@@ -429,6 +429,41 @@ Item {
             compare(find("rowUpdate").label, "Restart to finish")
         }
 
+        // The admin who gave the PIN is the one who rolls back: not whoever is signed in after them, not they without the role.
+        function test_rollback_ends_with_the_person_data() {
+            const rows = []
+            for (const step of ["pin", "working", "confirm"]) {
+                rows.push({ tag: step + ", a switch", step: step, go: () => Profiles.switchTo("p2", "") })
+                rows.push({ tag: step + ", a lost role", step: step, go: () => Profiles.mockSetRole("p1", "standard") })
+            }
+            return rows
+        }
+        function test_rollback_ends_with_the_person(data) {
+            openSystemPane("p1", "1234")
+            goToRow("rowRollback")
+            keyClick(Qt.Key_Return)
+            const pane = find("paneSystem")
+            tryVerify(() => find("updatePinPad").shown)
+            Profiles.mockHoldTries(data.step === "working")
+            if (data.step !== "pin")
+                enterPin("1234")
+            tryCompare(pane, "rollbackStep", data.step)
+            const theirs = pane.rollbackTry
+            answerSpy.clear()
+            data.go()
+            tryCompare(pane, "rollbackStep", "idle")
+            verify(!find("updatePinPad").shown && !(find("updateRollbackConfirm")?.shown ?? false))
+            if (data.step === "working") {
+                Profiles.mockHoldTries(false)
+                Profiles.mockAnswerTry(theirs)
+                tryCompare(answerSpy, "count", 1)
+            }
+            wait(20)
+            compare(pane.rollbackStep, "idle")
+            verify(!(find("updateRollbackConfirm")?.shown ?? false))
+            compare(Update.mockRollbackCount(), 0)
+        }
+
         function test_rollback_row_needs_rollback_available() {
             Update.mockSetRollbackAvailable(false)
             tryCompare(Update, "rollbackAvailable", false)

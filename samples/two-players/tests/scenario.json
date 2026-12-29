@@ -1,0 +1,12 @@
+{
+  "profile": "p1",
+  "profiles": ["p1", "p2", "p3", "p4"],
+  "colors": { "p1": "blue", "p2": "green", "p3": "", "p4": "green" },
+  "players": [
+    { "slot": 2, "profile": "p2" }
+  ],
+  "default_app": "game",
+  "apps": {
+    "game": { "app_id": "org.example.TwoPlayers", "instance": "1" }
+  }
+}

@@ -57,7 +57,7 @@ QtObject {
         askLimit.stop()
         asked = 0
         current = Object.assign({}, current, { pads: pads })
-        prepared = Input.preparePads(current.appId, current.profile, pads)
+        prepared = Input.preparePads(current.appId, "flatpak:" + current.appId, current.profile, pads)
     }
 
     function finish() {

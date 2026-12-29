@@ -2,8 +2,8 @@
 //! physical pad's state. Pure and unit-tested; the router calls `Engine::apply` on every input
 //! batch while the route is `app`.
 //!
-//! - **Inheritance** (`Resolved::merge`): parent first; a child's mapping replaces the parent's for
-//!   the same `from`, a child's setting the parent's field by field; what nobody sets is the
+//! - **Merging** (`Resolved::merge`): from the bottom; a profile's mapping replaces the one below for
+//!   the same `from`, its setting the one below field by field; what nobody sets is the
 //!   built-in default (inner 0.08, outer 0.02, anti 0, sensitivity 1, Linear, no inversion,
 //!   trigger threshold 0).
 //! - **Sticks** (on the vector, so the dead zone is round): `r` in 0..1, `r' = clamp((r - inner) /
@@ -18,13 +18,19 @@
 //!   input keeps its default (T-372 / T-373). `smoothing` is stored, not applied (no tick yet).
 //! - Guide never reaches the virtual pad, whatever a profile says (it belongs to the console).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::pad::{
     PadAxis, PadButton, PadInput, PadState, ALL_AXES, ALL_BUTTONS, STICK_MAX, STICK_MIN,
     TRIGGER_MAX,
 };
-use crate::profile::{Input, Mapping, Profile, Settings, Stick};
+use crate::profile::{
+    self, Chord, Input, Layer, Macro, Mapping, Match, Profile, Settings, Stick, Target,
+};
+
+/// The most a stick's two dead zones take together, after the merge (06 §7.1). The inner one is at most
+/// 0.9 (the format), so some is always left for the outer one.
+const MAX_DEAD: f64 = 0.99;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Curve {
@@ -91,6 +97,11 @@ impl StickSettings {
         self.smoothing = s.smoothing.unwrap_or(self.smoothing);
     }
 
+    /// Dead zones of two profiles can add up to 1 or more: the outer one gives way (06 §7.1).
+    fn settle(&mut self) {
+        self.outer = self.outer.min(MAX_DEAD - self.inner);
+    }
+
     fn to_stick(self) -> Stick {
         Stick {
             inner_deadzone: Some(self.inner),
@@ -105,21 +116,11 @@ impl StickSettings {
     }
 }
 
-/// The output magnitude for a stick magnitude `r` (0..1), by the formula of 06 §7.
+/// The output magnitude for a stick magnitude `r` (0..1), by the formula of 06 §7. The dead zones leave
+/// a range between them (`StickSettings::settle`).
 pub fn response(r: f64, s: &StickSettings) -> f64 {
     let r = r.clamp(0.0, 1.0);
-    let span = 1.0 - s.inner - s.outer;
-    // A file cannot set inner + outer >= 1 (profile.rs), but inheritance can combine them: the
-    // stick is then on or off at the inner dead zone.
-    let rp = if span <= 1e-9 {
-        if r > s.inner {
-            1.0
-        } else {
-            0.0
-        }
-    } else {
-        ((r - s.inner) / span).clamp(0.0, 1.0)
-    };
+    let rp = ((r - s.inner) / (1.0 - s.inner - s.outer)).clamp(0.0, 1.0);
     if rp <= 0.0 {
         return 0.0;
     }
@@ -177,16 +178,20 @@ pub fn trigger(v: i32, threshold: f64) -> i32 {
     trigger_value(((t - threshold) / (1.0 - threshold)).clamp(0.0, 1.0))
 }
 
-/// A profile and its parents, merged: what applies.
+/// A profile merged with all it stands on: what applies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resolved {
-    /// By `from`, the last profile of the chain that maps it wins.
+    /// By `from`: the most specific profile that maps it wins.
     pub mappings: BTreeMap<Input, Mapping>,
     pub left: StickSettings,
     pub right: StickSettings,
     pub trigger_threshold: f64,
     /// The other settings, the most specific profile's value (applied by T-373).
     pub other: Settings,
+    /// Not applied yet (T-372), and merged as the mappings are: by id, a chord by its inputs.
+    pub layers: BTreeMap<String, Layer>,
+    pub chords: BTreeMap<BTreeSet<Input>, Chord>,
+    pub macros: BTreeMap<String, Macro>,
 }
 
 impl Default for Resolved {
@@ -197,17 +202,30 @@ impl Default for Resolved {
             right: StickSettings::default(),
             trigger_threshold: 0.0,
             other: Settings::default(),
+            layers: BTreeMap::new(),
+            chords: BTreeMap::new(),
+            macros: BTreeMap::new(),
         }
     }
 }
 
 impl Resolved {
-    /// `chain` from the root (the built-in default) to the most specific profile.
-    pub fn merge(chain: &[&Profile]) -> Resolved {
+    /// `profiles` from the bottom (the built-in default) to the most specific one.
+    pub fn merge<'a>(profiles: impl IntoIterator<Item = &'a Profile>) -> Resolved {
         let mut out = Resolved::default();
-        for p in chain {
+        for p in profiles {
             for m in p.mappings.iter().flatten() {
                 out.mappings.insert(m.from.clone(), m.clone());
+            }
+            for l in p.layers.iter().flatten() {
+                out.layers.insert(l.id.clone(), l.clone());
+            }
+            for c in p.chords.iter().flatten() {
+                let inputs = c.inputs.iter().cloned().collect();
+                out.chords.insert(inputs, c.clone());
+            }
+            for m in p.macros.iter().flatten() {
+                out.macros.insert(m.id.clone(), m.clone());
             }
             if let Some(s) = &p.settings {
                 if let Some(l) = &s.left_stick {
@@ -223,29 +241,102 @@ impl Resolved {
                 o.rumble_strength = s.rumble_strength.or(o.rumble_strength);
             }
         }
+        out.left.settle();
+        out.right.settle();
         out
     }
 
-    /// The merged profile as one document with every stick field filled in (GetEffectiveProfile):
-    /// `top` gives the id, name, scope and match; `inherits` is dropped.
-    pub fn flatten(&self, top: &Profile) -> Profile {
+    /// What applies as one document of the format (`GetEffectiveProfile`, 06 §7.1) that gives the same
+    /// controls on any console: every input the engine maps, also one that maps to itself, both
+    /// sticks, the trigger threshold, and the layout by name. `top` gives the id, name, scope and
+    /// family; its device is this console's own. The document is always valid: where the merge is
+    /// beyond the format's limits, what the console stores and does not apply is left out.
+    pub fn document(&self, top: &Profile, layout: &str) -> Profile {
         let mut settings = self.other.clone();
         settings.left_stick = Some(self.left.to_stick());
         settings.right_stick = Some(self.right.to_stick());
         settings.trigger_threshold = Some(self.trigger_threshold);
-        Profile {
-            inherits: None,
-            mappings: Some(self.mappings.values().cloned().collect()),
+        let mut mappings: BTreeMap<Input, Mapping> =
+            sources().map(|s| (s.input(), s.to_itself())).collect();
+        mappings.extend(self.mappings.clone());
+        let family = top.matches.as_ref().and_then(|m| m.family.clone());
+        let whole = Profile {
+            inherits: Some(layout.to_owned()),
+            matches: family.map(|family| Match {
+                family: Some(family),
+                device: None,
+            }),
+            mappings: Some(mappings.values().cloned().collect()),
             settings: Some(settings),
+            layers: some_of(&self.layers),
+            chords: some_of(&self.chords),
+            macros: some_of(&self.macros),
             ..top.clone()
+        };
+        if profile::parse(&whole.to_json()).is_ok() {
+            return whole;
+        }
+        mappings.retain(|from, _| sources().any(|s| s.input() == *from));
+        Profile {
+            mappings: Some(mappings.into_values().collect()),
+            layers: None,
+            chords: None,
+            macros: None,
+            ..whole
         }
     }
+}
+
+/// The values as a list of the format, `None` when there are none.
+fn some_of<K, V: Clone>(merged: &BTreeMap<K, V>) -> Option<Vec<V>> {
+    (!merged.is_empty()).then(|| merged.values().cloned().collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Source {
     Button(PadButton),
     Axis(PadAxis),
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Source::Button(b) => b.name(),
+            Source::Axis(a) => a.name(),
+        }
+    }
+
+    fn input(self) -> Input {
+        Input::Named(self.name().to_owned())
+    }
+
+    /// The mapping that says what the input does when no profile maps it.
+    fn to_itself(self) -> Mapping {
+        let kind = match self {
+            Source::Button(_) => "button",
+            Source::Axis(_) => "axis",
+        };
+        Mapping {
+            from: self.input(),
+            to: Target {
+                kind: kind.to_owned(),
+                code: Some(self.name().to_owned()),
+                invert: None,
+                scale: None,
+            },
+            mode: None,
+            hold_ms: None,
+            turbo_hz: None,
+            threshold: None,
+        }
+    }
+}
+
+/// The inputs the engine maps: the buttons but Guide, then the axes.
+fn sources() -> impl Iterator<Item = Source> {
+    let buttons = ALL_BUTTONS.into_iter().filter(|&b| b != PadButton::Guide);
+    let axes = ALL_AXES.into_iter().map(Source::Axis);
+    buttons.map(Source::Button).chain(axes)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -325,26 +416,14 @@ impl Engine {
             scale: 1.0,
             threshold: 0.5,
         };
-        let mut routes = Vec::new();
-        for b in ALL_BUTTONS {
-            if b == PadButton::Guide {
-                continue;
-            }
-            let route = r
-                .mappings
-                .get(&Input::Named(b.name().to_owned()))
-                .and_then(route_of)
-                .unwrap_or(identity(Out::Button(b)));
-            routes.push((Source::Button(b), route));
-        }
-        for a in ALL_AXES {
-            let route = r
-                .mappings
-                .get(&Input::Named(a.name().to_owned()))
-                .and_then(route_of)
-                .unwrap_or(identity(Out::Axis(a)));
-            routes.push((Source::Axis(a), route));
-        }
+        let route = |source: Source| {
+            let own = r.mappings.get(&source.input()).and_then(route_of);
+            own.unwrap_or(identity(match source {
+                Source::Button(b) => Out::Button(b),
+                Source::Axis(a) => Out::Axis(a),
+            }))
+        };
+        let routes = sources().map(|s| (s, route(s))).collect();
         Engine {
             left: r.left,
             right: r.right,
@@ -491,9 +570,6 @@ mod tests {
             (0.53, settings(0.08, 0.02, 0.0, 0.5, Curve::Linear), 0.25),
             // No dead zone at all: the identity.
             (0.3, settings(0.0, 0.0, 0.0, 1.0, Curve::Linear), 0.3),
-            // inner + outer >= 1 (only through inheritance): on or off at the inner dead zone.
-            (0.59, settings(0.6, 0.5, 0.0, 1.0, Curve::Linear), 0.0),
-            (0.61, settings(0.6, 0.5, 0.0, 1.0, Curve::Linear), 1.0),
         ];
         for (r, s, want) in table {
             let got = response(r, &s);
@@ -558,7 +634,7 @@ mod tests {
             r#"{{"schema_version":1,"id":"t","name":"T","scope":{{"type":"global"}},"mappings":{json_mappings},"settings":{settings}}}"#
         );
         let p = parse(&text).unwrap_or_else(|e| panic!("{e:?}"));
-        Engine::compile(&Resolved::merge(&[&p]))
+        Engine::compile(&Resolved::merge([&p]))
     }
 
     fn state(inputs: &[PadInput]) -> PadState {
@@ -719,12 +795,12 @@ mod tests {
         )
         .unwrap();
         let child = parse(
-            r#"{"schema_version":1,"id":"b","name":"B","scope":{"type":"global"},"inherits":"a",
+            r#"{"schema_version":1,"id":"b","name":"B","scope":{"type":"global"},
                 "mappings":[{"from":"south","to":{"type":"button","code":"south"}}],
                 "settings":{"left_stick":{"inner_deadzone":0.12}}}"#,
         )
         .unwrap();
-        let r = Resolved::merge(&[&parent, &child]);
+        let r = Resolved::merge([&parent, &child]);
         assert_eq!(r.mappings.len(), 2);
         assert_eq!(
             r.mappings[&Input::Named("south".into())].to.code.as_deref(),
@@ -740,8 +816,8 @@ mod tests {
         assert_eq!(r.right, StickSettings::default());
         assert_eq!(r.trigger_threshold, 0.1);
         assert_eq!(r.other.rumble_enabled, Some(false));
-        let flat = r.flatten(&child);
-        assert!(flat.inherits.is_none());
+        let flat = r.document(&child, "nintendo");
+        assert_eq!(flat.inherits.as_deref(), Some("nintendo"));
         let back = parse(&flat.to_json()).expect("the flattened profile is valid");
         assert_eq!(
             back.settings.unwrap().left_stick.unwrap().inner_deadzone,
@@ -749,5 +825,119 @@ mod tests {
         );
         let e = Engine::compile(&r);
         assert_eq!(e.buttons_differing(&Engine::default()), 1, "west only");
+    }
+
+    fn of(id: &str, extra: &str) -> Profile {
+        parse(&format!(
+            r#"{{"schema_version":1,"id":"{id}","name":"N","scope":{{"type":"global"}},{extra}}}"#
+        ))
+        .unwrap()
+    }
+
+    /// Two profiles, each allowed, whose dead zones leave nothing: the outer one gives way, in the
+    /// engine and in the document, which the format takes.
+    #[test]
+    fn dead_zones_of_two_profiles_leave_a_range() {
+        let below = of(
+            "a",
+            r#""settings":{"left_stick":{"outer_deadzone":0.4},"right_stick":{"outer_deadzone":0.5}}"#,
+        );
+        let above = of(
+            "b",
+            r#""settings":{"left_stick":{"inner_deadzone":0.6},"right_stick":{"inner_deadzone":0.9}}"#,
+        );
+        let r = Resolved::merge([&below, &above]);
+        assert!((r.left.outer - 0.39).abs() < EPS, "{:?}", r.left);
+        assert!((r.right.outer - 0.09).abs() < EPS, "{:?}", r.right);
+        let back = parse(&r.document(&above, "default").to_json()).unwrap();
+        assert_eq!(
+            Engine::compile(&Resolved::merge([&back])),
+            Engine::compile(&r)
+        );
+        // What fits together stays as it is, whichever profile says it.
+        let fine = of("c", r#""settings":{"left_stick":{"inner_deadzone":0.5}}"#);
+        assert_eq!(Resolved::merge([&below, &fine]).left.outer, 0.4);
+    }
+
+    /// The document says every input the engine maps, so nothing below it on another console shows.
+    #[test]
+    fn a_document_gives_the_same_engine_over_any_other_controls() {
+        let mine = of(
+            "mine",
+            r#""match":{"family":"xbox","device":"usb-1-2-abc"},
+               "mappings":[{"from":"r1","to":{"type":"none"}},
+                           {"from":"right_y","to":{"type":"axis","code":"right_y","invert":true}}]"#,
+        );
+        let theirs = of(
+            "theirs",
+            r#""mappings":[{"from":"l1","to":{"type":"button","code":"south"}},
+                           {"from":"left_trigger","to":{"type":"none"}},
+                           {"from":"left_x","to":{"type":"axis","code":"right_x"}}],
+               "settings":{"trigger_threshold":0.5,"left_stick":{"inner_deadzone":0.3}}"#,
+        );
+        let r = Resolved::merge([&mine]);
+        let document = parse(&r.document(&mine, "default").to_json()).unwrap();
+        assert_eq!(
+            Engine::compile(&Resolved::merge([&theirs, &document])),
+            Engine::compile(&r)
+        );
+        assert_eq!(document.mappings.as_ref().unwrap().len(), 20);
+        let family = Some("xbox".to_owned());
+        let device = None;
+        assert_eq!(document.matches, Some(Match { family, device }));
+    }
+
+    /// Layers, chords and macros are in the document whichever profile has them, the most specific
+    /// one's where two have the same.
+    #[test]
+    fn a_document_has_the_layers_chords_and_macros_of_every_profile() {
+        let extras = |layer: &str, name: &str, chord: &str, ms: u32| {
+            format!(
+                r#""layers":[{{"id":"both","name":"{name}","activation":"toggle","mappings":[]}},
+                             {{"id":"{layer}","activation":"toggle","mappings":[]}}],
+                   "chords":[{{"inputs":{chord},"to":{{"type":"none"}}}}],
+                   "macros":[{{"id":"both","steps":[{{"type":"wait","ms":{ms}}}]}}]"#
+            )
+        };
+        let below = of("below", &extras("low", "Below", r#"["l1","r1"]"#, 10));
+        let above = of("above", &extras("top", "Above", r#"["r1","l1"]"#, 20));
+        let document = Resolved::merge([&below, &above]).document(&above, "default");
+        let document = parse(&document.to_json()).unwrap();
+        let layers = document.layers.unwrap();
+        let ids: Vec<&str> = layers.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, ["both", "low", "top"]);
+        assert_eq!(layers[0].name.as_deref(), Some("Above"));
+        assert_eq!(document.chords, above.chords, "the same two inputs");
+        assert_eq!(document.macros, above.macros);
+        let bare = of("bare", r#""settings":{}"#);
+        let document = Resolved::merge([&below, &bare]).document(&bare, "default");
+        assert_eq!(document.layers.unwrap().len(), 2);
+        assert_eq!(document.chords, below.chords);
+        assert_eq!(document.macros, below.macros);
+    }
+
+    /// What a merge holds beyond the format's limits, and the console does not apply, is left out.
+    #[test]
+    fn a_document_is_always_a_valid_file() {
+        let raw = |node: &str| -> String {
+            let one = |code| {
+                format!(
+                    r#"{{"from":{{"raw":{{"node":"{node}","type":1,"code":{code}}}}},"to":{{"type":"none"}}}}"#
+                )
+            };
+            let all: Vec<String> = (0..200).map(one).collect();
+            format!(r#""mappings":[{}]"#, all.join(","))
+        };
+        let (a, b) = (of("a", &raw("pad")), of("b", &raw("motion")));
+        let r = Resolved::merge([&a, &b]);
+        assert!(r.mappings.len() > 256);
+        let document = parse(&r.document(&b, "default").to_json()).unwrap();
+        assert_eq!(document.mappings.unwrap().len(), 20);
+        let few = r#""mappings":[{"from":"paddle1","to":{"type":"none"}}],
+            "chords":[{"inputs":["l1","r1"],"to":{"type":"none"}}]"#;
+        let c = of("c", few);
+        let document = Resolved::merge([&c]).document(&c, "default");
+        assert_eq!(document.mappings.unwrap().len(), 21, "kept while it fits");
+        assert!(document.chords.is_some());
     }
 }

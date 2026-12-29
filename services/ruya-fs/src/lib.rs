@@ -1087,18 +1087,65 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 /// Between a file's name and the time it was moved aside ([`move_aside`]).
 pub const ASIDE: &str = ".corrupt-";
 
+/// How many copies of one file [`move_aside`] keeps; the oldest beyond go.
+pub const MAX_ASIDE: usize = 3;
+
 /// Keeps a garbled state file of a service's own folder: renames `path` to
-/// `<path>.corrupt-<unix seconds>`, so a later garbled file never replaces an earlier copy, and says
-/// where it is (`services/PATTERNS.md`, "A damaged state file").
+/// `<path>.corrupt-<unix seconds>` and says where it is (`services/PATTERNS.md`, "A damaged state
+/// file"). The newest [`MAX_ASIDE`] copies of a file stay.
+///
+/// A copy never replaces an earlier one, and is always the newest: when the clock is not past the
+/// newest one's second (two in one second, or a clock before NTP), it takes that second with the
+/// next `-<n>`.
 pub fn move_aside(path: &Path) -> io::Result<PathBuf> {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let secs = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let mut name = path.as_os_str().to_os_string();
-    name.push(format!("{ASIDE}{secs}"));
-    let aside = PathBuf::from(name);
-    std::fs::rename(path, &aside)?;
+    move_aside_at(path, secs)
+}
+
+fn move_aside_at(path: &Path, secs: u64) -> io::Result<PathBuf> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(refuse(path, "names no file"));
+    };
+    let mut prefix = name.to_os_string();
+    prefix.push(ASIDE);
+    let mut kept = Vec::new();
+    for entry in fs::read_dir(if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    })? {
+        let entry = entry?;
+        if let Some(age) = aside_age(&entry.file_name(), &prefix) {
+            kept.push((age, entry.path()));
+        }
+    }
+    kept.sort();
+    let (secs, n) = match kept.last() {
+        Some(&((newest, n), _)) if secs <= newest => (newest, n + 1),
+        _ => (secs, 0),
+    };
+    let mut aside = prefix;
+    aside.push(match n {
+        0 => secs.to_string(),
+        n => format!("{secs}-{n}"),
+    });
+    let aside = path.with_file_name(aside);
+    fs::rename(path, &aside)?;
+    let excess = (kept.len() + 1).saturating_sub(MAX_ASIDE);
+    for (_, old) in kept.into_iter().take(excess) {
+        // The copy is kept: an older one that stays is no failure.
+        let _ = fs::remove_file(old);
+    }
     Ok(aside)
+}
+
+/// The age of the copy `name` of the file whose copies start with `prefix`: its second and `-<n>`.
+fn aside_age(name: &OsStr, prefix: &OsStr) -> Option<(u64, u32)> {
+    let time = name.to_str()?.strip_prefix(prefix.to_str()?)?;
+    let (secs, n) = time.split_once('-').unwrap_or((time, "0"));
+    Some((secs.parse().ok()?, n.parse().ok()?))
 }
 
 /// [`write_atomic`] of a file other users must read ([`READABLE_FILE`]); everything else the

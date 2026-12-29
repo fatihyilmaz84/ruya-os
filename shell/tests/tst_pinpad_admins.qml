@@ -94,6 +94,7 @@ Item {
             Profiles.createProfile("p1", "1234", { name: name, role: "admin" }, pin)
             tryCompare(createdSpy, "count", 1)
             compare(createdSpy.signalArguments[0][0], "ok")
+            tryVerify(() => Profiles.profiles.some(p => p.id === createdSpy.signalArguments[0][1]), 2000, "listed after the answer")
         }
         function type(pin) {
             for (const ch of pin)

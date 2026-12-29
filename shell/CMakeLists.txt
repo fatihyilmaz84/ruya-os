@@ -343,6 +343,7 @@ qt_add_qml_module(ruyashell
         qml/ManagePlay.qml
         qml/InstallationChoice.qml
         qml/ProfileAddFlow.qml
+        qml/ProfileAddSheet.qml
         qml/ProfileManageFlow.qml
         qml/ChangePinFlow.qml
         qml/DisplayPane.qml

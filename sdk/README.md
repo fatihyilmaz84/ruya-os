@@ -10,11 +10,12 @@ Each part is one header and one source file, named `ruya-<part>`. Copy those two
 |---|---|---|
 | [`ruya-saves`](ruya-saves.h) | Save games and save states, whole or not at all, also when the power goes; no bus call, works the same off the console. Linux, C11, no dependency | [Saves and data](../docs/developers/saves-and-data.md) |
 | [`ruya-roms`](ruya-roms.h), with `ruya-bus` | The player's ROMs: the one your app was started with, a pick, one game by its SHA-1s, a list, or a file by its path; each as fds and as a path an emulator core opens (cue, m3u, gdi). Linux with threads, libsystemd loaded at run time; on Windows only a file by its path | [ROMs](../docs/developers/roms.md#quick-start) |
+| [`ruya-players`](ruya-players.h), with `ruya-bus` | Who is playing: up to four people with a seat, a colour and whether their controller is away, as a snapshot you update once per frame. Linux with threads, libsystemd loaded at run time; one "Player 1" on a PC and on Windows | [Who is playing](../docs/developers/players.md#quick-start) |
 | [`ruya-input`](ruya-input.h) | Which player holds a controller: one call, 1 to 4, or 0 for not known. SDL or your engine reads the controllers. Linux, no dependency; 0 on a PC and on Windows | [Controller input](../docs/developers/controller-input.md) |
 
 **C#** (Unity, Godot): copy [`csharp/Ruya.cs`](csharp/Ruya.cs) and ship `libruya.so` ([Engines](../docs/developers/engines.md)). Its test is `sh csharp/tests/test-csharp.sh` (a .NET 10 SDK, rustc and the developer mock), which fails on a call of the library that the file neither binds nor lists as left out.
 
-Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs), [two-players](../samples/two-players/README.md) (who holds which controller).
+Samples that use them: [hello-game](../samples/hello-game/README.md) (one save slot), [chip8](../samples/chip8/README.md) (a save state per ROM), [rom-reader](../samples/rom-reader/README.md) (ROMs), [two-players](../samples/two-players/README.md) (who plays, and who holds which controller).
 
 [`tools/test-pads.py`](tools/test-pads.py) connects two controllers to a Linux PC that has none: `sudo python3 tools/test-pads.py`.
 
@@ -26,7 +27,7 @@ Samples that use them: [hello-game](../samples/hello-game/README.md) (one save s
 - No callbacks: a game reads a snapshot with a revision, or asks for a result (start, poll once per frame, take).
 - A call that waits says so in its header.
 - The library holds no right and no secret: every rule stays in the console's service.
-- Off the console a part answers harmlessly, and never keeps a game from starting: saves work, a ROM can come from a path, there is one "Player 1", the seat is 0. libsystemd is loaded at run time by the parts that need it (`ruya-roms`); without it they answer "not on RuyaOS" (`-ENOSYS`). Outside Flatpak set `XDG_DATA_HOME` to your game's own folder, or two games share `saves/main`.
+- Off the console a part answers harmlessly, and never keeps a game from starting: saves work, a ROM can come from a path, there is one "Player 1", the seat is 0. libsystemd is loaded at run time by the parts that need it (`ruya-roms`, `ruya-players`); without it they answer "not on RuyaOS" (`-ENOSYS` from `ruya-roms`). Outside Flatpak set `XDG_DATA_HOME` to your game's own folder, or two games share `saves/main`.
 - The door parts and `ruya-input` also compile on Windows and answer "not on RuyaOS"; `ruya-saves` is Linux only for now.
 
 ## Build and test
@@ -34,7 +35,7 @@ Samples that use them: [hello-game](../samples/hello-game/README.md) (one save s
 ```sh
 make          # build/libruya.so.<version> (soname libruya.so.0) and build/libruya.a
 make test     # Linux, a C and a C++ compiler, binutils, Python 3, dbus-daemon and libsystemd.so.0
-make windows  # build/test-roms-path.exe and build/test-input.exe with mingw-w64: the parts that compile on Windows, and their tests
+make windows  # build/test-roms-path.exe, build/test-players-alone.exe and build/test-input.exe with mingw-w64: the parts that compile on Windows, and their tests
 ```
 
 Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it into `/app/lib` yourself, or your Flatpak will not start.
@@ -46,6 +47,8 @@ Simplest: link `build/libruya.a` with `-Isdk`. If you link the `.so`, install it
 | `tests/test-saves.c` | Stands between `ruya-saves` and every system call, and ends the process, or lets the call fail, at each of them in turn; `tests/check-calls.sh` fails on a call that it, or `test-input.c`, does not see |
 | `tests/run-cases.py`, `tests/case-tool.c` | The case files of the save format, [`api/saves/cases/`](../api/saves/cases/README.md), and the example of the guide, [`examples/saves.c`](examples/saves.c) |
 | `tests/test-roms.c`, `tests/fake-door.h` | Every call of `ruya-roms` against a door of the test's own on a private bus, which answers late, wrongly, too much or not at all, keeps a question open as the console does, restarts and leaves; and against a bus that hangs up. `make test SANITIZE=thread` and `SANITIZE=address` run it with that sanitizer (after `make clean`) |
+| `tests/test-players.c` | `ruya-players` against the same door: another person in a seat between two frames, a change while a call is on its way, answers that cannot be, every error, a freeze, a restart and a lost connection; also with `SANITIZE`. `tests/door-cases.h` is what it shares with `test-roms.c` |
+| `tests/test-players-alone.c` | One "Player 1" without a console, on Linux and Windows; the guide's example, [`examples/players.c`](examples/players.c), is built and run with it |
 | `tests/test-roms-path.c` | A ROM from a path, on Linux and Windows; the guide's example, [`examples/roms.c`](examples/roms.c), is built and run with it |
 | `tests/test-rom-set.c` | The folder of links: a cue, an m3u and a gdi set whose members sit in different folders or were deleted after they were opened; the release leaves no fd and no folder, and follows no link |
 | `tests/check-test-pads.py` | `tools/test-pads.py` on a `/dev/uinput` of the test's own: what its controllers declare and send, each command, a rumble's answer, and what it says when it cannot start |

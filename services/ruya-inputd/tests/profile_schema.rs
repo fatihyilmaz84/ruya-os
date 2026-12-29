@@ -19,7 +19,9 @@ fn schema() -> Value {
         .expect("schema is JSON")
 }
 
-/// The example of §9.3, cut out of the requirements file itself.
+/// The example of §9.3, cut out of the requirements file itself, without its `output`: the format has
+/// none any more. Nothing read it, and which kind of pad a game sees is Library1's choice (06 §5.5,
+/// §7.1), which a file from a stranger must not seem to make.
 fn requirements_example() -> Value {
     let text = repo_file("docs/specs/06-input-requirements.md");
     let section = text
@@ -33,7 +35,11 @@ fn requirements_example() -> Value {
             break;
         }
     }
-    serde_json::from_str(&block.join("\n")).expect("the §9.3 example is JSON")
+    let mut example: Value =
+        serde_json::from_str(&block.join("\n")).expect("the §9.3 example is JSON");
+    let output = example.as_object_mut().and_then(|o| o.remove("output"));
+    assert!(output.is_some(), "the example has the key");
+    example
 }
 
 // ---- a minimal validator for the keywords the schema uses ----
@@ -270,7 +276,7 @@ fn a_full_profile_with_every_section_is_valid() {
     let profile: Value = serde_json::from_str(
         r#"{
           "schema_version": 1, "id": "global-default", "name": "Default", "scope": { "type": "global" },
-          "match": { "family": "playstation" }, "output": { "type": "xbox" },
+          "match": { "family": "playstation" },
           "mappings": [
             { "from": "south", "to": { "type": "button", "code": "east" } },
             { "from": "right_trigger", "to": { "type": "mouse_button", "code": "left" }, "threshold": 0.4 },
@@ -327,10 +333,18 @@ fn broken_profiles_are_refused_with_the_path() {
         (
             with(
                 base.clone(),
-                "/output",
-                serde_json::json!({ "type": "n64" }),
+                "/scope",
+                serde_json::json!({ "type": "platform", "platform_id": "y" }),
             ),
-            "/output/type",
+            "/scope",
+        ),
+        (
+            with(
+                base.clone(),
+                "/output",
+                serde_json::json!({ "type": "xbox" }),
+            ),
+            "unknown field output",
         ),
         (
             with(
@@ -609,10 +623,6 @@ fn the_service_refuses_what_the_schema_cannot_express() {
             )
             .to_string(),
             "add up to 1 or more",
-        ),
-        (
-            with(base.clone(), "/inherits", Value::from("cyberpunk-2077")).to_string(),
-            "cannot inherit from itself",
         ),
         (
             with(base.clone(), "/name", Value::from(format!("a{}b", char::from_u32(0x1b).unwrap()))).to_string(),

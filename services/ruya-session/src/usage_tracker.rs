@@ -1232,13 +1232,13 @@ mod tests {
                 store.write_open(p, "100-unit", &rec(A, 2_000, 60, 5)),
                 Ok(())
             );
-            assert!(std::fs::write(root.join(p).join("ledger.corrupt-7"), "x").is_ok());
+            assert!(std::fs::write(root.join(p).join("ledger.tsv.corrupt-7"), "x").is_ok());
         }
         let mut t = Tracker::new(store, FixedZone(0));
         let keep = ["p2".to_owned()];
         assert_eq!(t.purge_except(&keep), ["p1"]);
         assert!(!root.join("p1").exists());
-        for left in ["ledger.tsv", "open", "ledger.corrupt-7"] {
+        for left in ["ledger.tsv", "open", "ledger.tsv.corrupt-7"] {
             assert!(root.join("p2").join(left).exists(), "{left} of who stays");
         }
         assert_eq!(t.store.append("p1", &rec(A, 3_000, 60, 5)), Ok(()));
