@@ -28,12 +28,28 @@ static struct {
     int score;
 } seats[RUYA_PLAYERS_MAX];
 
+static struct result {
+    int slot, score;
+} *results; /* of everybody who does not play any more */
+static int result_count;
+
+static void put_aside(int slot, int score)
+{
+    struct result *more = realloc(results, (size_t)(result_count + 1) * sizeof *more);
+    if (!more)
+        return;
+    results = more;
+    results[result_count++] = (struct result){slot, score};
+}
+
 static void look_who_changed(void)
 {
     printf("example:");
     for (int i = 0; i < players.count; i++) {
         const ruya_player *p = &players.player[i];
         if (seats[p->slot - 1].person != p->person) { /* another person may sit here now: they start at zero */
+            if (seats[p->slot - 1].score)
+                put_aside(p->slot, seats[p->slot - 1].score);
             seats[p->slot - 1].person = p->person;
             seats[p->slot - 1].score = 0;
         }
@@ -54,15 +70,22 @@ int main(int argc, char **argv)
             seats[players.player[j].slot - 1].score++; /* play, and draw each player in their colour */
         nanosleep(&frame, NULL);
     }
+    for (int slot = 1; slot <= RUYA_PLAYERS_MAX; slot++) /* who plays now, and who left with nobody after them */
+        if (seats[slot - 1].score)
+            put_aside(slot, seats[slot - 1].score);
+    for (int i = 0; i < result_count; i++)
+        printf("example: result of a Player %d: %d\n", results[i].slot, results[i].score);
+    free(results);
     return 0;
 }
 ```
 
-- **There is always somebody to play.** Until the console has answered, whenever it does not, and off the console (a PC, Windows), the table is one "Player 1" with a colour. Start your game with that, and draw what the table says in every frame: no other branch is needed. The call never waits for the console.
-- **Compare `person`, never `slot` alone.** When player 2 hands over to somebody else between two of your frames, the seat, the name and perhaps the colour are the same as before, and only `person` is another number. A new number means that another person *may* sit there now, so give them a fresh start. Slots 2 to 4 also get new numbers when nobody can know: after the console restarted its service, for example. Slot 1 keeps its number for the whole run.
+- **There is always somebody to play.** Before the console has answered, and where it never will (a PC, Windows), the table is one "Player 1" with a colour; after an answer the last table stays, also while the console does not answer. Start your game with that, and draw what the table says in every frame: no other branch is needed. The call never waits for the console.
+- **Compare `person`, never `slot` alone.** When player 2 hands over to somebody else between two of your frames, the seat, the name and perhaps the colour are the same as before, and only `person` is another number. A new number means that another person *may* sit there now, so give them a fresh start and put the old score aside, in your list of results: it is not yours to delete. Slots 2 to 4 also get new numbers when nobody can know: after the console restarted its service, for example. Slot 1 keeps its number for the whole run.
 - **`person` is no identity.** It counts within one run of your game. Never store it.
 - **A player who is gone** is no longer in the table. Pause or drop them, keep their score until the game ends, and delete nothing because of it.
-- **What comes later:** a person's own player name, picture and ID, after their yes (RUY-2363). The fields `shared`, `id` and `avatar` are there and empty, so your code will not have to change for them. The ID will say "the same person as last time in this game", and no more: it is no proof of who somebody is, and it must never be the only key to a save, because a person can take the yes back and a guest never has one. The signed-in player's saves are in the game's own data folder already ([Saves and data](saves-and-data.md)).
+- **A player who comes back cannot be recognised.** They have a new `person`, like anybody else who sits down, also when they were gone for only a moment because the console lost sight of the controllers ([rule 8](#rules)). So they start at zero, and their first score stays in the results. Slot 1 alone goes on where it was.
+- **What comes later:** a person's own player name, picture and ID, after their yes (RUY-2363). The fields `shared`, `id` and `avatar` are there and empty. A game you build today keeps working unchanged; to have the names, it will add one call that asks for them, and show `name` when `shared` is true. The ID will say "the same person as last time in this game", and no more: it is no proof of who somebody is, and it must never be the only key to a save, because a person can take the yes back and a guest never has one. The signed-in player's saves are in the game's own data folder already ([Saves and data](saves-and-data.md)).
 - `RUYA_DEBUG=1` prints each call to the console and its answer to stderr.
 
 [`samples/two-players`](../../samples/two-players/README.md) is a game for one to four that does this, with [the seat of each controller](controller-input.md#more-than-one-player-which-player-is-it-experimental-ruy-2299) from `ruya-input`: pad *n* belongs to slot *n*.
@@ -123,7 +146,7 @@ With `ruya-players` you need rules 1 to 4, 8 and 9; it keeps rules 5 to 7 for yo
 5. **A seat is a place, not a person.** When another person takes a taken seat, a connection that follows always sees that seat empty once: its next `GetPlayers` leaves it out, and a `PlayersChanged` follows that answer. So on one connection, while `org.ruyaos.Platform1` keeps its owner, somebody who stays in a seat from one answer to the next is the same person. Nothing is known across a new connection, a new owner of the name or a new run of your game: treat everybody in seats 2 to 4 as a new person then, and save nothing on disk by seat or colour. When a seat goes empty, pause or drop that player, but keep their score until the game ends; never delete anything because of it.
 6. **Your profile's turn.** While another profile is signed in, your game is frozen and hears nothing. When it is back it hears one `PlayersChanged`, if anything is different. If you asked meanwhile and got `not-allowed`, nothing follows: ask again after `Resume` or a gap in your clock.
 7. **The console may restart its service.** Then nobody follows the players any more. When the bus says that `org.ruyaos.Platform1` has a new owner (`NameOwnerChanged`, which reaches you inside the sandbox), call `GetPlayers` again, and [`Lifecycle.Register`](fullscreen-and-lifecycle.md#lifecycle-events-experimental) too if you use it. You cannot know whether the people in seats 2 to 4 are still the same.
-8. **For a moment there may be seat 1 alone.** While the console's controller service does not answer, `GetPlayers` gives seat 1 only, and a `PlayersChanged` follows when it is back. Treat it as any change: pause or drop the players who are gone, keep their scores until the game ends, and never delete anything because of it.
+8. **For a moment there may be seat 1 alone.** While the console's controller service does not answer, `GetPlayers` gives seat 1 only, and a `PlayersChanged` follows when it is back. Treat it as any change: pause or drop the players who are gone, keep their scores until the game ends, and never delete anything because of it. You cannot know that those who come back are the same: they are new players, and the scores from before stay in the results.
 9. **Names later.** When `shared` is true (planned) show `name` as it is; it can turn true or false while you play, for the same person. Never key anything on `id` or `avatar` while `shared` is false: they are empty for everybody.
 
 ## Example

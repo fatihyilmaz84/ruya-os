@@ -655,6 +655,7 @@ static class Program
         Is(players.All[0].Person, start[0].Person);
         example.UpdatePlayers();
         Check(example.Scores[0] == 7 && example.Scores[1] == 0);
+        Check(example.Results.SequenceEqual(new[] { (2, 7) }));
 
         // A gap in the seats, then nobody but seat 1.
         Run(mock, "join", "4", "p2");

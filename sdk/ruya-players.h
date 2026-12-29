@@ -10,8 +10,9 @@
  *     for (int i = 0; i < players.count; i++)
  *         draw_player(&players.player[i]);
  *
- * examples/players.c is this as a whole program. There is always somebody: on a PC, on Windows, before the
- * console answered and whenever it does not, that is one "Player 1". So a game needs no other branch.
+ * examples/players.c is this as a whole program. There is always somebody: before the console has answered, and
+ * where it never will (a PC, Windows), that is one "Player 1"; after an answer the last table stays, also while the
+ * console does not answer. So a game needs no other branch.
  *
  * Waiting: never. The library asks the console in a thread of its own, from the first call until your program
  * ends; it takes no signals and never calls you. A plugin that carries this library stays in memory after its
@@ -45,7 +46,8 @@ typedef struct {
     int away;        /* 1: this seat has no controller now. Show it; never keep slot 1 from playing because of it */
     uint32_t color;  /* 0xRRGGBB. Two players can have the same one: always show the number too */
     uint32_t person; /* another number: another person MAY sit here now. Compare this, never `slot` alone: when two
-                      * people swap between two frames nothing else need change. It is no identity: it counts within
+                      * people swap between two frames nothing else need change. It is no identity, and somebody who
+                      * comes back has another one too: nothing here can recognise them. It counts within
                       * this run of your game, and slots 2 to 4 get new ones also after the console restarted its
                       * service. Slot 1 keeps its number. Never 0 and never given twice: 0 in a table of your own can
                       * say "nobody yet" */
@@ -53,6 +55,7 @@ typedef struct {
     char name[68];   /* while `shared` is 0 "Player 2", in English: write your own words from `slot` then */
     char id[36];     /* planned: this person, in your game. No proof of who it is, and never the only key to a save */
     char avatar[68]; /* planned: what you ask the console for their picture with */
+    unsigned char reserved[32]; /* 0, for later versions. Do nothing with it */
 } ruya_player;
 
 typedef struct {
@@ -60,6 +63,7 @@ typedef struct {
     int source;        /* RUYA_PLAYERS_... */
     int count;         /* 1 to 4 */
     ruya_player player[RUYA_PLAYERS_MAX]; /* by slot. Slots can have gaps: with 1 and 3 they are player[0] and player[1] */
+    unsigned char reserved[20]; /* 0, for later versions. Do nothing with it */
 } ruya_players;
 
 /* Call it once per frame. 1: `players` has changed; the first call always says so. 0: it is as it was. Negative:

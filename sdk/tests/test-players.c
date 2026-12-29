@@ -42,6 +42,11 @@ static int frame(void)
     CHECK(r == 0 || r == 1, "update says %d", r);
     CHECK(players.count >= 1 && players.count <= 4 && players.player[0].slot == 1 && players.player[0].person == 1,
           "%d players, the first in slot %d, person %u", players.count, players.player[0].slot, players.player[0].person);
+    for (size_t i = 0; i < sizeof players.reserved; i++)
+        CHECK(!players.reserved[i], "reserved");
+    for (int i = 0; i < players.count; i++)
+        for (size_t j = 0; j < sizeof players.player[i].reserved; j++)
+            CHECK(!players.player[i].reserved[j], "reserved, player %d", i);
     return r;
 }
 

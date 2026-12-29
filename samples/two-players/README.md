@@ -14,8 +14,10 @@ two-players --windowed   # a window; Esc quits (a test window)
 | A player whose controller went keeps the place, shown as "controller away" | `struct player`, `draw` |
 | A fifth controller waits, and gets a place when one is free | `controller_removed` |
 | Each player in the colour they chose, and "controller away" as the console says it | `look_who_changed`, `draw`, with [`ruya_players_update`](../../sdk/README.md) (experimental) |
-| Another person in a seat starts at zero, also when nothing else changed | `look_who_changed`: it compares `person` |
-| A player who left is not drawn any more; the points stay until somebody else comes | `person_at`, `draw` |
+| Another person in a seat starts at zero, also when nothing else changed; the points from before stay under "Results" | `look_who_changed`: it compares `person`; `put_aside` |
+| Somebody who comes back cannot be recognised: they are a new person too | the same |
+| The console's first answer, however late, costs nobody a point | `answered` |
+| A player who left is not drawn any more; the points go to the results when somebody else comes | `person_at`, `draw` |
 | The button's name as this controller has it: A, or Cross | `south_of` (`SDL_GetGamepadButtonLabel`) |
 | Rumble on the controller of the player who pressed | `button_down` |
 | A number and not only a colour for each player; text of 24 px at 1080p | `draw` |
@@ -34,7 +36,7 @@ make test         # that, then the game with no console and against the develope
 
 To play it alone on a Linux PC, start `./two-players --windowed` and, in another terminal, `sudo python3 ../../sdk/tools/test-pads.py`: two controllers you plug, unplug and press by typing. With `--seats` they say player 1 and 2, as on RuyaOS.
 
-`make test` needs the mock: build it with `(cd services && cargo build -p ruya-platform --features dev-mock --bin ruya-platform-mock)`, or set `RUYA_PLATFORM_MOCK`. To play the console yourself, start the mock with `scenarios/players.json` as in [Trying it on your PC](../../docs/developers/players.md#trying-it-on-your-pc), and this game as `./two-players --windowed`.
+`make test` needs the mock: build it with `(cd services && cargo build -p ruya-platform --features dev-mock --bin ruya-platform-mock)`, or set `RUYA_PLATFORM_MOCK`. To play the console yourself, start the mock with `scenarios/players.json` as in [Trying it on your PC](../../docs/developers/players.md#trying-it-on-your-pc), and this game with the mock's bus as its system bus: `DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS ./two-players --windowed`.
 
 As a Flatpak, to run it on the console: `flatpak-builder` with `org.example.TwoPlayers.json`, the same way as [hello-game](../hello-game/README.md). Its permissions are the screen, the graphics card, `--device=input` for the controllers and `--system-talk-name=org.ruyaos.Platform1` to ask the console who plays.
 

@@ -6,7 +6,7 @@
  *    where nobody knows, a controller takes the first free place;
  *  - a player whose controller went keeps the place, and goes on when it is back;
  *  - on RuyaOS the console says who sits where (ruya_players_update): each player has the colour they chose, and
- *    another person in a seat starts at zero;
+ *    another person in a seat starts at zero, and the points from before stay on the screen as a result;
  *  - SDL names the button (A or Cross) and rumbles.
  */
 #include <stdio.h>
@@ -25,6 +25,7 @@
 #define WORLD_H 360.0f
 #define SAFE_X 32.0f
 #define SAFE_Y 18.0f
+#define RESULTS_X 440.0f
 #define SIZE 24.0f
 #define SPEED 160.0f /* a second */
 
@@ -39,6 +40,12 @@ struct player {
 
 static struct player players[PLAYERS];
 static ruya_players people; /* who sits where */
+static int answered;        /* the console has said it once */
+
+static struct result {
+    int player, points;
+} *results; /* of everybody who does not play any more, the last one at the end */
+static int result_count;
 
 /* What the console says of a place. NULL: it says that nobody sits there, or no console says anything. */
 static const ruya_player *person_at(const struct player *p)
@@ -57,6 +64,16 @@ static void start(struct player *p)
     p->y = WORLD_H / 2;
 }
 
+/* The points of whoever played here stay as a result. */
+static void put_aside(const struct player *p)
+{
+    struct result *more = p->points ? SDL_realloc(results, (size_t)(result_count + 1) * sizeof *more) : NULL;
+    if (!more)
+        return;
+    results = more;
+    results[result_count++] = (struct result){(int)(p - players) + 1, p->points};
+}
+
 /* Something changed in `people`. Somebody who is not there any more keeps what they had: the place is not drawn. */
 static void look_who_changed(void)
 {
@@ -68,12 +85,16 @@ static void look_who_changed(void)
         const ruya_player *who = &people.player[i];
         struct player *p = &players[who->slot - 1];
         p->colour = who->color;
-        if (p->person == who->person)
+        /* Who played here before the console's first answer goes on: it only says who they are. */
+        const int same = answered ? p->person == who->person : p->joined;
+        p->person = who->person;
+        if (same)
             continue;
-        p->person = who->person; /* another person may sit here now, whatever else is the same */
+        put_aside(p); /* another person may sit here now, whatever else is the same */
         start(p);
         printf("two-players: player %d starts at zero\n", who->slot);
     }
+    answered = 1;
     printf("two-players: the console says:");
     for (int i = 0; i < people.count; i++)
         printf(" %d #%06x%s", people.player[i].slot, (unsigned)people.player[i].color, people.player[i].away ? " (away)" : "");
@@ -223,6 +244,12 @@ static void draw(SDL_Renderer *r)
         /* A number and not only a colour: not everyone tells the colours apart, and two players can have the same. */
         SDL_RenderDebugTextFormat(r, p->x + 8, p->y + 8, "%d", i + 1);
     }
+    for (int i = 0; i < 3 && i < result_count; i++) { /* the last three, beside who plays now */
+        const struct result *one = &results[result_count - 1 - i];
+        ink(r, LIGHT);
+        SDL_RenderDebugText(r, RESULTS_X, SAFE_Y, "Results");
+        SDL_RenderDebugTextFormat(r, RESULTS_X, SAFE_Y + 12.0f * (i + 1), "Player %d: %d", one->player, one->points);
+    }
     if (!anyone) {
         ink(r, LIGHT);
         SDL_RenderDebugText(r, SAFE_X, SAFE_Y, "Connect a controller");
@@ -289,6 +316,7 @@ int main(int argc, char **argv)
 
     for (int i = 0; i < PLAYERS; i++)
         SDL_CloseGamepad(players[i].pad); /* NULL is fine */
+    SDL_free(results);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();

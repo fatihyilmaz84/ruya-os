@@ -277,7 +277,9 @@ static void the_console_answers(void)
 static void who_plays(void)
 {
     CHECK(shows(0, 0xc8372b) && shows(1, 0x8a6a00) && players[2].colour == 0x5a6478);
-    CHECK(sees("Player 1   A: rumble") && sees("Player 2   A: rumble") && sees("Player 3   controller away"));
+    /* The first answer comes late and says only who they are: it costs nobody a point. */
+    CHECK(sees("Player 1   A: rumble   points: 1") && sees("Player 2   A: rumble   points: 1") && sees("Player 3   controller away"));
+    CHECK(!sees("Results"));
     press(B, false);
     press(E, false);
 }
@@ -289,9 +291,10 @@ static void points(void)
 }
 static void a_swap(void)
 {
-    CHECK(sees("Player 1   A: rumble   points: 1") && sees("Player 2   A: rumble   points: 1"));
+    CHECK(sees("Player 1   A: rumble   points: 2") && sees("Player 2   A: rumble   points: 2"));
     CHECK(players[1].x > WORLD_W / 2);
     push(E, 0);
+    press(E, false);
     say(RUYA_PLAYERS_CONSOLE); /* another person in seat 2, and nothing else is different */
     sits(1, 0xc8372b, 1);
     sits(2, 0x8a6a00, 4);
@@ -299,14 +302,34 @@ static void a_swap(void)
 }
 static void the_next_starts_at_zero(void)
 {
-    CHECK(sees("Player 1   A: rumble   points: 1") && sees("Player 2   A: rumble   points: 0"));
+    CHECK(sees("Player 1   A: rumble   points: 2") && sees("Player 2   A: rumble   points: 0"));
+    CHECK(sees("Results\nPlayer 2: 2\n"));
     CHECK(players[1].x < WORLD_W / 2);
     CHECK(sees("Player 3   Cross: rumble   points: 0")); /* the controller is back */
+    press(E, true);
+}
+static void a_hiccup(void)
+{
+    CHECK(sees("Player 2   A: rumble   points: 1"));
+    say(RUYA_PLAYERS_CONSOLE); /* the console lost sight of the controllers */
+    sits(1, 0xc8372b, 1);
+}
+static void they_are_back(void)
+{
+    say(RUYA_PLAYERS_CONSOLE); /* the same people, but nobody can know that */
+    sits(1, 0xc8372b, 1);
+    sits(2, 0x8a6a00, 5);
+    sits(3, 0x5a6478, 6);
+}
+static void nothing_is_lost(void)
+{
+    CHECK(sees("Player 1   A: rumble   points: 2") && sees("Player 2   A: rumble   points: 0"));
+    CHECK(sees("Results\nPlayer 2: 1\n") && sees("Player 2: 2\n") && !sees("Player 3: "));
     unplug(E);
     unplug(A);
     say(RUYA_PLAYERS_CONSOLE); /* player 3 left; player 2's controller is only gone */
     sits(1, 0xc8372b, 1)->away = 1; /* signed in with the keyboard, for example */
-    sits(2, 0x8a6a00, 4)->away = 1;
+    sits(2, 0x8a6a00, 5)->away = 1;
 }
 static void one_left(void)
 {
@@ -319,7 +342,7 @@ static const struct { void (*run)(void); const char *name; } steps[] = {
     STEP(nobody), STEP(one_on_a_pc), STEP(two_on_a_pc), STEP(two_presses), STEP(two_moves), STEP(one_away), STEP(one_back),
     STEP(console), STEP(one_gone_at_once), STEP(three_first), STEP(then_one), STEP(same_seat), STEP(four_is_four), STEP(three_back), STEP(a_fifth),
     STEP(the_fifth_plays), STEP(the_console_answers), STEP(who_plays), STEP(points), STEP(a_swap),
-    STEP(the_next_starts_at_zero), STEP(one_left),
+    STEP(the_next_starts_at_zero), STEP(a_hiccup), STEP(they_are_back), STEP(nothing_is_lost), STEP(one_left),
 };
 static size_t at;
 

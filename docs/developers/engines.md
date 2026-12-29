@@ -27,6 +27,7 @@ GDScript cannot call the library yet (a GDExtension is planned). A GDScript game
 ## The calls
 
 ```csharp
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Ruya;
 
@@ -43,6 +44,7 @@ public class Example
     readonly RuyaPlayers players = new RuyaPlayers();
     readonly uint[] people = new uint[RuyaPlayers.Max]; // whose score it is; 0: nobody's yet
     public readonly int[] Scores = new int[RuyaPlayers.Max];
+    public readonly List<(int Slot, int Score)> Results = new List<(int, int)>(); // of who plays no more
 
     public byte[] Load()
     {
@@ -115,7 +117,10 @@ public class Example
             int seat = player.Slot - 1;
             if (people[seat] == player.Person)
                 continue;
-            people[seat] = player.Person; // another person may sit here now: they start at zero
+            // Another person may sit here now: they start at zero, and the old score stays as a result.
+            if (Scores[seat] != 0)
+                Results.Add((player.Slot, Scores[seat]));
+            people[seat] = player.Person;
             Scores[seat] = 0;
         }
     }
@@ -137,7 +142,7 @@ public class Example
 - **Close app is a `SIGTERM`** ([Stopping](fullscreen-and-lifecycle.md#stopping-quit-crashed-killed)), and a .NET program that does not take it ends at once, without `Dispose`. Take it, save, `Dispose` and exit within 5 seconds, when the player is offered Force quit. In Godot: `PosixSignalRegistration` (.NET 6 or later; keep it in a field and set `Cancel`), then `GetTree().Quit()` on the main thread, as [`Main.cs` of the sample](../../samples/godot-saves/Main.cs) does. Unity is not verified, and that class is not in .NET Standard 2.1.
 - **In Godot, do not leave a save for the way out.** Close app also ends the sandbox's D-Bus proxy (console image 0.0.137), and Godot's D-Bus library then ends your game at once, before `_ExitTree` has finished. A game that saved only there lost its last presses in 3 of 3 tries; the sample, which saves on each press, kept them in every try. So write when something changes.
 - **Some ROM calls may wait for a disk** (a USB drive that sleeps takes seconds): `Roms.FromPath`, `rom.Path`, `rom.Read` and `rom.Dispose`. Call them where a wait is fine, such as behind a loading picture. The others return at once, but `ask.Wait`.
-- **Who is playing** ([the chapter](players.md)): keep one `RuyaPlayers`, call `Update` once per frame and draw `All`. There is always somebody, one "Player 1" in your editor and on a PC, so you need no other branch. Compare `Person`, never `Slot` alone: another number means that another person may sit there now. `Update` never waits, and makes no garbage while nothing changes.
+- **Who is playing** ([the chapter](players.md)): keep one `RuyaPlayers`, call `Update` once per frame and draw `All`. There is always somebody, one "Player 1" in your editor and on a PC, so you need no other branch. Compare `Person`, never `Slot` alone: another number means that another person may sit there now, who starts at zero while the old score stays as a result; somebody who comes back cannot be recognised. `Update` never waits, and makes no garbage while nothing changes.
 - **Poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
 - **Threads:** any thread may call `Roms.*` and `Pads.Seat` and use a `Saves`; use one `RomAsk`, one `Rom` or one `RuyaPlayers` in one thread at a time.
 - **Keep the `Rom` in a field while your core runs** (in Unity or Godot, on an object that survives a scene change); dispose it when the core has unloaded. A `Rom` you drop is closed by the garbage collector at any time, and its path dies with it. Dispose it as soon as you can: an open one blocks Eject.

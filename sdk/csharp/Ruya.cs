@@ -887,7 +887,8 @@ namespace Ruya
         public uint Color { get; internal set; }
         /// <summary>
         /// Another number: another person may sit here now. Compare this, never Slot alone. It is no identity: it
-        /// counts within this run of your game. Never 0 and never given twice.
+        /// counts within this run of your game, and somebody who comes back has another one too. Never 0 and never
+        /// given twice.
         /// </summary>
         public uint Person { get; internal set; }
         /// <summary>Planned: true when this person shows you their name.</summary>
@@ -902,7 +903,8 @@ namespace Ruya
 
     /// <summary>
     /// Who is playing. Keep one for as long as your game runs, and call Update once per frame. There is always
-    /// somebody: until the console answers, and without one, that is one "Player 1". Any thread may use one of its
+    /// somebody: until the console has answered, and without one, that is one "Player 1"; after an answer the last
+    /// players stay. Any thread may use one of its
     /// own.
     /// </summary>
     public sealed class RuyaPlayers
@@ -1061,6 +1063,7 @@ namespace Ruya
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 68)] public byte[] name;
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 36)] public byte[] id;
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 68)] public byte[] avatar;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] reserved;
         }
 
         /// <summary>The C array of RuyaPlayers.Max: not every runtime marshals an array of structs that hold arrays.</summary>
@@ -1076,6 +1079,7 @@ namespace Ruya
             public uint revision;
             public int source, count;
             public FourPlayers player;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 20)] public byte[] reserved;
         }
 #pragma warning restore 0649
 

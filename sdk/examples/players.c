@@ -15,12 +15,28 @@ static struct {
     int score;
 } seats[RUYA_PLAYERS_MAX];
 
+static struct result {
+    int slot, score;
+} *results; /* of everybody who does not play any more */
+static int result_count;
+
+static void put_aside(int slot, int score)
+{
+    struct result *more = realloc(results, (size_t)(result_count + 1) * sizeof *more);
+    if (!more)
+        return;
+    results = more;
+    results[result_count++] = (struct result){slot, score};
+}
+
 static void look_who_changed(void)
 {
     printf("example:");
     for (int i = 0; i < players.count; i++) {
         const ruya_player *p = &players.player[i];
         if (seats[p->slot - 1].person != p->person) { /* another person may sit here now: they start at zero */
+            if (seats[p->slot - 1].score)
+                put_aside(p->slot, seats[p->slot - 1].score);
             seats[p->slot - 1].person = p->person;
             seats[p->slot - 1].score = 0;
         }
@@ -41,5 +57,11 @@ int main(int argc, char **argv)
             seats[players.player[j].slot - 1].score++; /* play, and draw each player in their colour */
         nanosleep(&frame, NULL);
     }
+    for (int slot = 1; slot <= RUYA_PLAYERS_MAX; slot++) /* who plays now, and who left with nobody after them */
+        if (seats[slot - 1].score)
+            put_aside(slot, seats[slot - 1].score);
+    for (int i = 0; i < result_count; i++)
+        printf("example: result of a Player %d: %d\n", results[i].slot, results[i].score);
+    free(results);
     return 0;
 }
