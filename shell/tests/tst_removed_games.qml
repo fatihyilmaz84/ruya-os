@@ -183,12 +183,30 @@ Item {
             compare(forgotten(), ["rom:" + tc.lost], "the next pass looks at the ROMs too")
         }
 
-        // A list of apps is used by one pass only: an old one could miss an app installed since.
-        function test_the_apps_of_a_failed_pass_are_not_judged_later() {
+        function test_the_removed_apps_of_a_failed_pass_go_with_the_next_one() {
             keep("p1", tc.gone)
             Input.mockSetProfileStatusOnce("StoredItems", "failed")
             appsChanged()
+            compare(forgotten(), [])
             romsGone()
+            compare(forgotten(), [tc.gone])
+            // The list was judged: it serves no third pass.
+            keep("p1", tc.gone)
+            Input.mockClearProfileCalls()
+            romsGone()
+            compare(forgotten(), [])
+        }
+
+        // An older list could miss an app installed since.
+        function test_a_newer_list_wins_over_the_one_of_a_failed_pass() {
+            keep("p1", tc.gone)
+            Input.mockSetProfileStatusOnce("StoredItems", "failed")
+            tc.sweep.apps = []
+            tc.sweep.due = true
+            tc.sweep.start()
+            Library.installedAppsListed(["org.example.Gone"])
+            idle()
+            compare(calls("StoredItems").length, 2)
             compare(forgotten(), [])
         }
 

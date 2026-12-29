@@ -648,7 +648,10 @@
            location  s   "internal" or a location id
            state     s   one of the words unidentified, needs-system and unavailable (an entry
                          that cannot be opened now)
-         `offset` skips that many; at most `limit` are returned (capped at 500).
+         `offset` skips that many; at most `limit` are returned (capped at 500). With `ids`,
+         "failed" does not say that an entry is gone: the console could not tell, for one because
+         an entry named is in its collection file and left out as unusable, or because there is no
+         such file (a console that never had a game, too; without `ids` it answers "ok" and empty).
 
          ManageEntry record (a{sv}), keys:
            id          s          the entry id (32 lowercase hex); the Library1 item is "rom:<id>"

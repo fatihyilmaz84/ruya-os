@@ -182,7 +182,8 @@
     "no-space"          AddLocation: the drive is full; Move: the target has not the room for all the games
     "limit-reached"     AddLocation: there are 16 locations, the absent ones included
     "failed"            internal error: the index could not be read (a corrupt index is never
-                        overwritten); ManageList: `ids` names an entry that was left out (there); OpenEntry: a member could not be opened, or is not one the
+                        overwritten); ManageList: `ids` names an entry that was left out, or
+                        is given while there is no index file (there); OpenEntry: a member could not be opened, or is not one the
                         service hands out (the fd rule, below), so no fd of the entry leaves;
                         OpenArt: the art folder could not be opened (a single cover that does not
                         open is left out of an "ok" answer);
