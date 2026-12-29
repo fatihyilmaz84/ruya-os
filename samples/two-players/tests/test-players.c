@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: CC0-1.0
  * The whole program without a screen: `make test`. SDL makes the controllers itself, and this file says which seat
- * each has, in the place of the SDK's ruya_input_seat. SDL_Delay, which the program calls once a frame, is where the
+ * each has, in the place of the SDK's ruya_input_seat. The controllers of the PC it runs on are left alone. SDL_Delay, which the program calls once a frame, is where the
  * test goes on. With PLAYERS_SHOTS=<folder> it saves a picture of each step. */
 #define main players_main
 #include "../src/main.c"
@@ -10,6 +10,7 @@
 #include <stdarg.h>
 
 void __real_SDL_Delay(Uint32);
+SDL_Gamepad *__real_SDL_OpenGamepad(SDL_JoystickID);
 bool __real_SDL_RenderDebugText(SDL_Renderer *, float, float, const char *);
 
 static const char *what = "";
@@ -23,13 +24,24 @@ static void fail(int line, const char *text)
 /* --- The controllers ---------------------------------------------------------------------------- */
 
 static struct { SDL_JoystickID id; int rumbles; } pads[8];
-static int next_seat, asked; /* what the library says of the next controller, and how often it was asked */
+static int next_seat, asked, vanishes = -1; /* what the library says of the next controller, how often it was
+                                                   asked, and which one goes meanwhile */
 
 int ruya_input_seat(const char *path)
 {
     (void)path; /* SDL has none for its own controllers */
     asked++;
+    if (vanishes >= 0) CHECK(SDL_DetachVirtualJoystick(pads[vanishes].id));
+    vanishes = -1;
     return next_seat;
+}
+
+/* The program opens every controller here: one that the test did not make is as good as gone. */
+SDL_Gamepad *__wrap_SDL_OpenGamepad(SDL_JoystickID id)
+{
+    for (size_t n = 0; n < SDL_arraysize(pads); n++)
+        if (pads[n].id == id) return __real_SDL_OpenGamepad(id);
+    return NULL;
 }
 
 static bool SDLCALL rumbled(void *n, Uint16 low, Uint16 high)
@@ -164,6 +176,13 @@ static void console(void)
 {
     CHECK(!players[0].pad && !players[1].pad);
     memset(players, 0, sizeof players); /* a new game, on RuyaOS */
+    plug(D, 2, XBOX);
+    vanishes = D;
+}
+static void one_gone_at_once(void)
+{
+    CHECK(asked == 1 && !players[1].joined); /* it went while its seat was read: nobody joined */
+    CHECK(sees("Connect a controller"));
     plug(A, 3, XBOX);
 }
 static void three_first(void)
@@ -196,13 +215,20 @@ static void a_fifth(void)
 {
     CHECK(asked == 1 && place(E) == 0);
     CHECK(place(A) == 3 && place(B) == 1 && place(C) == 2 && place(D) == 4);
+    unplug(C);
+}
+static void the_fifth_plays(void)
+{
+    CHECK(place(E) == 2 && sees("Player 2   A: rumble")); /* without being plugged in again */
+    CHECK(place(A) == 3 && place(B) == 1 && place(D) == 4);
     raise(SIGTERM); /* the console stops the game */
 }
 
 #define STEP(name) {name, #name}
 static const struct { void (*run)(void); const char *name; } steps[] = {
     STEP(nobody), STEP(one_on_a_pc), STEP(two_on_a_pc), STEP(two_presses), STEP(two_moves), STEP(one_away), STEP(one_back),
-    STEP(console), STEP(three_first), STEP(then_one), STEP(same_seat), STEP(four_is_four), STEP(three_back), STEP(a_fifth),
+    STEP(console), STEP(one_gone_at_once), STEP(three_first), STEP(then_one), STEP(same_seat), STEP(four_is_four), STEP(three_back), STEP(a_fifth),
+    STEP(the_fifth_plays),
 };
 static size_t at;
 

@@ -128,6 +128,41 @@ for name, text, want in (
     check(f"{name}: FAIL", len(got) >= 1 and want in got[0], got)
 
 
+# --- sample: player 2 leaves and is back, and whose pad rumbles -------------------------------------------------
+class Ran:
+    """The sample, which has said all of SAMPLE already."""
+    def __init__(self, _command): pass
+    def said(self): return SAMPLE
+    def ended(self, _seconds): return SAMPLE
+
+
+def sampled(first, second, kind=seat.Uinput):
+    """What fails, and what the console was asked, when the pads of player 1 and 2 got these EV_FF events."""
+    pads = [object.__new__(kind) for _ in range(2)]
+    for pad, events in zip(pads, (first, second)):
+        pad.pad = types.SimpleNamespace(played=events) if kind is seat.Uinput else None
+    wrong, asked = [], []
+    probe = types.SimpleNamespace(SVC="", PATH="", IFC="", wait_for=lambda fn, _timeout: fn(),
+                                  join_by_name=lambda _bus, name, profile, _timeout: asked.append((name, profile)))
+    bus = types.SimpleNamespace(call=lambda _svc, _path, _ifc, member, values: asked.append((member, values)))
+    real, seat.Program = seat.Program, Ran
+    try:
+        seat.sample(probe, types.SimpleNamespace(other="p2"), [], bus, pads, "pad two", lambda cond, _good, bad: cond or wrong.append(bad))
+    finally:
+        seat.Program = real
+    return wrong, asked
+
+
+PLAY, STOP, GAIN = (0, 1), (0, 0), (0x60, 0xFFFF)
+wrong, asked = sampled([GAIN, PLAY, STOP], [GAIN, STOP])
+check("rumble on player 1's pad only passes; a stop and the gain are no rumble", not wrong, wrong)
+check("player 2 leaves, then joins again with the same pad", asked == [("LeavePlayer", [2]), ("pad two", "p2")], asked)
+for name, first, second, want in (("rumble on both pads", [PLAY], [PLAY], "[1, 1]"), ("rumble on player 2's pad", [], [PLAY], "[0, 1]"), ("no rumble", [GAIN, STOP], [], "[0, 0]")):
+    wrong, _ = sampled(first, second)
+    check(f"{name}: FAIL", len(wrong) == 1 and want in wrong[0], wrong)
+check("DualSense stand-ins count no rumble", not sampled([], [], seat.Uhid)[0])
+
+
 # --- played: seated, routed, pressed, and all put back ---------------------------------------------------------
 class Probe:
     SVC = PATH = IFC = "Input1"

@@ -52,16 +52,20 @@ static struct player *place_for(int seat)
     return NULL;
 }
 
+/* Gives a controller to a player, when there is a place. */
 static void controller_added(SDL_JoystickID id)
 {
+    if (player_with(id))
+        return; /* it got a place before its event came: controller_removed */
     SDL_Gamepad *pad = SDL_OpenGamepad(id);
     if (!pad)
         return; /* gone already */
     const char *path = SDL_GetGamepadPath(pad); /* NULL when SDL has none */
     int seat = ruya_input_seat(path);           /* once, here: the answer stays true until it is removed */
     struct player *p = place_for(seat);
-    if (!p) {
-        SDL_CloseGamepad(pad); /* a fifth one */
+    SDL_UpdateGamepads(); /* or SDL does not know yet that it went meanwhile */
+    if (!p || !SDL_GamepadConnected(pad)) {
+        SDL_CloseGamepad(pad); /* a fifth one, which waits for a place, or one that is gone again */
         return;
     }
     p->pad = pad;
@@ -82,6 +86,11 @@ static void controller_removed(SDL_JoystickID id)
     SDL_CloseGamepad(p->pad);
     p->pad = NULL;
     printf("two-players: player %d has no controller\n", (int)(p - players) + 1);
+    /* A fifth controller that waited can have the place. */
+    SDL_JoystickID *ids = SDL_GetGamepads(NULL);
+    for (int i = 0; ids && ids[i]; i++)
+        controller_added(ids[i]);
+    SDL_free(ids);
 }
 
 /* The bottom button as this controller names it. */

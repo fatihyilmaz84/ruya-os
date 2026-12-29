@@ -61,21 +61,26 @@ In a Flatpak set it with `--env=SDL_GAMECONTROLLERCONFIG=...` in `finish-args`, 
 
 ## More than one player: which player is it? *(experimental, RUY-2299)*
 
-**For one player SDL is enough**: use any controller that is there. It is also enough when it does not matter who is who. SDL tells you when a controller appears and goes, names its buttons and rumbles.
+**For one player SDL is enough**: open the first one that is added (on RuyaOS that is player 1's when your game starts). It is also enough when it does not matter who is who. SDL tells you when a controller appears and goes, names its buttons and rumbles.
 
 What SDL cannot tell you is **which player holds it**. The console numbers its players 1 to 4 and shows that number in the Hub. SDL's index and player index only follow the order in which controllers appeared, so without help the console's player 2 can be player 1 in your game. One call of the SDK gives you the number:
 
 ```c
-int seat = ruya_input_seat(SDL_GetGamepadPath(pad)); /* 1 to 4; 0: not known */
+#include "ruya-input.h"   /* compile ruya-input.c with your game */
+
+/* in SDL_EVENT_GAMEPAD_ADDED, after pad = SDL_OpenGamepad(e.gdevice.which) */
+int seat = ruya_input_seat(SDL_GetGamepadPath(pad));   /* 1 to 4; 0: not known */
 ```
+
+Check for 0 before you use it as an index: `players[seat - 1]` breaks on a PC. With SDL 2 (2.24 or later) pass `SDL_GameControllerPath(controller)`.
 
 Copy [`ruya-input.h` and `ruya-input.c`](../../sdk/README.md) into your game, or link `libruya`. It is experimental: your game carries its own copy, so a later version of the console or the SDK cannot change it.
 
-- **Call it once**, right after you opened the controller, and keep the answer: a controller keeps its seat until it is removed. The call opens the device for a moment (about 5 to 9 ms in a virtual machine), so not every frame.
-- **0 is a normal answer**: a PC, Windows, a controller that has just gone. Then take the first free place, as you would without the library. Do not hide the controller, and do not show an error.
-- **Keep a player's place** when their controller is removed, and give it back to the controller with the same seat.
+- **Call it once**, right after you opened the controller, and keep the answer: a controller keeps its seat until it is removed. The call opens the device for a moment (usually 5 to 10 ms in a virtual machine, sometimes more), so not every frame.
+- **0 is a normal answer**: a PC, a Windows build (also under Proton or Wine on RuyaOS), a controller that has just gone. Then take the first free place, as you would without the library. Do not hide the controller, and do not show an error.
+- **Keep a player's place** when their controller is removed, and give it back to the controller with the same seat. With 0 you cannot know whose controller came back: it takes the first place without a controller, also a kept one.
 - **A seat is a label, not a person and not proof.** Any program of the player can make a controller that says "player 1", so two controllers can say the same seat: let the player who has the place keep it. Do not use the seat for saves, names or rights.
-- **No "press A to join"**: a controller that appears is a player who joined, one that is removed is a player who left (the next sections say when).
+- **No "press A to join".** On RuyaOS a controller that appears is a player who joined, and one that is removed is a player who left ([when that happens](#what-your-game-sees-a-virtual-pad-of-its-own)).
 - **"Controller away" is only visible for a removed controller.** On RuyaOS one that ran flat stays in your game and is silent, and SDL cannot tell you so. The console will (**planned**, RUY-2362).
 
 [`samples/two-players`](../../samples/two-players/README.md) does all of it, for one to four players:

@@ -62,12 +62,13 @@ static struct {
     const char *phys, *uniq; /* NULL: the device has none */
     unsigned bus, vendor;
     int open_errno, stat_errno, phys_errno, id_errno, uniq_errno; /* that call fails with it */
-    int interrupts;          /* so many calls are interrupted first */
+    int signals;             /* 1: each open and ioctl is interrupted once before it works */
 } device;
 
 static struct {
     int opens, fds; /* tries to open, and what is open now */
     int uniqs;      /* times the uniq was asked */
+    int interrupted; /* the last call was */
 } seen;
 
 static void plug(const char *phys, const char *uniq, unsigned bus, unsigned vendor)
@@ -83,10 +84,8 @@ static void plug(const char *phys, const char *uniq, unsigned bus, unsigned vend
 
 static int fails(int with)
 {
-    if (device.interrupts > 0) {
-        device.interrupts--;
-        with = EINTR;
-    }
+    seen.interrupted = device.signals && !seen.interrupted;
+    if (seen.interrupted) with = EINTR;
     if (with) errno = with;
     return with != 0;
 }
@@ -158,11 +157,11 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
     return fails(device.uniq_errno) ? -1 : text_to_user(device.uniq, to, _IOC_SIZE(request));
 }
 
-/* The seat of the device that is plugged in; the call must open it once and leave nothing open. */
+/* The seat of the device that is plugged in; the call must open it once (again after a signal) and leave nothing open. */
 static int seat(void)
 {
     int is = seat_at(NODE);
-    CHECK(seen.opens >= 1 && seen.fds == 0);
+    CHECK(seen.opens == 1 + device.signals && seen.fds == 0);
     return is;
 }
 
@@ -302,10 +301,10 @@ static void no_device_there(void)
     }
     what = "signals";
     plug("ruya-input/pad2", NULL, USB, MICROSOFT);
-    device.interrupts = 3;
+    device.signals = 1;
     CHECK(seat() == 2);
     plug(NULL, "02:52:04:00:00:01", USB, SONY);
-    device.interrupts = 3;
+    device.signals = 1;
     CHECK(seat() == 4);
 }
 

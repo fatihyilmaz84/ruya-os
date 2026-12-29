@@ -17,6 +17,7 @@ import time
 
 APP = "org.ruyaos.RomManager"   # its runtime is on every console, and has python3 and SDL 3
 FILES = ("pad-sdl-probe.py", "libruya.so", "two-players")
+FF_GAIN = 0x60     # EV_FF: below it the number of an effect that is played or stopped, from here on a setting
 # The sample's screen is none, and its window may have no focus.
 NO_SCREEN = {"SDL_VIDEO_DRIVER": "dummy", "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1"}
 SOUTH, EAST = 0, 1              # SDL's numbers
@@ -147,8 +148,8 @@ def sample(probe, args, command, bus, pads, name, expect):
     probe.join_by_name(bus, name, args.other, 10)
     judge_sample(program.ended(30), expect)
     if isinstance(pads[0], Uinput):   # a uinput stand-in counts the rumbles that reach it
-        played = [len(p.pad.played) for p in pads]
-        expect(played[0] and not played[1], "its rumble reaches player 1's pad only", f"the rumbles that reached player 1's and 2's pad: {played}")
+        plays = [sum(1 for code, value in p.pad.played if value and code < FF_GAIN) for p in pads]
+        expect(plays[0] and not plays[1], "its rumble reaches player 1's pad only", f"the rumbles that reached player 1's and 2's pad: {plays}")
 
 
 def played(probe, args, kind, expect, step):

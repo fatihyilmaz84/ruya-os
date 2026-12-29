@@ -1,7 +1,8 @@
 # What the console writes on the controllers it makes for a game, for each seat. Two tests read this file, so the two
 # ends cannot drift apart: sdk/tests/test-input.c (ruya_input_seat gives the seat of each line) and
 # services/ruya-inputd/tests/seat_labels.rs (the console writes exactly these lines).
-# These words are not for games: call ruya_input_seat.
+# These words are not for games: call ruya_input_seat. Shipped games read them with their own copy of the library: do not
+# change a line, only add.
 # <seat> phys <text>                        the Xbox 360 controller
 # <seat> uniq <bus>:<vendor> <text>         the DualSense, which has no phys; its first and its last address
 1 phys ruya-input/pad1

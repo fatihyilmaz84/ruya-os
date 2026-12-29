@@ -18,9 +18,10 @@
 extern "C" {
 #endif
 
-/* The seat of the controller at `path`, as SDL gives it (/dev/input/event7): 1 for player 1, up to 4. 0 when it
- * is not known: on a PC, on Windows, for NULL and for a controller that is gone. Never negative, and errno stays
- * as it was: unlike the other parts it has no errors, since a game can only go on without a seat.
+/* The seat of the controller at `path`, as SDL gives it (/dev/input/event7): 1 for player 1, up to 4. 0 when it is
+ * not known, which is a normal answer: a PC, a Windows build (also under Proton or Wine on RuyaOS), a controller
+ * that has just gone, NULL. Never negative, and errno stays as it was: unlike the other parts it has no errors,
+ * since a game can only go on without a seat.
  * Call it once for each controller, right after you opened it, and keep the answer: a controller keeps its seat
  * until it is removed. Not every frame: it opens and closes the device, which can take some milliseconds.
  * The seat is a label, not proof: any program of the player can make a controller that says any seat.
