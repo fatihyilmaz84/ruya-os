@@ -692,7 +692,7 @@ QtObject {
             if (games.inFlight.padKey === games.padKey)
                 games.stored = d
             const slot = games.slotOf(d.match)
-            if (games.profiles.some(p => p.id === profileId && games.forAllGames(p) && p.slot === slot)) {
+            if (games.profiles.some(p => p.id === profileId && p.slot === slot)) {
                 games.clearNext()
                 return
             }

@@ -7987,6 +7987,8 @@ mod tests {
         for item in ROMS {
             let status = r.prepare_pads(OTHER, item, "p1", "xbox", t0());
             assert_eq!(status, Status::Ok);
+            let prepared_for = r.owner.as_ref().map(|o| o.runs.clone());
+            assert_eq!(prepared_for, Running::of(OTHER, item));
         }
         let calls = r.backend_mut().take();
         assert_eq!(created(&calls).len(), 1, "{calls:?}");
