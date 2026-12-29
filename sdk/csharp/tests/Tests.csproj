@@ -11,5 +11,6 @@
   <ItemGroup>
     <Compile Include="../Ruya.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="Example.cs" />
   </ItemGroup>
 </Project>

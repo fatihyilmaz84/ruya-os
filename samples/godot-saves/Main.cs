@@ -25,29 +25,32 @@ public partial class Main : Control
             else if (result == RuyaResult.Ok)
                 result = RuyaResult.Damaged; // not our bytes: leave them
         }
-        maySave = result == RuyaResult.Ok || result == RuyaResult.NotFound;
+        // NotFound from Open means no data folder: saves is null then.
+        maySave = saves != null && (result == RuyaResult.Ok || result == RuyaResult.NotFound);
         Report(maySave ? "" : $"Not saving: {result}");
     }
 
     public override async void _UnhandledInput(InputEvent input)
     {
-        if (!input.IsActionPressed("ui_accept"))
+        // Godot's ui_accept may have no pad button of its own.
+        if (!input.IsActionPressed("ui_accept") && !(input is InputEventJoypadButton { ButtonIndex: JoyButton.A, Pressed: true }))
             return;
         count++;
         Report("");
         if (!maySave || saving)
-            return;
+            return; // the loop below writes this press too
         saving = true;
-        var data = BitConverter.GetBytes(count);
-        var info = new SaveInfo { Slot = "slot1", Title = "Presses", Progress = $"{count} presses" };
-        var result = await Task.Run(() => saves.Write(info, data)); // a write waits for the disk
+        int written;
+        RuyaResult result;
+        do
+        {
+            written = count;
+            var data = BitConverter.GetBytes(written);
+            var info = new SaveInfo { Slot = "slot1", Title = "Presses", Progress = $"{written} presses" };
+            result = await Task.Run(() => saves.Write(info, data)); // a write waits for the disk
+        } while (result == RuyaResult.Ok && written != count);
         saving = false;
         Report(result == RuyaResult.Ok ? "" : $"Not saved: {result}");
-    }
-
-    public override void _ExitTree()
-    {
-        saves?.Dispose();
     }
 
     void Report(string note)

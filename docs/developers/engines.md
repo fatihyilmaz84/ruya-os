@@ -1,6 +1,6 @@
 # Engines: Unity and Godot with C#
 
-Saves and ROMs from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1.
+Saves and ROMs from a game made in an engine. [`sdk/csharp/Ruya.cs`](../../sdk/csharp/Ruya.cs) (CC0, *experimental*) is one C# file that calls the C library [`libruya`](../../sdk/README.md): you copy the file into your project, you ship `libruya.so` with your game, and there is nothing else to install. It needs C# 9 and .NET Standard 2.1: Unity 2021.2 or newer.
 
 *Not verified: Unity as a whole, the Godot export on a console, and the places for `libruya.so` below. [What is unverified](#what-is-unverified) has the list.*
 
@@ -30,43 +30,80 @@ GDScript cannot call the library yet (a GDExtension is planned). A GDScript game
 using System.Threading.Tasks;
 using Ruya;
 
+// Not a MonoBehaviour or a Node: call Load, Save, AskForRom, Update and TryAgain from yours.
 public class Example
 {
     Saves saves;
+    RuyaResult loaded = RuyaResult.Invalid; // Load was not called
     RomAsk ask;
-    Rom rom;
-    public bool MaySave; // false: ask the player before you write
+    Rom rom; // kept in a field while the core uses its path
+    public bool DriveAway; // show a button "Try again"
+    public string Playing;
 
     public byte[] Load()
     {
-        if (Saves.Open(null, out saves) != RuyaResult.Ok)
-            return null;
-        var result = saves.Read(SaveKind.Save, "slot1", out var data);
-        MaySave = result == RuyaResult.Ok || result == RuyaResult.NotFound;
+        loaded = Saves.Open(null, out saves);
+        if (saves == null)
+            return null; // NotFound here: there is no data folder, so do not write either
+        loaded = saves.Read(SaveKind.Save, "slot1", out var data);
         return data;
     }
 
     // From a worker thread: a write waits for the disk.
-    public Task<RuyaResult> Save(byte[] data) =>
-        Task.Run(() => saves.Write(new SaveInfo { Slot = "slot1", Title = "Harbour gate" }, data));
+    public Task<RuyaResult> Save(byte[] data)
+    {
+        // After another result there may be a save you did not load: ask the player first.
+        if (saves == null || (loaded != RuyaResult.Ok && loaded != RuyaResult.NotFound))
+            return Task.FromResult(loaded);
+        return Task.Run(() => saves.Write(new SaveInfo { Slot = "slot1", Title = "Harbour gate" }, data));
+    }
 
     // Once, at the start: the ROM the player started the game with, or the console's picker.
-    public void AskForRom() => Roms.StartedOrPick("snes", out ask);
+    public void AskForRom() => Roms.StartedOrPick("nes", out ask);
 
     // Once per frame.
     public void Update()
     {
-        if (ask == null || ask.Poll() == RuyaResult.Pending)
+        if (ask == null)
             return;
-        if (ask.Take(out rom) == RuyaResult.Ok && rom.Path(out var path) == RuyaResult.Ok)
+        var result = ask.Poll();
+        if (result == RuyaResult.Pending)
+            return;
+        if (result == RuyaResult.Ok)
+            result = ask.Take(out rom);
+        if (result == RuyaResult.Unavailable)
+        {
+            DriveAway = true; // keep the ask for "Try again"
+            return;
+        }
+        if (result == RuyaResult.Ok && rom.Path(out var path) == RuyaResult.Ok)
             Play(path);
         ask.Dispose(); // no new ask by itself: wait for a button
         ask = null;
     }
 
+    // Only from the button.
+    public void TryAgain()
+    {
+        var info = DriveAway ? ask.Info : null;
+        if (info == null || Roms.Open(info, out var again) != RuyaResult.Ok)
+            return;
+        ask.Dispose();
+        ask = again;
+        DriveAway = false;
+    }
+
     void Play(string path)
     {
-        // your core loads the file; when it is done with it: rom.Dispose()
+        Playing = path; // your core loads the file here
+    }
+
+    // When the core has unloaded.
+    public void Close()
+    {
+        rom?.Dispose();
+        ask?.Dispose();
+        saves?.Dispose();
     }
 }
 ```
@@ -74,9 +111,33 @@ public class Example
 - **An expected outcome is a `RuyaResult`,** with the names of the C errors ([ROMs](roms.md#quick-start), [Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental)); an exception is a mistake in your program. An error without a name keeps its number.
 - **Start a new game by itself only after `NotFound`.** After another error there may be a save you did not load.
 - **Write from a worker thread, poll once per frame,** and never ask for a ROM again by yourself. `Unavailable` (the drive is away): keep the ask, and when the player presses "Try again" call `Roms.Open(ask.Info, out again)`.
-- **Dispose a ROM as soon as you can:** an open one blocks Eject. Its path dies with it.
+- **One thread at a time** for a `RomAsk` or a `Rom`; a `Saves` may be used from any thread.
+- **Keep the `Rom` in a field while your core runs** (in Unity or Godot, on an object that survives a scene change); dispose it when the core has unloaded. A `Rom` you drop is closed by the garbage collector at any time, and its path dies with it. Dispose it as soon as you can: an open one blocks Eject.
+- **Scene changes:** keep `Saves`, `RomAsk` and `Rom` on a persistent object (Unity: `DontDestroyOnLoad`; Godot: an autoload). Call `Roms.Started` or `Roms.StartedOrPick` once per process, and dispose a pending ask in `OnDestroy` or `_ExitTree`.
 - **In your editor on Windows** there is no `libruya.so`: every call answers `NotOnRuyaOS` and nothing throws. So keep a way for your game to run without a save, or with your own file.
 - **On a Linux PC** saves work as on the console, in `$XDG_DATA_HOME/saves`. Set `XDG_DATA_HOME` before your game starts: in .NET, `Environment.SetEnvironmentVariable` does not reach the library. For the ROM door's answers there is the [developer mock](testing-and-debugging.md#testing-the-platform-api-off-the-console).
+
+What the example does not show (each returns a `RuyaResult` unless said otherwise):
+
+| C call | C# | Limits and notes |
+|---|---|---|
+| `ruya_saves_open` with options | `Saves.Open(game, out saves, accepts, gameTitle)` | `game` is `[a-z0-9][a-z0-9._-]{0,63}`; `accepts` are the `Compat` ids you can load |
+| `ruya_saves_open_rom` | `Saves.OpenRom(rom.Info, out saves)` or `Saves.OpenRom(sha1, system, out saves)` | `Invalid` for a ROM from a path: use `Saves.Open` |
+| `ruya_saves_write` | `saves.Write(info, data, out pictureLeftOut)` | a save 256 MiB, a state 1024 MiB (with `Compat`), a picture PNG of 1280 x 720 and 1 MiB; 100 slots of each kind; a slot is `[a-z0-9][a-z0-9._-]{0,31}`, a title 80 characters, progress 120 |
+| `ruya_saves_list` | `saves.List(kind, out slots)` | newest first |
+| `ruya_saves_remove` | `saves.Remove(kind, slot)` | ask the player first |
+| `ruya_roms_started`, `_pick` | `Roms.Started(system, out ask)`, `Roms.Pick(system, out ask)` | one question that can show a card at a time (`Busy`) |
+| `ruya_roms_hash` | `Roms.Hash(system, sha1s, out ask)` | 1 to 16 SHA-1s |
+| `ruya_roms_list`, `_take_list` | `Roms.List(system, mayAsk, out ask)`, `ask.TakeList(out roms)` | `mayAsk` true only after a press |
+| `ruya_roms_from_path` | `Roms.FromPath(path, out ask)` | needs no console |
+| `ruya_roms_wait` | `ask.Wait(milliseconds)` | never in the thread that draws |
+| `ruya_roms_info` | `rom.Info` | a copy |
+| `ruya_roms_member_name`, `_read` | `rom.MemberName(member)` (a string or null), `rom.Read(member, max, out data)` | at most 128 members; `TooBig` above `max` |
+| `ruya_roms_fd` | none | use `Path` or `Read` |
+
+## Nothing happens
+
+Every call answering `NotOnRuyaOS` is quiet by design. Look at `Library.Problem`: it holds why `libruya.so` did not load or lacks a call (a wrong name, another architecture, an older build), and `Ruya.cs` never logs it by itself. Null means the library is there: then there is no console, or your manifest lacks the permission for that call.
 
 ## From a Linux export to a `.play`
 

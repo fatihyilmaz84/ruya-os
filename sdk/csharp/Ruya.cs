@@ -4,6 +4,8 @@
  * project and ship libruya.so (make -C sdk) with your game; there is nothing else to install. It needs C# 9 and
  * .NET Standard 2.1. The guide is docs/developers/engines.md.
  *
+ * Names for later parts: no public type Input or Player, which clash in Unity and in Godot (Pads, RuyaPlayer).
+ *
  * It calls ruya-saves and ruya-roms (sdk/ruya-saves.h, sdk/ruya-roms.h) and keeps their rules:
  *   - An expected outcome is a RuyaResult, never an exception. Test `== RuyaResult.Ok`. Exceptions are for a
  *     mistake in your program only: a null argument, a text with a NUL in it, use after Dispose.
@@ -19,12 +21,14 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace Ruya
 {
     /// <summary>
     /// How a call ended. An error has the number of the C library (a negative errno), also one without a name
-    /// here: <c>(int)result</c> shows it, and it is never Ok.
+    /// here: <c>(int)result</c> shows it, and it is never Ok. A later version may name more numbers: give a switch
+    /// a default.
     /// </summary>
     public enum RuyaResult
     {
@@ -58,6 +62,23 @@ namespace Ruya
         Unsupported = -95,
         /// <summary>No ROM was given. Not always the player's no: never store it, never ask again in a loop.</summary>
         Canceled = -125,
+    }
+
+    /// <summary>The C library itself.</summary>
+    public static class Library
+    {
+        static string problem;
+
+        /// <summary>
+        /// Why libruya.so did not load or lacks a call, after a NotOnRuyaOS: the first such error, or null. It is
+        /// never logged by itself. Null with NotOnRuyaOS: the library is there, the console or the permission is not.
+        /// </summary>
+        public static string Problem => problem;
+
+        internal static void Note(string error)
+        {
+            Interlocked.CompareExchange(ref problem, error, null);
+        }
     }
 
     // ---- Saves (sdk/ruya-saves.h).
@@ -131,6 +152,7 @@ namespace Ruya
         /// <summary>
         /// Opens the saves of your game. <paramref name="game"/> is null when your app is one game, else your own
         /// id for it, [a-z0-9][a-z0-9._-]{0,63}. <paramref name="accepts"/> are the Compat ids this build can load.
+        /// NotFound here means there is no data folder; do not write.
         /// </summary>
         public static RuyaResult Open(string game, out Saves saves, string[] accepts = null, string gameTitle = null)
         {
@@ -152,7 +174,7 @@ namespace Ruya
 
         /// <summary>
         /// The saves for a ROM: <paramref name="sha1"/> is RomInfo.Sha1 (never RomInfo.Id, never a hash you make),
-        /// <paramref name="system"/> RomInfo.SystemId.
+        /// <paramref name="system"/> RomInfo.SystemId. Both are null for a ROM from a path: a port uses Open.
         /// </summary>
         public static RuyaResult OpenRom(string sha1, string system, out Saves saves, string title = null,
                                          string[] accepts = null)
@@ -176,6 +198,19 @@ namespace Ruya
             {
                 return RuyaResult.NotOnRuyaOS;
             }
+        }
+
+        /// <summary>
+        /// The same for a ROM you hold. Invalid for one without a Sha1 or a SystemId (from a path): a port uses Open.
+        /// </summary>
+        public static RuyaResult OpenRom(RomInfo info, out Saves saves, string[] accepts = null)
+        {
+            saves = null;
+            if (info == null)
+                throw new ArgumentNullException(nameof(info));
+            if (info.Sha1 == null || info.SystemId == null)
+                return RuyaResult.Invalid;
+            return OpenRom(info.Sha1, info.SystemId, out saves, info.Title, accepts);
         }
 
         static RuyaResult Keep(int r, Native.SavesHandle opened, out Saves saves)
@@ -342,10 +377,10 @@ namespace Ruya
     {
         /// <summary>The console's entry. Not the name of a save: it changes when the ROM is imported again.</summary>
         public string Id;
-        /// <summary>The name of its saves (Saves.OpenRom).</summary>
+        /// <summary>The name of its saves (Saves.OpenRom). Null for a ROM from a path: a port uses Saves.Open.</summary>
         public string Sha1;
         public string Title;
-        /// <summary>"snes"</summary>
+        /// <summary>"snes". Null for a ROM from a path: a port uses Saves.Open.</summary>
         public string SystemId;
         public string Region;
         /// <summary>Bytes to skip in member 0 before the dump (a copier header), or 0.</summary>
@@ -661,7 +696,8 @@ namespace Ruya
 
     /// <summary>
     /// An open ROM; a set (cue, gdi, m3u) is one ROM. Use it in one thread at a time. It stays readable until you
-    /// dispose it.
+    /// dispose it or drop it: keep the Rom in a field for as long as anything uses its path or files. The garbage
+    /// collector closes a Rom you no longer reference, at any time.
     /// </summary>
     public sealed class Rom : IDisposable
     {
@@ -678,8 +714,8 @@ namespace Ruya
 
         /// <summary>
         /// The ROM's path under its real name, for a core that opens files; a set's other files are beside it. The
-        /// path dies with the ROM: it works only until Dispose and only in this process. Never resolve its links,
-        /// never store it, write no save beside it.
+        /// path dies with the ROM: it works while you hold this Rom and have not disposed it, and only in this
+        /// process. Never resolve its links, never store it, write no save beside it.
         /// </summary>
         public RuyaResult Path(out string path)
         {
@@ -744,13 +780,16 @@ namespace Ruya
 
     internal static class Native
     {
-        const string Library = "ruya";
+        const string LibraryName = "ruya";
         internal const int Again = -11; // EAGAIN
         const ulong MaxArray = 0x7FFFFFC7;
 
         internal static bool IsAbsent(Exception e)
         {
-            return e is DllNotFoundException || e is BadImageFormatException || e is EntryPointNotFoundException;
+            if (!(e is DllNotFoundException || e is BadImageFormatException || e is EntryPointNotFoundException))
+                return false;
+            Library.Note(e.Message);
+            return true;
         }
 
         internal static RuyaResult Of(int r)
@@ -974,63 +1013,63 @@ namespace Ruya
         [DllImport("libc.so.6")]
         static extern void free(IntPtr pointer);
 
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_saves_open(IntPtr game, ref ruya_saves_options options, out SavesHandle saves);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_saves_open_rom(IntPtr sha1, IntPtr system, IntPtr title,
                                                        ref ruya_saves_options options, out SavesHandle saves);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_saves_write(SavesHandle saves, ref ruya_save_info info, byte[] data, UIntPtr len);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_saves_read(SavesHandle saves, int kind, IntPtr slot, out IntPtr data,
                                                    out UIntPtr len);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_saves_list(SavesHandle saves, int kind, out IntPtr list, out UIntPtr count);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern void ruya_saves_list_free(IntPtr list, UIntPtr count);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_saves_remove(SavesHandle saves, int kind, IntPtr slot);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         static extern void ruya_saves_close(IntPtr saves);
 
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_started(IntPtr system, out AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_started_or_pick(IntPtr system, out AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_pick(IntPtr system, out AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_hash(IntPtr system, IntPtr sha1s, UIntPtr count, out AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_list(IntPtr system, int may_ask, out AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_open(ref ruya_rom_info info, out AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_from_path(IntPtr path, out AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_poll(AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_wait(AskHandle ask, int ms);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_take(AskHandle ask, out RomHandle rom);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_take_list(AskHandle ask, out IntPtr list, out UIntPtr count);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern void ruya_roms_list_free(IntPtr list, UIntPtr count);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern IntPtr ruya_roms_ask_info(AskHandle ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         static extern void ruya_roms_ask_free(IntPtr ask);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern IntPtr ruya_roms_info(RomHandle rom);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_path(RomHandle rom, out IntPtr path);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern IntPtr ruya_roms_member_name(RomHandle rom, uint member);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         internal static extern int ruya_roms_read(RomHandle rom, uint member, UIntPtr max, out IntPtr data,
                                                   out UIntPtr len);
-        [DllImport(Library)]
+        [DllImport(LibraryName)]
         static extern void ruya_roms_close(IntPtr rom);
     }
 }

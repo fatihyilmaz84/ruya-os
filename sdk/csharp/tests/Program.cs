@@ -4,6 +4,7 @@
 //   absent          no usable libruya.so: every way in answers NotOnRuyaOS
 //   old, old-rom    a libruya.so that lacks the calls after the first (tests/stub.c): every other call
 //   saves           against the real library; XDG_DATA_HOME is an empty folder
+//   nodata          XDG_DATA_HOME is a folder that is not there
 //   roms <mock>     against the developer mock on a private bus
 using System;
 using System.Collections.Generic;
@@ -15,6 +16,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using Ruya;
 using Path = System.IO.Path;
 
@@ -29,6 +31,7 @@ static class Program
             case "old": Old(); break;
             case "old-rom": OldRom(); break;
             case "saves": SavesTest(); break;
+            case "nodata": NoData(); break;
             case "roms": RomsTest(args[1]); break;
             default: throw new ArgumentException(args[0]);
         }
@@ -158,6 +161,15 @@ static class Program
             var (result, asked) = ask();
             Check(result == RuyaResult.NotOnRuyaOS && asked == null, what: name);
         }
+        Check(Library.Problem != null);
+        // The guide's example (tests/Example.cs), as in the editor on Windows: nothing throws.
+        var example = new Example();
+        Check(example.Load() == null);
+        Is(example.Save(new byte[1]).Result, RuyaResult.NotOnRuyaOS);
+        example.AskForRom();
+        example.Update();
+        example.TryAgain();
+        example.Close();
         // A mistake of the program is one everywhere.
         Throws<ArgumentNullException>(() => Roms.FromPath(null, out _));
     }
@@ -338,6 +350,36 @@ static class Program
         Collect();
 
         FromPath(data);
+        ExampleSaves(data);
+        Is(Library.Problem, null);
+    }
+
+    // The guide's example writes over nothing it could not load.
+    static void ExampleSaves(string data)
+    {
+        var folder = Path.Combine(data, "saves", "main", "slot1");
+        var example = new Example();
+        Is(example.Save(new byte[1]).Result, RuyaResult.Invalid); // before Load
+        Check(example.Load() == null);
+        Is(example.Save(Bytes("new")).Result, RuyaResult.Ok);
+        Check(example.Load().SequenceEqual(Bytes("new")));
+        example.Close();
+
+        File.WriteAllText(Path.Combine(folder, "slot.json"), "{");
+        example = new Example();
+        Check(example.Load() == null);
+        Is(example.Save(Bytes("over it")).Result, RuyaResult.Damaged);
+        Is(File.ReadAllText(Path.Combine(folder, "slot.json")), "{");
+        example.Close();
+    }
+
+    static void NoData()
+    {
+        var example = new Example();
+        Check(example.Load() == null);
+        Is(example.Save(new byte[1]).Result, RuyaResult.NotFound);
+        example.Close();
+        Check(!Directory.Exists(Environment.GetEnvironmentVariable("XDG_DATA_HOME")));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -366,6 +408,9 @@ static class Program
         ask.Dispose(); // the ROM outlives it
         Throws<ObjectDisposedException>(() => ask.Poll());
         Is(rom.Info.Members, 1u);
+        Is(Saves.OpenRom(rom.Info, out var none), RuyaResult.Invalid);
+        Check(none == null);
+        Throws<ArgumentNullException>(() => Saves.OpenRom((RomInfo)null, out _));
         Check(rom.Info.Available && rom.Info.Id == null && rom.Info.Sha1 == null);
         Is(rom.Path(out var path), RuyaResult.Ok);
         Is(path, file);
@@ -458,7 +503,14 @@ static class Program
         Is(rom.Info.Sha1, Sha1("cart"));
         Is(rom.Read(0, 100, out var got), RuyaResult.Ok);
         Check(got.SequenceEqual(Bytes("cart")));
+        Is(Saves.OpenRom(rom.Info, out var saves), RuyaResult.Ok);
+        Is(saves.Write(new SaveInfo { Slot = "a" }, got), RuyaResult.Ok);
+        Check(Directory.Exists(Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME"), "saves",
+                                            "rom-" + Sha1("cart"), "a")));
+        saves.Dispose();
         rom.Dispose();
+
+        ExampleDrive();
 
         Is(Roms.List("psx", false, out ask), RuyaResult.Ok);
         Is(End(ask), RuyaResult.NotAllowed);
@@ -529,11 +581,13 @@ static class Program
         Taken(RuyaResult.Ok, retry).Dispose();
         Drive("none", "");
 
-        // A forgotten ROM is closed by the garbage collector: its folder goes.
-        var folder = ForgetRom(other);
-        Check(Directory.Exists(folder));
+        // A ROM in a field stays; one that is dropped is closed by the garbage collector: its path goes.
+        var kept = HoldRom(other);
         Collect();
-        Check(!Directory.Exists(folder));
+        Is(File.ReadAllText(kept), "other");
+        held = null;
+        Collect();
+        Check(!File.Exists(kept) && !Directory.Exists(Path.GetDirectoryName(kept)));
 
         // A forgotten question is freed too: the next one is not "busy".
         ForgetAsk();
@@ -543,12 +597,44 @@ static class Program
         ask.Dispose();
     }
 
+    static Rom held;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static string ForgetRom(RomInfo info)
+    static string HoldRom(RomInfo info)
     {
-        var rom = Taken(Roms.Open(info, out var ask), ask);
-        Is(rom.Path(out var path), RuyaResult.Ok);
-        return Path.GetDirectoryName(path);
+        held = Taken(Roms.Open(info, out var ask), ask);
+        Is(held.Path(out var path), RuyaResult.Ok);
+        return path;
+    }
+
+    // The guide's example with its drive away and back: the launched cartridge.
+    static void ExampleDrive()
+    {
+        Drive("present", Cart);
+        Drive("absent", Cart);
+        var example = new Example();
+        example.AskForRom();
+        Frames(example, () => example.DriveAway);
+        example.Update(); // the next frame keeps the ask
+        Check(example.DriveAway && example.Playing == null);
+        Drive("present", Cart);
+        example.TryAgain();
+        Check(!example.DriveAway);
+        Frames(example, () => example.Playing != null);
+        Is(File.ReadAllText(example.Playing), "cart");
+        example.Close();
+        Drive("none", "");
+    }
+
+    static void Frames(Example example, Func<bool> done)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!done())
+        {
+            Check(clock.Elapsed.TotalSeconds < 60);
+            example.Update();
+            Thread.Sleep(16);
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

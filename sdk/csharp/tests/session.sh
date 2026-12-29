@@ -10,6 +10,8 @@ work=$3
 export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
 export XDG_RUNTIME_DIR="$work/run"
 mkdir -m 0700 "$XDG_RUNTIME_DIR"
+export XDG_DATA_HOME="$work/rom-saves"
+mkdir "$XDG_DATA_HOME"
 
 "$mock" --scenario "$(dirname "$0")/scenario.json" --state "$work/state" 2> "$work/mock.log" &
 mock_pid=$!

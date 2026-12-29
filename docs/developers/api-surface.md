@@ -58,7 +58,7 @@ No code, so no bus permission, and the safest way to extend the console. The for
 | Format | Where described | State |
 |---|---|---|
 | Save, state, config and cache layout under `~/.var/app/<id>/` | [Saves and data](saves-and-data.md), `03` §4.5a | public, written |
-| Save slots: `slot.json` and its files, format 1 (ADR-066) | [Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental), `api/saves/slot.schema.json`, the case files `api/saves/cases/`, the library `sdk/ruya-saves.c` and its C# file [`Ruya.cs`](engines.md) | experimental, written and built (RUY-2205); the console does not read slots yet |
+| Save slots: `slot.json` and its files, format 1 (ADR-066) | [Saves and data](saves-and-data.md#save-slots-with-ruya-saves-experimental), `api/saves/slot.schema.json`, the case files `api/saves/cases/`, the library `sdk/ruya-saves.c`; the C# file [`Ruya.cs`](engines.md) covers saves and ROMs | experimental, written and built (RUY-2205); the console does not read slots yet |
 | AppStream keys (`x-ruya-*`, content rating, controller support) | [AppStream metadata](appstream-metadata.md) | public, written |
 | Game settings schema (`/app/share/ruya/settings.json`, ADR-035) | [Game settings](game-settings.md), `api/settings/game-settings.schema.json` | experimental, written (format only; delivering values to the console is Platform1, planned) |
 | Sound themes (cues, ambient bed) | [Sound themes](sound-themes.md) | public, written, checker built |
