@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Two Players
+Comment=A tiny sample game for one to four players
+Exec=two-players
+Icon=org.example.TwoPlayers
+Terminal=false
+Categories=Game;ArcadeGame;

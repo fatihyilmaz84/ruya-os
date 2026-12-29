@@ -185,7 +185,9 @@ if ($Mode -eq "sdk") {
     # A later samples\<name> adds its folders here and its own way to read its tests.
     # Reads: what a test reads when it runs, so a change of it leaves the programs as they are and is judged all the same.
     $sdk = @{ Dir = "sdk"; Copy = @("sdk", "api/saves")
-        Reads = @{ "run-cases" = '^(sdk\\tests\\run-cases\.py|api\\saves\\(slot\.schema|cases\\[^\\]+)\.json)$' } }
+        Reads = @{ "run-cases" = '^(sdk\\tests\\run-cases\.py|api\\saves\\(slot\.schema|cases\\[^\\]+)\.json)$'
+            "test-input" = '^sdk\\tests\\seats\.txt$'
+            "check-test-pads" = '^sdk\\(tests\\(check-test-pads\.py|seats\.txt)|tools\\test-pads\.py)$' } }
     $sdkTests = Get-SdkTests (Join-Path $Repo $sdk.Dir)
     $names = @($Test | ForEach-Object { $_ -replace '\.(c|py|exe)$', '' })
     $unknown = @($names | Where-Object { -not $sdkTests.Contains($_) })
