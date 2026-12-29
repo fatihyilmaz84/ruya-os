@@ -624,7 +624,7 @@ FocusScope {
     function askPin(forWhat) {
         pinFor = forWhat
         step = "pin"
-        pinPad.verifyPlayer(chosen, pad)
+        pinPad.verifyPlayer(chosenNow, pad)
     }
 
     // Join, Move or Switch on the chosen profile, through its PIN when it has one.
@@ -632,7 +632,7 @@ FocusScope {
         if (!chosen || joining !== null)
             return
         Sfx.select()
-        if (chosen.hasPin)
+        if (chosenNow.hasPin)
             askPin(forWhat)
         else if (forWhat === "switch")
             switchTo("")
@@ -694,7 +694,7 @@ FocusScope {
     function switchTo(pin) {
         if (!chosen || joining !== null)
             return
-        switching = { pad: pad, id: chosen.id, name: chosen.name, signedIn: false }
+        switching = { pad: pad, id: chosen.id, name: chosenNow.name, signedIn: false }
         switchGuard.restart()
         close(false)
         Profiles.lock()
@@ -1246,7 +1246,7 @@ FocusScope {
     function activate() {
         if (cardList.activeFocus) {
             // By the focused card's own id: `currentIndex` is stale for a frame after the list changed.
-            acceptCard(entries.findIndex(e => e.id === cardList.currentItem?.itemId))
+            acceptCard(entries.findIndex(e => e.id === (cardList.currentItem as ProfileCard)?.person.id))
         } else if (notNowButton.activeFocus) {
             Sfx.select()
             close(true)
