@@ -15,10 +15,18 @@ Rectangle {
     property real ringWidth: 0              // a ring over the edge: the focus ring, the top bar's hairline
     property color ringColor: "transparent"
     property real contentShift: 0           // the letter and the glyph move up and left (clear of a dot)
+    // A held seat: the colour, the picture and the ring at half strength; the letter and the glyph stay full, in
+    // the theme's text ink, so they read on light and dark themes.
+    property bool dimmed: false
+    readonly property real strength: dimmed ? 0.5 : 1 // token-ok: 04 §5.19, a held seat
+    readonly property color ink: dimmed ? Theme.text : Theme.inkLight
 
     height: width
     radius: width / 2
-    color: guest ? Theme.guestGrey : fill
+    color: {
+        const base = guest ? Theme.guestGrey : fill
+        return Qt.alpha(base, base.a * strength)
+    }
 
     readonly property url wanted: guest || width <= 0 ? "" : picture
     onWantedChanged: showWanted()
@@ -41,6 +49,7 @@ Rectangle {
         objectName: "personPicture"
         readonly property int decode: Math.ceil(disc.width * Theme.focusScale * Screen.devicePixelRatio)
         anchors.fill: parent
+        opacity: disc.strength
         visible: !disc.guest && status !== Image.Error
         sourceSize: Qt.size(decode, decode)
         fillMode: Image.PreserveAspectFit
@@ -54,7 +63,7 @@ Rectangle {
         visible: !disc.guest && (disc.picture.toString() === "" || image.status === Image.Error)
         textFormat: Text.PlainText
         text: disc.name.length > 0 ? CapsText.initial(disc.name) : ""
-        color: Theme.inkLight
+        color: disc.ink
         font.pixelSize: Math.max(1, Math.round(disc.width * 0.48)) // token-ok: 04 §5.19, a share of the disc
         font.weight: Theme.weightLight
     }
@@ -66,12 +75,13 @@ Rectangle {
         name: "person"
         filled: true
         size: disc.width * 0.6 // token-ok: 04 §5.19, a share of the disc
-        color: Theme.inkLight
+        color: disc.ink
     }
 
     Rectangle {
         objectName: "personRing"
         anchors.fill: parent
+        opacity: disc.strength
         visible: disc.ringWidth > 0
         radius: disc.radius
         color: "transparent"

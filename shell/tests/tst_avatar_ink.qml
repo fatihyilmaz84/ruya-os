@@ -25,6 +25,7 @@ Item {
         id: chipsComponent
         Row { Repeater { id: chips; objectName: "chips"; model: Profiles.profiles; PlayerChip { required property var modelData; profileId: modelData.id } } }
     }
+    Component { id: heldComponent; PersonDisc { width: 48; name: "Ada"; dimmed: true } }
     SignalSpy { id: created; target: Profiles; signalName: "createFinished" }
 
     TestCase {
@@ -45,6 +46,27 @@ Item {
         }
         function cleanup() { DeviceSettings.theme = "dreamglass"; tryCompare(Theme, "mix", 1, 3000) }
         function cleanupTestCase() { Profiles.resetMockForTests("seeded") }
+
+        // A held seat (04 §5.19): the colour at half strength over the ground, the letter or glyph full in `text`.
+        function test_a_held_disc_reads_on_every_colour_data() { return test_the_letter_reads_on_every_colour_data() }
+        function test_a_held_disc_reads_on_every_colour(data) {
+            DeviceSettings.theme = data.tag
+            tryCompare(Theme, "mix", 1, 3000)
+            const fills = Profiles.colors.map(c => ({ fill: c.value, guest: false }))
+            for (const state of fills.concat([{ fill: "transparent", guest: true }])) {
+                const disc = createTemporaryObject(heldComponent, host, { fill: state.fill, guest: state.guest })
+                const over = disc.color
+                const under = Theme.background
+                const mix = (a, b) => a * over.a + b * (1 - over.a)
+                const seen = Qt.rgba(mix(over.r, under.r), mix(over.g, under.g), mix(over.b, under.b), 1)
+                compare(over.a.toFixed(2), "0.50", "half strength")
+                const ink = findChild(disc, state.guest ? "personGlyph" : "personInitial")
+                verify(ink.visible && ink.opacity === 1, "at full opacity")
+                verify(Qt.colorEqual(ink.color, Theme.text), "in text")
+                const ratio = ThemeMath.contrast(ink.color, seen)
+                verify(ratio >= 4.5, (state.guest ? "guest" : state.fill) + " held: " + ratio.toFixed(2))
+            }
+        }
 
         function test_the_letter_reads_on_every_colour_data() {
             return ["dreamglass", "midnight", "aurora", "ember", "daylight"].map(t => ({ tag: t }))

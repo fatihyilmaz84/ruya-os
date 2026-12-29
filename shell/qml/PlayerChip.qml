@@ -5,7 +5,7 @@ import RuyaShell
 // (player 1 and the others), over the open Hub too. Never focusable. `profileId` is a profile or a
 // temporary guest; the name and colour follow Profiles. The number dot (28 u, `primaryFill`) overhangs
 // the circle by 6 u at the bottom right; it shows only while `showNumber` (two or more players). A held
-// seat draws the avatar at half opacity and a `schedule` glyph in the dot instead of the digit. `ring` outlines the
+// seat draws the avatar dimmed (`PersonDisc.dimmed`) and a `schedule` glyph in the dot instead of the digit. `ring` outlines the
 // circle (a hairline): the status tray draws it in its adaptive ink (RUY-1136, 04 §5.5), so the avatar stays apart
 // from the art behind it; none elsewhere.
 Item {
@@ -48,9 +48,9 @@ Item {
         guest: chip.record === null
         ringWidth: chip.ring.a > 0 ? Theme.hairlineAt(chip.u) : 0
         ringColor: chip.ring
-        // The letter and the glyph are clear of the number dot: up and left by its overhang while the dot shows.
-        contentShift: chip.showNumber ? 6 * chip.u : 0 // token-ok: component-local, 04 §5
-        opacity: chip.held ? 0.5 : 1.0 // token-ok: component-local, 04 §5
+        // While the dot shows, the letter and the glyph move up and left by half its overhang (04 §5.19).
+        contentShift: chip.showNumber ? 3 * chip.u : 0 // token-ok: component-local, 04 §5
+        dimmed: chip.held
     }
 
     Rectangle {

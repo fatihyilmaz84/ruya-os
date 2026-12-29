@@ -298,6 +298,26 @@ Item {
             tryCompare(Profiles, "activeProfile", data.signedIn)
         }
 
+        // A focused disc with a picture is a ring on art (04 §4): the inner edge is there for the picture only.
+        function test_the_focused_card_edges_its_ring_on_a_picture_only() {
+            Profiles.mockSetAvatar("p1", "fox")
+            tryVerify(() => Profiles.profiles[0].avatar === "fox")
+            const picker = createTemporaryObject(pickerComponent, host)
+            picker.reset()
+            const list = findChild(picker, "profileList")
+            tryCompare(list, "count", 3)
+            tryVerify(() => list.activeFocus)
+            const ring = () => findChild(list.currentItem, "profileCardRing")
+            const edge = () => findChild(ring(), "artRingEdge")
+            compare(ring().border.width, 6 * picker.u)
+            verify(edge().visible, "inside the ring on the picture")
+            compare(edge().border.width, (3 + Theme.focusRingEdgeWidth) * picker.u)
+            verify(Qt.colorEqual(edge().border.color, Theme.focusRingEdge))
+            keyClick(Qt.Key_Right)                                  // Ada has no picture
+            compare(ring().border.width, 6 * picker.u)
+            verify(!edge().visible, "a letter needs none")
+        }
+
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")

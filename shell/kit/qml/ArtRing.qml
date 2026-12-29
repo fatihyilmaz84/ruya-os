@@ -9,21 +9,23 @@ Rectangle {
 
     property real u: 1
     property bool shown: false
+    property real ringWidth: Theme.focusRingWidth   // design px; the profile card's ring is wider
+    property bool edge: true                        // false where the item shows no picture just now
 
     color: "transparent"
-    border.width: shown ? Theme.focusRingWidth * u : 0
+    border.width: shown ? ringWidth * u : 0
     border.color: Theme.focusRing
 
     // Under the ring (z -1), from its middle inwards: no seam where the two meet, and nothing of it outside the ring.
     Rectangle {
         objectName: "artRingEdge"
         z: -1
-        visible: ring.shown
+        visible: ring.shown && ring.edge
         anchors.fill: parent
-        anchors.margins: Theme.focusRingWidth * ring.u / 2
+        anchors.margins: ring.ringWidth * ring.u / 2
         radius: Math.max(0, ring.radius - anchors.margins)
         color: "transparent"
-        border.width: (Theme.focusRingWidth / 2 + Theme.focusRingEdgeWidth) * ring.u
+        border.width: (ring.ringWidth / 2 + Theme.focusRingEdgeWidth) * ring.u
         border.color: Theme.focusRingEdge
     }
 }

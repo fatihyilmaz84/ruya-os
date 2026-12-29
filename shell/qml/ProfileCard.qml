@@ -34,8 +34,17 @@ Item {
         fill: card.isGuest ? "transparent" : card.person.tint
         picture: card.person.picture ?? ""
         guest: card.isGuest
-        ringWidth: card.focused ? 6 * card.u : 0 // token-ok: the focus ring of the profile card, 04 §5
-        ringColor: Theme.focusRing
+    }
+
+    // The focus ring; on a picture it has the inner edge of a ring on art (04 §4).
+    ArtRing {
+        objectName: "profileCardRing"
+        anchors.fill: avatar
+        radius: avatar.radius
+        u: card.u
+        ringWidth: 6 // token-ok: the focus ring of the profile card, 04 §5
+        shown: card.focused
+        edge: !avatar.guest && avatar.picture.toString() !== ""
     }
 
     // A name from outside: one line, no wider than the card, cut with an ellipsis (the full name is in
