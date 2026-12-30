@@ -960,6 +960,12 @@ function Test-QmlShardRunner {
         $goneShOk = ($goneShExit -eq 1) -and ($goneShLines.Count -eq 1) -and ($goneShLines[0] -eq "SHARD FAILED: $goneSh not found: the build failed") -and -not (Test-Path -LiteralPath $goneLogs)
         if (-not $goneShOk) { Write-Host "    exit $goneShExit, log folder $(Test-Path -LiteralPath $goneLogs), output:`n$outGone" -ForegroundColor Yellow }
         Record "shard runner (sh) self-check (CI's script names a missing test program once and exits 1 at once, no line per file)" $goneShOk
+
+        # RUY-2523: the parts CI's jobs run beside each other: every file in exactly one, and a bad file makes its part red.
+        $parts = Invoke-NativeCaptured $bash @("`"$((Join-Path $PSScriptRoot "test-qml-parts.sh") -replace '\\', '/')`"") "shard-runner-parts" -LimitMin 3
+        $partsOk = (-not $parts.LimitHit) -and ($parts.ExitCode -eq 0) -and ($parts.Text -match '(?m)^test-qml-parts: ok\r?$')
+        if (-not $partsOk) { Write-Host "    exit $($parts.ExitCode), output:`n$($parts.Text)" -ForegroundColor Yellow }
+        Record "shard runner (sh) self-check (CI's parts: every file in exactly one, the big ones spread, a bad file makes its part red)" $partsOk
     }
     Remove-Item -Recurse -Force $fx -ErrorAction SilentlyContinue
 }
@@ -2142,7 +2148,7 @@ function Test-CiLines {
     & (Join-Path $PSScriptRoot "lint-ci-lines.ps1")
     Record "CI lines lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-ci-lines.ps1") -SelfTest
-    Record "CI lines lint self-test (equal, drifted package, drifted flag, drifted generator)" ($LASTEXITCODE -eq 0)
+    Record "CI lines lint self-test (equal, drifted package, drifted flag, drifted generator, a typed test part)" ($LASTEXITCODE -eq 0)
 }
 
 # The rules live in scripts\lint-tokens.ps1 (shared with CI).

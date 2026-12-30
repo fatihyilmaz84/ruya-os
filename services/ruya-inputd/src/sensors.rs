@@ -1,4 +1,4 @@
-//! The motion sensors and the touchpad of a physical pad on their way to a virtual DualSense
+//! The motion sensors and the touchpad of a physical pad on their way to a matched virtual pad
 //! (06-input.md §4.2, §5.5, RUY-2332): what the pad's two nodes say, in the units of `Sensors`, and the
 //! reader that keeps it up to date. Pure: a node is behind `Node`, the thread and the opens are in
 //! `linux::sensing`.
@@ -50,14 +50,15 @@ impl Touch {
     }
 }
 
-/// What the sensors of a pad say, in the frame of the kernel's PlayStation driver, which goes on as it
-/// is: a pad that lies flat has one g on y.
+/// What the sensors of a pad say, in the frame of the kernel's driver of its family, which goes on as it
+/// is: the virtual pad is of the same family. A PlayStation pad that lies flat has one g on y.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sensors {
     /// Turn rate about x, y, z: `PER_DEGREE` to one degree per second.
     pub gyro: [i16; 3],
-    /// Acceleration along x, y, z: `ONE_G` to one g.
-    pub accel: [i16; 3],
+    /// Acceleration along x, y, z: `ONE_G` to one g. `None` when nothing measures it: the virtual pad
+    /// then lies flat, in the frame of its own driver.
+    pub accel: Option<[i16; 3]>,
     pub touch: Touch,
 }
 
@@ -65,12 +66,12 @@ impl Sensors {
     /// A pad that lies still, untouched: also what a pad without sensors says.
     pub const REST: Sensors = Sensors {
         gyro: [0; 3],
-        accel: [0, ONE_G, 0],
+        accel: None,
         touch: Touch::NONE,
     };
 }
 
-/// How far a change of the sensors moves the pad's clock (`dualsense::Clock`).
+/// How far a change of the sensors moves the pad's clock (`matched::Clock`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Beat {
     /// Not at all: nothing was measured.
@@ -105,8 +106,11 @@ pub trait Node {
 
 /// `value` of an axis with `resolution` in units of which `per` make one g or degree a second.
 fn scaled(value: i32, resolution: i32, per: i16) -> i16 {
-    let (n, d) = (i64::from(value) * i64::from(per), i64::from(resolution));
-    // To the nearest one, halves away from zero: cut off towards zero, a slow turn would be none.
+    nearest(i64::from(value) * i64::from(per), i64::from(resolution))
+}
+
+/// `n / d` to the nearest one, halves away from zero: cut off towards zero, a slow turn would be none.
+pub fn nearest(n: i64, d: i64) -> i16 {
     let nearest = (2 * n + n.signum() * d) / (2 * d);
     nearest.clamp(i16::MIN.into(), i16::MAX.into()) as i16
 }
@@ -175,7 +179,7 @@ impl Motion {
     }
 
     fn put(&self, sensors: &mut Sensors) {
-        sensors.accel = self.accel.scaled(ONE_G).unwrap_or(Sensors::REST.accel);
+        sensors.accel = self.accel.scaled(ONE_G);
         sensors.gyro = self.gyro.scaled(PER_DEGREE).unwrap_or(Sensors::REST.gyro);
     }
 }
@@ -569,7 +573,7 @@ mod tests {
         );
         let want = Sensors {
             gyro: [1600, i16::MIN, 1],
-            accel: [8192, -4096, 1],
+            accel: Some([8192, -4096, 1]),
             ..Sensors::REST
         };
         assert_eq!(sent, [(want, Beat::Stamp(5))]);
@@ -586,7 +590,7 @@ mod tests {
         );
         let want = Sensors {
             gyro: [0; 3],
-            accel: [-4060, 8192, 0],
+            accel: Some([-4060, 8192, 0]),
             ..Sensors::REST
         };
         assert_eq!(sent, [(want, Beat::Host)]);
@@ -639,7 +643,7 @@ mod tests {
         let (mut r, sent) = opened(still);
         let mut want = Sensors {
             gyro: [0; 3],
-            accel: [0, 8000, 0],
+            accel: Some([0, 8000, 0]),
             ..Sensors::REST
         };
         assert_eq!(sent, [(want, Beat::Host)]);

@@ -3,6 +3,8 @@
 //! Pure: evdev codes are plain numbers here, so the conversion from a physical pad's events and
 //! the events written to a virtual pad are unit-tested on any host.
 
+use crate::matched::Kind;
+
 /// Linux event types and codes used here (linux/input-event-codes.h).
 pub mod code {
     pub const EV_SYN: u16 = 0x00;
@@ -552,16 +554,18 @@ impl PadChoice {
 pub enum PadKind {
     /// Made through uinput; it stands for every controller unless pads are matched.
     Xbox360,
-    /// Made through uhid (`dualsense`).
-    DualSense,
+    /// Made through uhid: like the controller the player holds (`matched`).
+    Matched(Kind),
 }
 
 impl PadKind {
     /// The kind for a physical pad of `family` (`PadInfo::family`) in a game that gets `pads`. A
-    /// profile's `output.type` does not count.
-    pub fn choose(family: &str, pads: PadChoice) -> PadKind {
+    /// profile's `output.type` does not count. The Switch Pro's triggers are buttons: a Nintendo pad with
+    /// `analog_triggers` (the GameCube's) stays an Xbox pad, or its player would lose them.
+    pub fn choose(family: &str, analog_triggers: bool, pads: PadChoice) -> PadKind {
         match (pads, family) {
-            (PadChoice::Match, "playstation") => PadKind::DualSense,
+            (PadChoice::Match, "playstation") => PadKind::Matched(Kind::DualSense),
+            (PadChoice::Match, "nintendo") if !analog_triggers => PadKind::Matched(Kind::SwitchPro),
             _ => PadKind::Xbox360,
         }
     }
