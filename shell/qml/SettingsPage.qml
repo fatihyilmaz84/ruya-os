@@ -258,6 +258,7 @@ Page {
                     overlay: page.overlay
                     onExitRequested: page.leavePane()
                     onActivityRequested: page.openRequested("activity", ({}))
+                    onEditRequested: page.openRequested("editProfile", { id: Profiles.activeProfile })
                 }
             }
         }

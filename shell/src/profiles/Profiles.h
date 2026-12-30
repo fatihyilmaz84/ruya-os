@@ -28,9 +28,9 @@ class Profiles : public ProfilesAnswers
     // the grey person (04 section 5.19).
     Q_PROPERTY(QVariantList guests READ guests NOTIFY guestsChanged)
     // What a person can choose (04 section 5.19), in the order of the image's catalogue: the colours
-    // {id, value} and the avatars {id, name (spoken, in the UI language), picture}.
-    Q_PROPERTY(QVariantList colors READ colors CONSTANT)
-    Q_PROPERTY(QVariantList avatars READ avatars NOTIFY avatarsChanged)
+    // {id, value, name} and the avatars {id, name, picture}. A name is spoken, in the UI language.
+    Q_PROPERTY(QVariantList colors READ colors NOTIFY looksChanged)
+    Q_PROPERTY(QVariantList avatars READ avatars NOTIFY looksChanged)
     Q_PROPERTY(QString activeProfile READ activeProfile NOTIFY activeProfileChanged)
     Q_PROPERTY(QVariantMap active READ active NOTIFY activeProfileChanged)
     // Who is signed in, as what: another text when the person changes or gets another role, never when only the list is told
@@ -73,6 +73,9 @@ public:
     Q_INVOKABLE int createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
                                   const QString &pin);
     Q_INVOKABLE int setPin(const QString &id, const QString &oldPin, const QString &newPin);
+    // {avatar, color} for a new profile: at random, of those no kept profile has, else of all (CreateProfile's own
+    // rule, so that the person sees it before the profile is made). With the mock the first ones, as its CreateProfile.
+    Q_INVOKABLE QVariantMap freshLook() const;
     // Contract: UpdateProfile (the active profile for itself, an active admin for every kept profile; no
     // PIN; `changes` has the contract's keys: name, player_name, avatar, color) and DeleteProfile (admin
     // only). Results arrive as updateFinished / deleteFinished, each with the id its call returned.
@@ -111,15 +114,15 @@ public:
     // mockAnswerTry(id) gives one.
     Q_INVOKABLE void mockHoldTries(bool hold);
     Q_INVOKABLE void mockAnswerTry(int tryId);
-    // Tests only (mock): the next `times` CreateGuest, RemoveGuest or CreateProfile calls (`method`
-    // "createGuest" / "removeGuest" / "createProfile", RUY-1347) answer `status` and change nothing; "listGuests": the next `times` ListGuests
+    // Tests only (mock): the next `times` CreateGuest, RemoveGuest, CreateProfile or UpdateProfile calls (`method`
+    // "createGuest" / "removeGuest" / "createProfile", RUY-1347; "updateProfile", RUY-2360) answer `status` and change nothing; "listGuests": the next `times` ListGuests
     // fail (no guestsListed, as over D-Bus).
     Q_INVOKABLE void mockFailGuests(const QString &method, const QString &status, int times);
 
 signals:
     void profilesChanged();
     void guestsChanged();
-    void avatarsChanged();           // the UI language changed their names
+    void looksChanged();             // the UI language changed their names
     void activeProfileChanged();
     void personChanged();            // after activeProfileChanged
     void availableChanged();

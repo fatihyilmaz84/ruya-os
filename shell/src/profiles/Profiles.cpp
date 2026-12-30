@@ -8,6 +8,8 @@
 #include "ProfileAvatars.h"
 #include "ProfileColors.h"
 
+#include <QRandomGenerator>
+
 #include <algorithm>
 
 Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
@@ -112,7 +114,7 @@ Profiles *Profiles::create(QQmlEngine *qmlEngine, QJSEngine *)
     auto *profiles = new Profiles(std::move(backend));
     profiles->m_engine = qmlEngine; // Input is looked up when it is needed (RUY-468)
     if (DeviceSettings *device = profiles->settings())
-        connect(device, &DeviceSettings::languageChanged, profiles, &Profiles::avatarsChanged);
+        connect(device, &DeviceSettings::languageChanged, profiles, &Profiles::looksChanged);
     return profiles;
 }
 
@@ -236,7 +238,8 @@ QVariantList Profiles::colors()
     QVariantList out;
     for (const ruya::ProfileColor &c : ruya::ProfileColors) {
         out.append(QVariantMap{{QStringLiteral("id"), QString::fromLatin1(c.id)},
-                               {QStringLiteral("value"), QString::fromLatin1(c.value)}});
+                               {QStringLiteral("value"), QString::fromLatin1(c.value)},
+                               {QStringLiteral("name"), QCoreApplication::translate("ProfileColors", c.name)}});
     }
     return out;
 }
@@ -251,6 +254,25 @@ QVariantList Profiles::avatars()
                                {QStringLiteral("picture"), ruya::profileAvatarPicture(id)}});
     }
     return out;
+}
+
+QVariantMap Profiles::freshLook() const
+{
+    const auto pick = [this](const QVariantList &all, const QString &key) {
+        QStringList ids;
+        QStringList free;
+        for (const QVariant &v : all) {
+            const QString id = v.toMap().value(QStringLiteral("id")).toString();
+            ids.append(id);
+            if (std::none_of(m_profiles.cbegin(), m_profiles.cend(),
+                             [&](const QVariant &p) { return p.toMap().value(key).toString() == id; }))
+                free.append(id);
+        }
+        const QStringList &from = free.isEmpty() ? ids : free;
+        return from.at(isMock() ? 0 : QRandomGenerator::global()->bounded(int(from.size())));
+    };
+    return {{QStringLiteral("avatar"), pick(avatars(), QStringLiteral("avatar"))},
+            {QStringLiteral("color"), pick(colors(), QStringLiteral("color"))}};
 }
 
 void Profiles::refresh()

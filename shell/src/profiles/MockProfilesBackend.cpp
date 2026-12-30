@@ -446,6 +446,9 @@ void MockProfilesBackend::updateProfile(int requestId, const QString &id, const 
         });
     };
 
+    // Tests: a service that could not write the change; nothing changes.
+    if (guestCallFails(QStringLiteral("updateProfile")))
+        return reply(m_guestFailStatus);
     // The active profile asks, whoever calls (service.rs::update_profile).
     const Entry *actor = find(m_active);
     const bool admin = actor && actor->info.role == QLatin1String("admin");

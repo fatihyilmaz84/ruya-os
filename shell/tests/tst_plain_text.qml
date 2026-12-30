@@ -169,7 +169,7 @@ Item {
             expectPlain(find("paneMyProfile"), tc.hostileProfile, 2, "Settings -> My profile")
         }
 
-        // Manage profiles (an admin's): the list, and the Rename / Delete rows on the profile's page (RUY-715).
+        // Manage profiles (an admin's): the list, the profile's page (RUY-715), Edit profile and its sheet.
         function test_profile_name_in_the_manage_profiles_pane() {
             renameBoth()
             Profiles.switchTo("p1", "1234")
@@ -182,10 +182,16 @@ Item {
             keyClick(Qt.Key_Down)
             tryVerify(() => find("profileRow_p2").activeFocus, 2000, "Ada's row has focus")
             expectPlain(find("paneProfiles"), tc.hostileProfile, 1, "Settings -> Manage profiles")
-            keyClick(Qt.Key_Return)                      // open the page: the fact, Rename and Delete name the profile
+            keyClick(Qt.Key_Return)                      // open the page: its title and Delete name the profile
             tryCompare(tc.shell, "currentPage", "managedProfile")
             tryVerify(() => find("rowDelete").visible, 2000)
-            expectPlain(find("page_managedProfile"), tc.hostileProfile, 3, "a managed profile's page")
+            expectPlain(find("page_managedProfile"), tc.hostileProfile, 2, "a managed profile's page")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("rowEditLook") !== null && find("rowEditLook").activeFocus, 2000, "Edit profile")
+            expectPlain(find("page_editProfile"), tc.hostileProfile, 3, "Edit profile", ["editProfileCardName", "rowEditName", "pageTitle"])
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("editProfileLook").shown, 2000)
+            expectPlain(find("editProfileLook"), tc.hostileProfile, 1, "the look sheet", ["lookPreviewName"])
         }
 
         function test_profile_name_on_the_picker_and_the_pin_pad() {
