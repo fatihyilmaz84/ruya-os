@@ -324,6 +324,7 @@ pc() { PATH="$shims:$PATH" bash "$here/vm-play-check.sh" parse "$@"; }
 rtroot="$tmp/rtroot"; mkdir -p "$rtroot/bin" "$rtroot/src/usr/bin" "$rtroot/src/usr/lib64/python3.99/lib-dynload" "$rtroot/src/usr/lib64/pydyn"
 echo bash > "$rtroot/src/usr/bin/bash"; echo py > "$rtroot/src/usr/bin/python3.99"; ln -sf python3.99 "$rtroot/src/usr/bin/python3"
 echo x > "$rtroot/src/usr/lib64/python3.99/os.py"; echo x > "$rtroot/src/usr/lib64/python3.99/lib-dynload/_x.so"; echo x > "$rtroot/src/usr/lib64/pydyn/_y.so"
+echo x > "$rtroot/src/usr/lib64/libsystemd.so.0"   # sample_build takes it by name (RUY-2494)
 printf '#!/bin/sh
 case "$*" in *DESTSHARED*) echo "${FAKE_DESTSHARED:-/usr/lib64/python3.99/lib-dynload}" ;; *platstdlib*) echo /usr/local/lib64/python3.99 ;; *stdlib*) echo /usr/lib64/python3.99 ;; *) exec "%s" "$@" ;; esac
 ' "$realpy" > "$rtroot/bin/python3"; chmod +x "$rtroot/bin/python3"
@@ -12066,7 +12067,7 @@ platc8() { # FAKE_BUG in the environment; $1: the sample's binary (default the f
     # vmt-wait: RUY-2050 platform-chip8: the sample's lines are awaited 2 s, not on their event or a sentinel
     FAKE_APP=${fixture_ns}.TestChip8 FAKE_DIR="$c8" FAKE_HOME="$c8/home" FAKE_ID="$c8_id" PLAT_WORK="$c8/work" PLAT_C8_WAIT=2 PLAT_CHIP8="${1:-$c8/chip8}" \
         PLAT_CHIP8_HEX="${2:-$c8_hex}" PLAT_ROMS_CHECK="$c8/roms-check.sh" \
-        RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
+        RT_SRC_ROOT="${C8_SRC:-$rtroot/src}" PATH="$rtroot/bin:$c8/bin:$shims:$PATH" bash "$here/vm-platform-check.sh" chip8 2>&1
 }
 out="$(platc8)"
 for want in "the test ROM is 418 bytes, made from its text" "GameData1 holds the chip8 entry" "the chip8 fixture is built" "chip8 installed" \
@@ -12087,6 +12088,11 @@ out="$(STALE=1 platc8)"
 expect_contains "platform chip8: a stale save and frame count are removed at the start" "$out" "PASS: display hash: c22c935b after 60 frames"
 expect_contains "platform chip8: a stale save does not make the first start a restore" "$out" "PASS: save: none, a new game"
 expect_contains "platform chip8: with stale data it ends passed" "$out" "ALL CHECKS PASSED"
+# RUY-2494: the runtime holds libsystemd, which the SDK loads by name: an image without it is a FAIL before the first start.
+cp -a "$rtroot/src" "$c8/src-bare"; rm "$c8/src-bare/usr/lib64/libsystemd.so.0"
+out="$(C8_SRC="$c8/src-bare" platc8)"
+expect_contains "platform chip8: no libsystemd FAILs" "$out" "FAIL: cannot build the chip8 fixture"
+expect_lacks "platform chip8: no libsystemd: nothing is launched" "$out" "Launch chip8"
 for case in "no_listed:FAIL: the app (first) asked for nothing" \
     "answer_refused:FAIL: AnswerAccess once $c8_id (first): s \"invalid-argument\"" \
     "cancelled:FAIL: the first run of chip8 has no 'ruya: Register: ok'" \
