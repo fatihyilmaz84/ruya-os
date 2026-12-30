@@ -42,11 +42,6 @@ Item {
 
     NoteStop { u: note.u }
 
-    FontMetrics {
-        id: metrics
-        font.pixelSize: Theme.typeCaption * note.u
-    }
-
     Flow {
         id: words
         objectName: note.objectName + "Row"
@@ -62,10 +57,11 @@ Item {
                 required property string modelData
                 required property int index
                 readonly property bool isGlyph: modelData === "%1" || modelData === "%2"
-                // A space between two words; `spaceXs` at a button.
+                // `spaceXs` at a button. Between two words the space is part of the first one's text (a no-break one,
+                // which counts in its width), so it is as wide as inside a line of text.
                 readonly property string next: note.parts[index + 1] ?? ""
-                readonly property real gap: next === "" ? 0 : isGlyph || next === "%1" || next === "%2" ? Theme.spaceXs * note.u
-                                                                                                     : metrics.advanceWidth(" ")
+                readonly property bool spaced: !isGlyph && next !== "" && next !== "%1" && next !== "%2"
+                readonly property real gap: next === "" || spaced ? 0 : Theme.spaceXs * note.u
                 width: (isGlyph ? glyph.width : word.contentWidth) + gap
                 height: Theme.glyphSize * note.u
 
@@ -73,10 +69,10 @@ Item {
                     id: word
                     visible: !part.isGlyph
                     anchors.verticalCenter: parent.verticalCenter
-                    text: part.isGlyph ? "" : part.modelData
+                    text: part.isGlyph ? "" : part.modelData + (part.spaced ? "\u00a0" : "")
                     textFormat: Text.PlainText
                     color: Theme.text
-                    font: metrics.font
+                    font.pixelSize: Theme.typeCaption * note.u
                 }
                 ButtonGlyph {
                     id: glyph
