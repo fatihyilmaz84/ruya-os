@@ -527,6 +527,7 @@ FocusScope {
             height: Math.max(0, Math.min(naturalHeight, adminStep.bandHeight - buttonBlock.height - adminStep.spacing))
             u: setup.u
             rowSpacing: adminStep.spacing
+            nextPeeks: false            // this step scrolls by whole items, also where it is low (04 §5.19)
             below: createRow
             leftExits: false
             exitSound: false            // back() has the cue

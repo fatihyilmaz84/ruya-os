@@ -67,7 +67,12 @@ SettingControl {
     defaultIconName: isMessage ? "info" : ""
     hintKind: isFact ? "info" : hasOptions && acceptOpensOptions ? "options" : isPage ? "page" : "item"
     optionsHint: holdsAccept
-    detailFallback: isAction ? value : ""
+    // A page or fact row whose name and value are not both whole puts the value under the name (04 §5.20).
+    readonly property bool valueBelow: mayStack && (isPage || isFact) && value !== "" && detail === ""
+        && (labelLeft + labelWanted + Theme.spaceS * u + valueMetrics.advanceWidth
+            + (endInset + innerRoom + (hasEndMark ? markWidth : 0)) * u > width || valueMetrics.advanceWidth > width * 0.5)
+    detailFallback: isAction || valueBelow ? value : ""
+    detailColor: valueBelow ? valueColor : labelColor
 
     accessibleValue: value
     Accessible.role: isFact || isMessage ? Accessible.StaticText : Accessible.Button
@@ -75,7 +80,7 @@ SettingControl {
     Accessible.checked: isCurrent
     // What the right end takes beyond the usual spaceL margin, for the label and detail to end before.
     trailingWidth: isAction ? 0
-                   : (value !== "" ? valueText.width + Theme.spaceS * u : 0)
+                   : (value !== "" && !valueBelow ? valueText.width + Theme.spaceS * u : 0)
                      + ((hasEndMark ? markWidth : 0) + innerRoom + endInset - Theme.spaceL) * u
 
     // How wide the value may be in a row this wide. It never takes more than half the row (04 §5), so the label always stays
@@ -92,10 +97,16 @@ SettingControl {
         return textWidth <= valueRoom(rowWidth, inner)
     }
 
+    TextMetrics {
+        id: valueMetrics
+        font: valueText.font
+        text: row.value
+    }
+
     Text {
         id: valueText
         objectName: "value"
-        visible: !row.isAction
+        visible: !row.isAction && !row.valueBelow
         // The value ends `spaceXxs` before the chevron or the current mark, or `endInset` from the edge with neither.
         anchors {
             right: row.isPage ? chevron.left : row.isCurrent ? currentMark.left : parent.right

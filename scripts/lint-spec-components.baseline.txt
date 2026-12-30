@@ -32,3 +32,5 @@ SystemInfoRows.qml
 ThemeRow.qml
 ThermalPolicy.qml
 UsagePresence.qml
+RowColumn.qml  # internal: SettingsPane's column of rows
+NoteStop.qml  # internal: the focus fill of a note that is a stop (04 5.20)

@@ -58,9 +58,10 @@ FocusScope {
         GameControls.importFrom(volumeId, files[list.currentIndex].name)
     }
 
-    // "12 Nov" in the language of the shell.
+    // "13:00, 12 Nov" in the language of the shell: two exports of one day differ by their time, which the file's name
+    // (cut before it) does not show. The time first: a large text cuts the value at its end.
     function dateText(seconds) {
-        return Qt.locale(DeviceSettings.language).toString(new Date(seconds * 1000), "d MMM")
+        return Qt.locale(DeviceSettings.language).toString(new Date(seconds * 1000), "hh:mm, d MMM")
     }
 
     Connections {
@@ -107,9 +108,10 @@ FocusScope {
     }
 
     GlassSheet {
+        id: panel
         objectName: "controlsImportPanel"
         anchors.centerIn: parent
-        width: 996 * picker.u
+        width: Math.min(996 * picker.u, picker.width * (1 - 2 * Theme.safeArea))     // never past the safe area (a large UI size)
         height: content.height + 2 * Theme.spaceXl * picker.u
         u: picker.u
         shown: picker.shown
@@ -118,7 +120,7 @@ FocusScope {
     Column {
         id: content
         anchors.centerIn: parent
-        width: 900 * picker.u
+        width: panel.width - 96 * picker.u
         spacing: Theme.spaceM * picker.u
 
         Column {

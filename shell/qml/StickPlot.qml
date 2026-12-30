@@ -22,6 +22,8 @@ Item {
     property var settings: GameControls.stickDefaults
     property real stickX: 0
     property real stickY: 0
+    // A controller is there: its ring and dots are drawn.
+    property bool live: true
 
     readonly property real side: 320 * u
     readonly property real half: side / 2
@@ -80,6 +82,7 @@ Item {
         }
         Rectangle {
             objectName: "rawRing"
+            visible: plot.live
             width: plot.marker
             height: width
             radius: width / 2
@@ -91,6 +94,7 @@ Item {
         }
         Rectangle {
             objectName: "outputDot"
+            visible: plot.live
             width: plot.marker
             height: width
             radius: width / 2
@@ -161,6 +165,7 @@ Item {
         }
         Rectangle {
             objectName: "responseDot"
+            visible: plot.live
             width: plot.marker
             height: width
             radius: width / 2

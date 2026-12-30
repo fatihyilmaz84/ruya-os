@@ -1,7 +1,7 @@
 # Controls pages at large text
 
 Boards for RUY-2499 (2026-12-30): Buttons and sticks, Remap buttons, a stick's page and a controller's page when the text is large.
-**Drawn, not built.** The lead decided the rule on the ticket (2026-12-29); what the boards add is marked "drawn here" below. The numbers and
+**Built** (RUY-2499). The lead decided the rule on the ticket (2026-12-29); what the boards add is marked "drawn here" below. The numbers and
 the words are in `04-design-system.md` 5.20. This folder is **repo only**.
 
 `Main.dc.html` draws every state (props `state`, `lang`, `size`, `edge` 5 or 10, `wide` 1920 or 1440). Board names: `-tr` Turkish, `-125`,

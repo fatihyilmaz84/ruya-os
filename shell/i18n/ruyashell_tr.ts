@@ -447,22 +447,16 @@
     </message>
     <message>
         <location line="+29"/>
-        <location line="+1"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="-1"/>
+        <location line="+0"/>
         <source>Browse</source>
         <translation>Gez</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Select</source>
-        <translation>Seç</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Loading…</source>
         <translation>Yükleniyor…</translation>
     </message>
@@ -718,7 +712,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyunlarınız (ROM Yöneticisi)</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+44"/>
         <source>Guests can&apos;t change these choices.</source>
         <translation>Misafirler bu seçimleri değiştiremez.</translation>
     </message>
@@ -2163,7 +2157,7 @@ Bu geri alınamaz.</translation>
         <translation>Yeniden deneyin.</translation>
     </message>
     <message>
-        <location line="+82"/>
+        <location line="+100"/>
         <source>Button test</source>
         <translation>Düğme testi</translation>
     </message>
@@ -2205,23 +2199,23 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+17"/>
-        <location line="+45"/>
+        <location line="+46"/>
         <source>Not available</source>
         <translation>Kullanılamıyor</translation>
     </message>
     <message>
-        <location line="-44"/>
-        <location line="+45"/>
+        <location line="-45"/>
+        <location line="+46"/>
         <source>%1: %2</source>
         <translation>%1: %2</translation>
     </message>
     <message>
-        <location line="-34"/>
+        <location line="-35"/>
         <source>On this controller: %1 confirms, %2 goes back.</source>
         <translation>Bu kontrolcüde: %1 onaylar, %2 geri gider.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
         <location line="+15"/>
         <source>Button layout in games</source>
         <translation>Oyunlarda düğme düzeni</translation>
@@ -2442,7 +2436,22 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ControlsIntro</name>
     <message>
-        <location filename="../qml/ControlsIntro.qml" line="+30"/>
+        <location filename="../qml/ControlsIntro.qml" line="+21"/>
+        <source>Changes here reach games only · Profile: %1</source>
+        <translation>Değişiklikler yalnızca oyunlar için · Profil: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Changes here count for %1 and the games it runs · Profile: %2</source>
+        <translation>Değişiklikler %1 ve çalıştırdığı oyunlar için · Profil: %2</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Changes here count for %1 only · Profile: %2</source>
+        <translation>Değişiklikler yalnızca %1 için · Profil: %2</translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <source>Changes here reach games only. Menus keep their buttons.</source>
         <translation>Buradaki değişiklikler yalnızca oyunlara uygulanır. Menüler kendi düğmelerini korur.</translation>
     </message>
@@ -2457,7 +2466,7 @@ Bu geri alınamaz.</translation>
         <translation>Buradaki değişiklikler yalnızca %1 için geçerlidir. Menüler kendi düğmelerini korur.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <source>Profile: %1</source>
         <translation>Profil: %1</translation>
     </message>
@@ -2505,7 +2514,7 @@ Bu geri alınamaz.</translation>
         <translation>Değiştirildi</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+56"/>
         <source>Applies to</source>
         <translation>Uygulandığı kontrolcüler</translation>
     </message>
@@ -2572,7 +2581,7 @@ Bu geri alınamaz.</translation>
         <translation>Bu kontrolleri sıfırla</translation>
     </message>
     <message>
-        <location line="-136"/>
+        <location line="-149"/>
         <source>Reset controls in games?</source>
         <translation>Oyunlardaki kontroller sıfırlansın mı?</translation>
     </message>
@@ -9101,7 +9110,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+146"/>
         <source>Press the new button for %1</source>
-        <translation>%1 için yeni düğmeye bas</translation>
+        <translation>%1 için yeni düğmeye basın</translation>
     </message>
     <message>
         <location line="+59"/>
@@ -9117,7 +9126,7 @@ Bu geri alınamaz.</translation>
         <translation>Düğmeleri yeniden ata</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+65"/>
         <source>Change</source>
         <translation>Değiştir</translation>
     </message>
@@ -9127,7 +9136,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="-43"/>
+        <location line="-54"/>
         <source>Connect a controller first</source>
         <translation>Önce bir kontrolcü bağla</translation>
     </message>
@@ -10270,7 +10279,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>StickPage</name>
     <message>
-        <location filename="../qml/StickPage.qml" line="+23"/>
+        <location filename="../qml/StickPage.qml" line="+26"/>
         <source>Right stick</source>
         <translation>Sağ çubuk</translation>
     </message>
@@ -10290,17 +10299,19 @@ Bu geri alınamaz.</translation>
         <translation>Sol çubuk sıfırlandı</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+48"/>
+        <location line="+131"/>
         <source>Position</source>
         <translation>Konum</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="-114"/>
+        <location line="+114"/>
         <source>Response</source>
         <translation>Tepki</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="-93"/>
         <source>Stick →</source>
         <translation>Çubuk →</translation>
     </message>
@@ -10311,11 +10322,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+10"/>
+        <location line="+116"/>
         <source>In %1 · Out %2</source>
         <translation>Giriş %1 · Çıkış %2</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="-106"/>
         <source>Stick</source>
         <translation>Çubuk</translation>
     </message>
@@ -10331,11 +10343,22 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+44"/>
+        <location line="+94"/>
         <source>Connect a controller to see the stick move.</source>
         <translation>Çubuğun hareketini görmek için bir kontrolcü bağlayın.</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="-53"/>
+        <source>In</source>
+        <translation>Giriş</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Out</source>
+        <translation>Çıkış</translation>
+    </message>
+    <message>
+        <location line="+56"/>
         <source>Inner dead zone</source>
         <translation>İç ölü bölge</translation>
     </message>
@@ -10375,17 +10398,17 @@ Bu geri alınamaz.</translation>
         <translation>Merkezde yavaş</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Quick near the centre</source>
         <translation>Merkezde hızlı</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
         <source>Same all the way</source>
         <translation>Baştan sona aynı</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>Linear</source>
         <translation>Doğrusal</translation>
     </message>

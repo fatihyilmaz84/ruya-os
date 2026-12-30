@@ -21,8 +21,7 @@ Rectangle {
     // face button sets its own fill and ink).
     property color ink: Theme.onPrimary
 
-    readonly property var entry: action !== "" ? Glyphs.glyphFor(action, family, confirmMode)
-                                               : Glyphs.glyphForPosition(position, family)
+    readonly property var entry: Glyphs.entryFor(action, position, family, confirmMode)
     // What is drawn: "text" (with `shown`), "shape" (with `shape`) or "dots" (with `dotPosition`).
     readonly property string kind: entry.kind
     readonly property string shown: entry.text
