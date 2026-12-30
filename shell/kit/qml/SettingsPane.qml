@@ -651,7 +651,11 @@ FocusScope {
                         return longest
                     }
                     onHeightChanged: Qt.callLater(pane.relayout)
-                    onPositioningComplete: pane.updateRules()
+                    // Also when the height stays: one note stops being a stop as another becomes one.
+                    onPositioningComplete: {
+                        pane.updateRules()
+                        Qt.callLater(pane.relayout)
+                    }
                 }
             }
         }

@@ -141,32 +141,59 @@ Item {
             }
             return items
         }
+        // A heading is read from its words: the headroom over them is scrolled past.
         function inView(body, item) {
             const r = rect(item, body.viewport)
-            return r.y >= -0.5 && r.y + r.h <= body.viewport.height + 0.5
+            const head = item.headroom ?? 0
+            return r.y + head >= -0.5 && r.y + r.h <= body.viewport.height + 0.5
         }
 
-        function checkStep(page, body, where) {
+        function checkStep(page, body, where, seen) {
             const items = column(body)
             const focused = items.find(i => i.activeFocus)
             verify(focused, where + ": a row has the focus")
             tryVerify(() => inView(body, focused), 1000, where + ": " + focused.objectName + " is whole in view")
             const shown = items.filter(i => inView(body, i))
-            for (const item of shown)
+            for (const item of shown) {
                 checkRow(item, where)
+                seen.add(item)
+            }
             const first = shown[0]
             // A note under a row is never on top without it (the first note of the column has its row under it).
             if (isNote(first) && !first.activeFocus)
                 compare(items.indexOf(first), 0, where + ": " + first.objectName + " is on top without its row")
         }
 
-        // Down to the end; the number of stops.
+        // Every text the pane holds by itself has been whole in view (04 §5.20). A heading is read with what stands
+        // under it. A disabled row is no stop, so this promises nothing for it.
+        function checkAllSeen(body, seen, where) {
+            const items = column(body)
+            for (let k = 0; k < items.length; ++k) {
+                const item = items[k]
+                const heading = String(item).startsWith("GroupLabel")
+                if (!item.enabled || (heading && k + 1 === items.length))
+                    continue
+                const needs = isNote(item) ? item.naturalHeight + 2 * Theme.spaceXs * body.u
+                            : heading ? items[k + 1].y + items[k + 1].height - body.topOf(item) : item.height
+                if (needs <= body.height)
+                    verify(seen.has(item), where + ": '" + (item.text ?? item.label) + "' was whole at some step")
+            }
+        }
+
+        // Down to the end and back up; the number of stops.
         function walk(page, body, where) {
             let last = null
             let stops = 0
+            const down = new Set()
+            const up = new Set()
+            // From the top: a note over the first row is a stop of its own where the two do not fit.
+            for (let i = 0; i < 3; ++i) {
+                keyClick(Qt.Key_Up)
+                wait(Theme.focusMs + 20)
+            }
             for (let i = 0; i < 60; ++i) {
                 wait(Theme.focusMs + 20)
-                checkStep(page, body, where)
+                checkStep(page, body, where, down)
                 const now = column(body).find(c => c.activeFocus)
                 if (now === last)
                     break
@@ -175,11 +202,17 @@ Item {
                 keyClick(Qt.Key_Down)
             }
             // Back up: the same rules hold going up.
+            for (const item of column(body)) {
+                if (inView(body, item))
+                    up.add(item)
+            }
             for (let i = 0; i < stops; ++i) {
                 keyClick(Qt.Key_Up)
                 wait(Theme.focusMs + 20)
-                checkStep(page, body, where + " (up)")
+                checkStep(page, body, where + " (up)", up)
             }
+            checkAllSeen(body, down, where)
+            checkAllSeen(body, up, where + " (up)")
             const bottom = rect(body, tc.shell)
             verify(bottom.y + bottom.h <= host.height - Theme.hintBand(page.u) + 0.5, where + ": the pane ends over the hint bar")
             return stops
@@ -220,6 +253,28 @@ Item {
                 keyClick(Qt.Key_Escape)
                 tryVerify(() => find("page_controls") === null, 3000, "the page has gone")
             }
+        }
+
+        // A game whose other pad is set separately: a note over the rows of one game, the longest column these pages have.
+        function test_a_game_with_another_pad_set_data() {
+            const out = []
+            for (const lang of ["en", "tr"]) {
+                for (const edge of [0.05, 0.1])
+                    out.push({ tag: lang + "-200-" + edge, lang: lang, scale: 200, w: 1920, h: 1080, edge: edge })
+            }
+            return out
+        }
+        function test_a_game_with_another_pad_set(data) {
+            start(data)
+            Input.saveProfile("p2", JSON.stringify({ schema_version: 1, id: "pad", name: "Pad",
+                                                     scope: { type: "game", game_id: racer },
+                                                     match: { device: "bluetooth-057e-2009-b7c0e1f2a3d4" },
+                                                     mappings: [{ from: "l1", to: { type: "button", code: "south" } }] }))
+            Input.assignProfile("p2", racer, "device:bluetooth-057e-2009-b7c0e1f2a3d4", "pad")
+            const page = open("controls", { id: ds, item: racer, title: "Turbo Racer" }, "controlsBody")
+            tryVerify(() => findChild(page, "otherPadNote").visible, 2000)
+            wait(50)
+            walk(page, findChild(page, "controlsBody"), data.tag)
         }
 
         function test_remap_data() { return cases() }
