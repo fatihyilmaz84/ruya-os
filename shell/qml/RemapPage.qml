@@ -30,14 +30,18 @@ PadControlsPage {
         if (!GameControls.ready)
             return                  // the profile is still being read: no dialog whose press would be dropped
         captureSlot.active = true
-        page.capture.open(source, page.pad.id, GameControls.shortName(page.pad.nameBase, page.pad.nameTail), page.family)
+        // A game that stores a mapping for this button offers to take it out (RUY-2500).
+        const below = page.ofGame && GameControls.ownMapping(source) !== null
+                      ? GameControls.belowText(page.pad, page.runBy, page.runByName, "remap") : ""
+        page.capture.open(source, page.pad.id, GameControls.shortName(page.pad.nameBase, page.pad.nameTail), page.family, below)
     }
 
+    // `input`: the pressed button, "" for what lies below the game.
     function applyCapture(source, input) {
-        const title = qsTr("%1 now acts as %2").arg(GameControls.buttonName(source, page.family))
-                                              .arg(GameControls.buttonName(input, page.family))
-        if (!GameControls.setTarget(source, input))
+        if (input === "" ? !GameControls.unsetTarget(source) : !GameControls.setTarget(source, input))
             return                              // the same button: no change
+        const title = qsTr("%1 now acts as %2").arg(GameControls.buttonName(source, page.family))
+                                              .arg(GameControls.buttonName(GameControls.targetOf(source), page.family))
         const next = Object.assign({}, pendingToasts)
         next["remap:" + source] = { title: title, detail: page.pad ? page.pad.name : "" }
         pendingToasts = next
@@ -175,6 +179,7 @@ PadControlsPage {
                 objectName: "remapCapture"
                 u: page.u
                 onCapturedInput: input => page.applyCapture(captureDialog.source, input)
+                onBelowChosen: page.applyCapture(captureDialog.source, "")
             }
         }
     }

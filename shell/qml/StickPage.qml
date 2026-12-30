@@ -63,6 +63,15 @@ PadControlsPage {
         }
     }
 
+    // A row's second line: for a game first whether this value is stored for it or comes from below (RUY-2500),
+    // then what the setting does.
+    function detailOf(key, text) {
+        if (!ofGame)
+            return text
+        const stored = GameControls.doc?.settings?.[side + "_stick"]?.[key] !== undefined
+        return qsTr("%1 · %2").arg(stored ? qsTr("Changed") : unsetText(side)).arg(text)
+    }
+
     // "0,74" in Turkish: two decimals, the language's decimal mark.
     function decimal(v) {
         return v.toFixed(2).replace(".", Qt.locale(DeviceSettings.language).decimalPoint)
@@ -311,18 +320,21 @@ PadControlsPage {
         rowsHeld: !GameControls.ready
         onExitRequested: page.backRequested()
 
+        // One note over the rows: whose controls these are, and that there is no pad where no preview says it.
         SettingNote {
-            objectName: "noPadNote"
+            objectName: "stickNote"
+            readonly property string noPad: page.pad === null && !page.bigPreview ? qsTr("Connect a controller to see the stick move.") : ""
             u: page.u
-            visible: page.pad === null && !page.bigPreview
-            text: qsTr("Connect a controller to see the stick move.")
+            visible: text !== ""
+            text: [GameControls.whoseLine, noPad].filter(line => line !== "").join("\n")
         }
         SliderRow {
             id: innerRow
             objectName: "rowInner"
             u: page.u
             label: qsTr("Inner dead zone")
-            detail: qsTr("Ignores small moves")
+            detailWraps: page.ofGame
+            detail: page.detailOf("inner_deadzone", qsTr("Ignores small moves"))
             from: 0
             to: 30
             stepSize: 1
@@ -336,7 +348,8 @@ PadControlsPage {
             objectName: "rowOuter"
             u: page.u
             label: qsTr("Outer dead zone")
-            detail: qsTr("Full tilt before the edge")
+            detailWraps: page.ofGame
+            detail: page.detailOf("outer_deadzone", qsTr("Full tilt before the edge"))
             from: 0
             to: 20
             stepSize: 1
@@ -350,7 +363,8 @@ PadControlsPage {
             objectName: "rowAnti"
             u: page.u
             label: qsTr("Anti dead zone")
-            detail: qsTr("Skips a game's dead zone")
+            detailWraps: page.ofGame
+            detail: page.detailOf("anti_deadzone", qsTr("Skips a game's dead zone"))
             from: 0
             to: 30
             stepSize: 1
@@ -366,8 +380,9 @@ PadControlsPage {
             label: qsTr("Response curve")
             readonly property var curveDetails: ({ precise: qsTr("Slow near the centre"), aggressive: qsTr("Quick near the centre"),
                                                    linear: qsTr("Same all the way") })
-            detail: curveDetails[curveRow.value] ?? curveDetails.linear
-            otherDetails: Object.values(curveDetails)
+            detailWraps: page.ofGame
+            detail: page.detailOf("curve", curveDetails[curveRow.value] ?? curveDetails.linear)
+            otherDetails: Object.values(curveDetails).map(text => page.detailOf("curve", text))
             options: [{ value: "linear", label: qsTr("Linear") }, { value: "precise", label: qsTr("Precise") },
                       { value: "aggressive", label: qsTr("Aggressive") }]
             onEdited: v => GameControls.setStick(page.side, "curve", v, false)
@@ -379,7 +394,8 @@ PadControlsPage {
             objectName: "rowSensitivity"
             u: page.u
             label: qsTr("Sensitivity")
-            detail: qsTr("Higher: full tilt sooner")
+            detailWraps: page.ofGame
+            detail: page.detailOf("sensitivity", qsTr("Higher: full tilt sooner"))
             from: 50
             to: 150
             stepSize: 5
@@ -393,7 +409,8 @@ PadControlsPage {
             objectName: "rowInvert"
             u: page.u
             label: qsTr("Invert up and down")
-            detail: qsTr("Push up to look down")
+            detailWraps: page.ofGame
+            detail: page.detailOf("invert_y", qsTr("Push up to look down"))
             onToggled: on => GameControls.setStick(page.side, "invert_y", on, false)
         }
         Binding { target: invertRow; property: "checked"; value: page.settings.invert_y === true }

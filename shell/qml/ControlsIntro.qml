@@ -18,19 +18,32 @@ Column {
     property real room: 0
 
     readonly property string profileName: Profiles.active.name ?? ""
-    readonly property string note: itemTitle === "" ? qsTr("Changes here reach games only · Profile: %1").arg(profileName)
+    readonly property string reach: itemTitle === "" ? qsTr("Changes here reach games only · Profile: %1").arg(profileName)
         : runsGames ? qsTr("Changes here count for %1 and the games it runs · Profile: %2").arg(itemTitle).arg(profileName)
         : qsTr("Changes here count for %1 only · Profile: %2").arg(itemTitle).arg(profileName)
+    readonly property string note: [GameControls.whoseLine, reach].filter(line => line !== "").join("\n")
 
     width: 470 * u
     spacing: Theme.spaceM * u
 
     Icon {
         objectName: "controlsGlyph"
-        visible: height + intro.spacing + sentence.height + intro.spacing + profile.height <= intro.room + 0.5
+        visible: height + intro.spacing + sentence.height + intro.spacing + profile.height
+                 + (whose.visible ? whose.height + intro.spacing : 0) <= intro.room + 0.5
         u: intro.u
         size: Theme.cardIconSize
         name: DeviceIcons.iconFor("controller", intro.family, intro.model)
+    }
+    Text {
+        id: whose
+        objectName: "controlsWhose"
+        width: parent.width
+        visible: text !== ""
+        textFormat: Text.PlainText          // a profile's own name
+        text: GameControls.whoseLine
+        color: Theme.text
+        font.pixelSize: Theme.typeBody * intro.u
+        wrapMode: Text.Wrap
     }
     Text {
         id: sentence

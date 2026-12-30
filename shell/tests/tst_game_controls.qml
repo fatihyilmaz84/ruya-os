@@ -14,6 +14,7 @@ Item {
     SignalSpy { id: listedSpy; target: Input; signalName: "profilesListed" }
     SignalSpy { id: assignedSpy; target: Input; signalName: "profileAssigned" }
     SignalSpy { id: savedSpy; target: GameControls; signalName: "saved" }
+    SignalSpy { id: askedSpy; target: GameControls; signalName: "replaceAsked" }
 
     TestCase {
         id: tc
@@ -159,11 +160,17 @@ Item {
             given(racer, "mine", "", { mappings: [to("l1", "south")] })
             enter(ds, racer)
             compare(GameControls.appliesValue, "all")
-            verify(GameControls.setTarget("l1", "west"), "west lies below on this pad only, so it is stored")
+            verify(GameControls.setTarget("l1", "north"))
             settled()
             compare(saves().map(p => p.id), ["mine"])
+            compare(target(ds, racer, "l1"), "north")
+            compare(target(xbox, racer, "l1"), "north", "it reaches every controller")
+            // West is what all games use on this pad: nothing of it is stored, so each pad takes its own.
+            verify(GameControls.setTarget("l1", "west"))
+            settled()
             compare(target(ds, racer, "l1"), "west")
-            compare(target(xbox, racer, "l1"), "west", "it reaches every controller")
+            compare(target(xbox, racer, "l1"), "l1")
+            compare(stored(racer), [], "a profile left with nothing goes")
         }
 
         function test_a_games_values_stay_when_another_is_changed_and_when_the_pad_gets_its_own() {
@@ -240,16 +247,16 @@ Item {
             verify(GameControls.setTarget("l1", "l1"))
             verify(GameControls.setTarget("south", "south"))
             GameControls.setStick("left", "inner_deadzone", 0.08, false)
-            verify(GameControls.setTarget("r1", "r1"), "it is r1 already, and stored all the same")
+            verify(!GameControls.setTarget("r1", "r1"), "what all games use already: nothing to store")
             settled()
             compare(target(ds, racer, "l1"), "l1")
             compare(target(ds, racer, "south"), "south")
             compare(effective(ds, "org.example.Racer", racer).doc.settings.left_stick.inner_deadzone, 0.08)
-            compare(GameControls.remapCount, 3, "changed is: stored here")
+            compare(GameControls.remapCount, 2, "changed is: stored here")
             verify(GameControls.stickChanged("left"))
             verify(stored(racer)[0].changed)
             const before = saves().length
-            verify(!GameControls.setTarget("r1", "r1"), "stored already")
+            verify(!GameControls.setTarget("l1", "l1"), "stored already")
             compare(saves().length, before)
         }
 
@@ -280,7 +287,7 @@ Item {
             compare(target(ds, racer, "l1"), "south")
             GameControls.setTarget("l1", "west")
             settled()
-            GameControls.setAppliesTo("all")
+            GameControls.setAppliesTo("all", true)       // "wide" says something else: asked first on a page
             settled()
             const left = stored(racer)
             compare(left.map(r => r.id), ["wide"], "under the id the slot has; the narrower ones are gone")
@@ -350,6 +357,108 @@ Item {
             verify(stored(racer)[0].assigned)
         }
 
+        // ---- what an Applies to would lose (RUY-2500) ---------------------------------------------------
+
+        function test_applies_to_asks_before_it_replaces_something_else_data() {
+            return [{ tag: "a game", item: racer }, { tag: "all games", item: "" }]
+        }
+        function test_applies_to_asks_before_it_replaces_something_else(row) {
+            const wide = row.item === "" ? "controls-all" : "wide"
+            given(row.item, wide, "", { mappings: [to("l1", "south")] })
+            given(row.item, "own", "device:" + ds, { mappings: [to("l1", "west")] })
+            enter(ds, row.item)
+            tryVerify(() => GameControls.appliesValue === "device:" + ds, 2000)
+            askedSpy.clear()
+            GameControls.setAppliesTo("all")
+            tryCompare(askedSpy, "count", 1)
+            compare(askedSpy.signalArguments[0][0], "all")
+            compare(askedSpy.signalArguments[0][1], [""], "what All controllers holds")
+            compare(saves().length, 0, "nothing is changed yet")
+            compare(target(xbox, row.item, "l1"), "south")
+            GameControls.setAppliesTo("all", true)
+            settled()
+            compare(target(xbox, row.item, "l1"), "west")
+        }
+
+        // Nothing there, or the same as what goes there: no question.
+        function test_applies_to_does_not_ask_when_nothing_is_lost_data() {
+            return [{ tag: "nothing there", wide: null }, { tag: "the same", wide: { mappings: [to("l1", "west")] } },
+                    { tag: "nothing set there", wide: {} }]
+        }
+        function test_applies_to_does_not_ask_when_nothing_is_lost(row) {
+            if (row.wide !== null)
+                given(racer, "wide", "", row.wide)
+            given(racer, "own", "device:" + ds, { mappings: [to("l1", "west")] })
+            enter(ds, racer)
+            askedSpy.clear()
+            GameControls.setAppliesTo("all")
+            tryCompare(GameControls, "appliesValue", "all")
+            settled()
+            compare(askedSpy.count, 0)
+            compare(target(xbox, racer, "l1"), "west")
+        }
+
+        // A wider slot empties the pad's narrower ones: a family's controls other pads use are named too.
+        function test_applies_to_names_every_slot_that_would_be_lost() {
+            given(racer, "wide", "", { mappings: [to("l1", "south")] })
+            given(racer, "family", "family:playstation", { mappings: [to("l1", "north")] })
+            given(racer, "own", "device:" + ds, { mappings: [to("l1", "west")] })
+            enter(ds, racer)
+            askedSpy.clear()
+            GameControls.setAppliesTo("all")
+            tryCompare(askedSpy, "count", 1)
+            compare(askedSpy.signalArguments[0][1].slice().sort(), ["", "family:playstation"])
+        }
+
+        // ---- a mapping taken out (RUY-2500) ------------------------------------------------------------
+
+        function test_the_last_mapping_taken_out_leaves_nothing_stored() {
+            given("", "controls-all", "", { mappings: [to("l1", "west")] })
+            enter(ds, racer)
+            GameControls.setTarget("l1", "north")
+            settled()
+            compare(stored(racer).length, 1)
+            verify(GameControls.unsetTarget("l1"))
+            settled()
+            compare(stored(racer), [])
+            compare(target(ds, racer, "l1"), "west", "all games' again, and no copy of it")
+            compare(GameControls.remapCount, 0)
+            verify(!GameControls.changed)
+            verify(!GameControls.unsetTarget("l1"), "nothing left to take out")
+            // And the next edit starts a new one.
+            GameControls.setTarget("r1", "north")
+            settled()
+            compare(stored(racer).length, 1)
+            verify(stored(racer)[0].assigned)
+        }
+
+        function test_a_profile_that_keeps_something_or_hides_one_stays() {
+            given(racer, "wide", "", { mappings: [to("l1", "south")] })
+            given(racer, "own", "device:" + ds, { mappings: [to("l1", "west"), to("r1", "north")] })
+            enter(ds, racer)
+            verify(GameControls.unsetTarget("l1"))
+            settled()
+            compare(saves().pop().mappings, [to("r1", "north")])
+            verify(GameControls.unsetTarget("r1"))
+            settled()
+            compare(stored(racer).map(r => r.id).sort(), ["own", "wide"])
+            compare(target(ds, racer, "l1"), "l1", "the wider one stays hidden from this pad")
+            compare(target(xbox, racer, "l1"), "south")
+        }
+
+        // Taken out while the save that stored it is still on its way.
+        function test_a_mapping_taken_out_at_once_is_not_stored() {
+            enter(ds, racer)
+            Input.mockHoldSaves(true)
+            GameControls.setTarget("l1", "west")
+            tryCompare(GameControls, "phase", "save")
+            verify(GameControls.unsetTarget("l1"))
+            Input.mockHoldSaves(false)
+            settled()
+            compare(stored(racer), [])
+            compare(toastTexts(), [])
+        }
+
         // ---- refusals ----------------------------------------------------------------------------------
 
         function test_a_refused_change_says_what_helps_data() {
@@ -392,7 +501,7 @@ Item {
             tryVerify(() => GameControls.stored?.id === "own", 2000)
             Input.mockSetProfileStatusOnce("AssignProfile", "failed")
             editOnRefusal = true
-            GameControls.setAppliesTo("all")
+            GameControls.setAppliesTo("all", true)
             settled()
             editOnRefusal = false
             compare(calls("AssignProfile").length, 1, "only the slot to empty was asked for")

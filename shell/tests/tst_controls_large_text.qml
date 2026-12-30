@@ -277,6 +277,52 @@ Item {
             walk(page, findChild(page, "controlsBody"), data.tag)
         }
 
+        // A guest or another player navigates (RUY-2500): the note over the rows of each page, and on a game's stick
+        // page the longer second lines. The capture offers what lies below in one line more.
+        function test_a_game_another_player_navigates_data() {
+            const out = []
+            for (const lang of ["en", "tr"])
+                out.push({ tag: lang + "-edge-200", lang: lang, scale: 200, w: 1920, h: 1080, edge: 0.1 })
+            return out
+        }
+        function test_a_game_another_player_navigates(data) {
+            start(data)
+            const pro = "bluetooth-057e-2009-b7c0e1f2a3d4"
+            Input.saveProfile("p2", JSON.stringify({ schema_version: 1, id: "own", name: "Own", scope: { type: "game", game_id: racer },
+                                                     mappings: [{ from: "south", to: { type: "button", code: "east" } }] }))
+            Input.assignProfile("p2", racer, "", "own")
+            Input.joinPlayer(pro, "p3")
+            tryVerify(() => Input.devices.find(d => d.id === pro).profile === "p3")
+            Input.setNavigator(pro)
+            tryCompare(Input, "navigator", pro)
+            for (const [key, body, extra] of [["controls", "controlsBody", {}], ["controlsStick", "stickBody", { side: "left" }],
+                                              ["controlsRemap", "remapBody", {}]]) {
+                const page = open(key, Object.assign({ id: ds, item: racer, title: "Turbo Racer" }, extra), body)
+                const whose = findChild(page, key === "controlsStick" ? "stickNote" : "columnNote")
+                tryVerify(() => whose.visible && whose.text.startsWith(GameControls.whoseLine), 2000, key)
+                verify(GameControls.whoseLine !== "", key)
+                wait(50)
+                walk(page, findChild(page, body), data.tag + " " + key)
+                if (key !== "controlsRemap") {
+                    keyClick(Qt.Key_Escape)
+                    tryVerify(() => find("page_" + key) === null, 3000, "the page has gone")
+                }
+            }
+            for (let i = 0; i < 20 && !find("remap_south").activeFocus; ++i)
+                keyClick(Qt.Key_Up)
+            if (!find("remap_south").activeFocus)
+                keyClick(Qt.Key_Down)         // a note that is a stop of its own stands over the first row
+            tryVerify(() => find("remap_south").activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("remapCaptureBelow") !== null && find("remapCaptureBelow").visible, 2000, "the dialog offers it")
+            wait(Theme.pageMs + 100)
+            verifyInSafeArea(find("remapCapturePanel"), data.edge, "the card")
+            verifyInSafeArea(find("remapCaptureBelow"), data.edge, "the line")
+            verify(!find("remapCaptureBelow").truncated)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("remapBody").activeFocus, 3000)
+        }
+
         // 04 §5.20 "Which game": the game first, recognisable also where its name is very long, and the page's name after
         // it, so that the two sticks' pages differ. A screen reader hears the whole title.
         function test_the_title_names_the_game_first_data() {
