@@ -1006,11 +1006,14 @@ FocusScope {
                                             : Theme.cardProfileWidth
     readonly property real cardSpacing: tight ? Theme.spaceS : Theme.spaceXl
     readonly property real safeWidth: u > 0 ? (width - 2 * marginX) / u : 0
-    // Tight and half a card or more out of view: the list leaves half a card's room free at each side of the safe
-    // area, where the cards beyond it stand, dimmed, so it is seen that there are more (04 §5.21). Less than that out
-    // of view shows by itself, as a cut card.
-    readonly property real rowGutter: tight && entries.length * (cardWidth + cardSpacing) - cardSpacing - safeWidth
-                                               >= cardWidth / 2 ? cardWidth / 2 : 0
+    // Where the cards do not all fit, a tight row is a whole number of cards, the largest that leaves at least half
+    // a disc of the next card inside the safe area at each side (half a card and one spacing), and the cards beyond
+    // the list stand there, dimmed (04 §5.21). Taken from the entries, never from the list's contentWidth.
+    function cardsWidth(count) { return count * (cardWidth + cardSpacing) - cardSpacing }
+    readonly property bool overflows: cardsWidth(entries.length) > safeWidth + 0.01
+    readonly property real listWidth: !overflows ? cardsWidth(entries.length) : !tight ? safeWidth
+        : cardsWidth(Math.max(1, Math.floor((safeWidth - cardSpacing - cardWidth) / (cardWidth + cardSpacing) + 0.001)))
+    readonly property real rowGutter: tight && overflows ? (safeWidth - listWidth) / 2 : 0
 
     // The pad line: its icon and "<pad> wants to play", within `room`: the pad's name gives way (its number is
     // kept), never the words around it. The line is as wide as what is drawn.
@@ -1089,7 +1092,7 @@ FocusScope {
                 id: cardList
                 objectName: "whosPlayingCards"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(contentWidth, (prompt.safeWidth - 2 * prompt.rowGutter) * prompt.u)
+                width: prompt.listWidth * prompt.u
                 displayMarginBeginning: prompt.rowGutter * prompt.u
                 displayMarginEnd: prompt.rowGutter * prompt.u
                 height: parent.height

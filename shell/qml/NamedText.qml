@@ -33,6 +33,14 @@ Text {
     }
     // The longest start of the name, with an ellipsis, that lets the whole fit (a binary search, a few layouts).
     function fit() {
+        // The probe is given this Text's layout here, not by bindings: a change handler runs before those have the
+        // new value.
+        probe.width = width
+        probe.font = font
+        probe.wrapMode = wrapMode
+        probe.maximumLineCount = maximumLineCount
+        probe.lineHeightMode = lineHeightMode
+        probe.lineHeight = lineHeight
         if (subject === "" || words.indexOf(subject) < 0 || width <= 0 || fits(words)) {
             shownName = subject
         } else {
@@ -57,18 +65,14 @@ Text {
     onFontChanged: fit()
     onWrapModeChanged: fit()
     onMaximumLineCountChanged: fit()
+    onLineHeightChanged: fit()
+    onLineHeightModeChanged: fit()
     Component.onCompleted: fit()
 
     Text {
         id: probe
         visible: false
-        width: line.width
-        font: line.font
         textFormat: Text.PlainText
-        wrapMode: line.wrapMode
-        maximumLineCount: line.maximumLineCount
-        lineHeight: line.lineHeight
-        lineHeightMode: line.lineHeightMode
         elide: Text.ElideRight
     }
 }

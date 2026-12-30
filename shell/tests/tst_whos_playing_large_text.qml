@@ -31,6 +31,21 @@ Item {
     }
 
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
+    // A name in words, as a toast or a title has it.
+    Component {
+        id: namedComponent
+        NamedText {
+            property int size: 20
+            property int wrap: Text.NoWrap
+            property int lines: 1
+            subject: "Wwwwwwwwww Wwwwwwwwww Wwwwwwwwww"
+            words: subject + " could not join"
+            font.pixelSize: size
+            wrapMode: wrap
+            maximumLineCount: lines
+        }
+    }
+
     SignalSpy { id: createdSpy; target: Profiles; signalName: "createFinished" }
 
     TestCase {
@@ -44,6 +59,7 @@ Item {
         function prompt() { return find("whosPlaying") }
 
         function init() {
+            failOnWarning(/Binding loop/)
             verify(windowGuard.ensureActive() === "", windowGuard.ensureActive())
             DeviceSettings.language = "en"
             DeviceSettings.overscan = 0.05
@@ -261,29 +277,41 @@ Item {
             shown(line)
         }
 
-        // With more cards than fit, a card beyond either end is seen inside the safe area, dimmed, wherever the focus is.
+        // With more cards than fit, the list is a whole number of cards and the card beyond either end shows at least
+        // half its disc inside the safe area, wherever the focus is.
         function test_more_cards_are_seen_to_be_there_data() {
             const rows = []
-            for (const [more, edge] of [[0, 0.1], [1, 0.05], [2, 0.05], [1, 0.1], [2, 0.1]])
-                rows.push({ tag: (4 + more) + "-entries-edge" + Math.round(edge * 100), more: more, edge: edge,
+            for (const [more, edge, lit] of [[0, 0.05, 4], [0, 0.1, 2], [1, 0.05, 3], [2, 0.05, 3], [1, 0.1, 2], [2, 0.1, 2]])
+                rows.push({ tag: (4 + more) + "-entries-edge" + Math.round(edge * 100), more: more, edge: edge, lit: lit,
                             lang: "en", w: 1280, h: 720, text: 200 })
             return rows
         }
 
-        // A dimmed card's disc shows at least 24 u inside the safe area on the `left` (or right) of the focused card.
-        function peeks(left) {
-            const list = find("whosPlayingCards")
-            const from = tc.shell.marginX
-            const to = tc.shell.width - tc.shell.marginX
-            for (let j = left ? 0 : list.currentIndex + 1; j < (left ? list.currentIndex : list.count); ++j) {
-                const card = list.itemAtIndex(j)
-                if (card === null || card.opacity !== Theme.peekOpacity)
-                    continue
-                const r = rectOf(findChild(card, "profileCardDisc"))
-                if (Math.min(r.right, to) - Math.max(r.x, from) >= 24 * tc.shell.u)
-                    return true
-            }
-            return false
+        // How much of `card`'s disc is inside the safe area, in parts of the disc.
+        function discSeen(card) {
+            const r = rectOf(findChild(card, "profileCardDisc"))
+            return (Math.min(r.right, tc.shell.width - tc.shell.marginX) - Math.max(r.x, tc.shell.marginX))
+                   / (r.right - r.x)
+        }
+
+        function rowRight(list, lit) {
+            tryVerify(() => {
+                if (list.moving)
+                    return false
+                const whole = []
+                for (let j = 0; j < list.count; ++j) {
+                    const card = list.itemAtIndex(j)
+                    if (card !== null && card.opacity === 1)
+                        whole.push(j)
+                }
+                if (whole.length !== lit)
+                    return false
+                // The focused card is scaled: its neighbours' places are not moved by that.
+                const before = whole[0] - 1
+                const after = whole[whole.length - 1] + 1
+                return (before < 0 || (list.itemAtIndex(before) !== null && discSeen(list.itemAtIndex(before)) >= 0.49))
+                    && (after >= list.count || (list.itemAtIndex(after) !== null && discSeen(list.itemAtIndex(after)) >= 0.49))
+            }, 5000, "focus " + list.currentIndex + ": " + lit + " whole cards and half a disc beyond each end")
         }
 
         function test_more_cards_are_seen_to_be_there(data) {
@@ -300,9 +328,58 @@ Item {
             for (const i of order) {
                 goTo(i)
                 cardShown(i)
-                tryVerify(() => !list.moving && (list.contentX <= 0.5 || peeks(true)), 5000, "more to the left of " + i)
-                tryVerify(() => list.contentX + list.width >= list.contentWidth - 0.5 || peeks(false), 5000,
-                          "more to the right of " + i)
+                rowRight(list, data.lit)
+            }
+            verify(Math.abs(2 * list.x + list.width - list.parent.width) < 1, "the list is centred")
+        }
+
+        // NamedText after a change of one of its own layout properties is what a new one with those is.
+        function test_a_named_text_fits_again_data() {
+            return [{ tag: "font", was: { size: 20 }, is: { size: 44 } },
+                    { tag: "wrap", was: { wrap: Text.Wrap, lines: 2, size: 44 }, is: { wrap: Text.NoWrap, lines: 2, size: 44 } },
+                    { tag: "lines", was: { wrap: Text.Wrap, lines: 2, size: 44 }, is: { wrap: Text.Wrap, lines: 1, size: 44 } },
+                    { tag: "width", was: { size: 44, width: 800 }, is: { size: 44, width: 500 } }]
+        }
+
+        function test_a_named_text_fits_again(data) {
+            const made = props => createTemporaryObject(namedComponent, host, Object.assign({ width: 600 }, props))
+            const live = made(data.was)
+            const before = live.text
+            for (const key in data.is)
+                live[key] = data.is[key]
+            const fresh = made(data.is)
+            compare(live.text, fresh.text, "was " + before)
+            verify(live.text !== before, "the change changes what fits: " + live.text)
+            verify(!live.truncated && live.text.endsWith("could not join"), live.text)
+        }
+
+        // The UI size changes with the confirm step, or a toast with a name, on screen.
+        function test_the_ui_size_changes_with_a_title_up() {
+            const name = "Wwwwwwwwww Wwwwwwwwww Wwwwwwwwww"
+            Profiles.mockSetName("p1", name)
+            start({ lang: "tr", w: 1280, h: 720, text: 100, edge: 0.05 })
+            Profiles.mockSetName("p2", name)
+            ask()
+            tryVerify(() => find("whosPlayingCards").activeFocus, 2000)
+            goTo(1)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            for (const size of [125, 150, 200, 100]) {
+                Display.setUiScale(size)
+                tryCompare(Theme, "uiScale", size / 100)
+                questionWhole(find("whosPlayingConfirmTitle").maximumLineCount === 2)
+            }
+        }
+
+        function test_the_ui_size_changes_with_a_toast_up() {
+            start({ lang: "en", w: 1280, h: 720, text: 100, edge: 0.05 })
+            Notifications.showNamed(NamedToasts.couldNotJoin, "Wwwwwwwwww Wwwwwwwwww Wwwwwwwwww", "error")
+            tryVerify(() => find("toastText") !== null, 2000)
+            const toast = find("toastText")
+            for (const size of [150, 200, 100]) {
+                Display.setUiScale(size)
+                tryCompare(Theme, "uiScale", size / 100)
+                tryVerify(() => !toast.truncated && toast.text.endsWith("could not join"), 2000, size + ": " + toast.text)
             }
         }
 
@@ -325,9 +402,14 @@ Item {
             cardShown(2)
         }
 
-        // A person removed while the row is scrolled: the focus stays on its card, whole and on screen.
-        function test_a_person_removed_while_the_row_is_scrolled() {
-            start({ lang: "en", w: 1280, h: 720, text: 200, edge: 0.05, more: 2 })
+        // A person removed while the row is scrolled: the focus stays on its card, whole and on screen, and a row that
+        // fits now is centred.
+        function test_a_person_removed_while_the_row_is_scrolled_data() {
+            return [{ tag: "6-to-5", more: 2 }, { tag: "5-to-4", more: 1 }]
+        }
+
+        function test_a_person_removed_while_the_row_is_scrolled(data) {
+            start({ lang: "en", w: 1280, h: 720, text: 200, edge: 0.05, more: data.more })
             ask()
             const list = find("whosPlayingCards")
             tryVerify(() => list.activeFocus, 2000)
@@ -335,10 +417,16 @@ Item {
             cardShown(list.count - 1)
             const gone = Profiles.profiles.find(p => p.name === "New 0").id
             Profiles.deleteProfile("p1", "1234", gone)
-            tryCompare(list, "count", 5)
+            tryCompare(list, "count", 3 + data.more)
             verify(list.activeFocus)
             compare(list.currentItem.person.kind, "guest")
-            cardShown(4)
+            cardShown(list.count - 1)
+            tryVerify(() => Math.abs(2 * list.x + list.width - list.parent.width) < 1, 2000, "centred")
+            if (data.more === 1) {
+                tryVerify(() => Math.abs(list.width - list.contentWidth) < 1, 2000, list.width + " " + list.contentWidth)
+                for (let j = 0; j < list.count; ++j)
+                    shown(list.itemAtIndex(j))
+            }
         }
 
         // Two pads of one long name: the second keeps its number when the name gives way.
