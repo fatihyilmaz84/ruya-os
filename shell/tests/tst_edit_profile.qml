@@ -40,6 +40,7 @@ Item {
         function entry() { return find("editProfileEntry") }
         function person(id) { return Profiles.profiles.find(p => p.id === id) }
         function refusal(row) { return find("editProfileRefused_" + row) }
+        function refusedRows() { return ["look", "name", "player_name"].filter(r => refusal(r).visible) }
         function focusName() { return Window.activeFocusItem ? Window.activeFocusItem.objectName : "none" }
 
         function init() {
@@ -273,7 +274,7 @@ Item {
             tryVerify(() => refusal(data.row).visible, 2000, "the sentence stands under its row")
             compare(refusal(data.row).text, data.line)
             verify(Qt.colorEqual(refusal(data.row).color, Theme.errorText))
-            compare(["look", "name", "player_name"].filter(r => refusal(r).visible), [data.row])
+            compare(refusedRows(), [data.row])
             tryVerify(() => refusal(data.row).y >= find(data.item).y + find(data.item).height, 1000, "under it")
             compare(find(data.item).value, data.value)
             verify(find(data.item).activeFocus)
@@ -310,7 +311,7 @@ Item {
             Profiles.mockFailGuests("updateProfile", "failed", 1)
             keyClick(Qt.Key_Right)
             keyClick(Qt.Key_Return)
-            tryVerify(() => page().refusedRow === "look", 2000)
+            tryVerify(() => refusal("look").visible, 2000)
             verify(find("lookAvatar_").chosen && !find("lookAvatar_fox").chosen, "the dot stays")
             verify(find("lookAvatar_fox").activeFocus)
             const word = find(data.size > 125 ? "lookRefusalTitle" : "lookWord")
@@ -529,7 +530,7 @@ Item {
             tryCompare(updateSpy, "count", 3)
             tryVerify(() => person("p1").playerName === "Nova", 2000)
             compare([person("p1").name, person("p1").avatar, person("p1").color], ["Player One", "fox", "pink"])
-            compare(page().refusedRow, "name", "said although the others were saved after it")
+            compare(refusedRows(), ["name"], "said although the others were saved after it")
         }
 
         // Somebody else's change of the same person is answered first: that is not the page's answer.
@@ -542,12 +543,12 @@ Item {
             verify(Profiles.updateProfile("p1", { color: "none" }) !== own)
             tryCompare(updateSpy, "count", 1)
             compare(updateSpy.signalArguments[0][1], "invalid")
-            compare(page().refusedRow, "")
+            compare(refusedRows(), [])
             compare(page().changes.request, own, "it still waits for its own")
             Profiles.mockAnswerTry(own)
             tryCompare(find("rowEditName"), "value", "Zoe")
             compare(page().changes.request, 0)
-            compare(page().refusedRow, "")
+            compare(refusedRows(), [])
         }
 
         // The avatar is on its way and the colour waits: a refused avatar is said, although the row's next answer is good. A
@@ -572,7 +573,7 @@ Item {
             compare([updateSpy.signalArguments[0][1], updateSpy.signalArguments[1][1]], ["failed", "ok"])
             wait(20)
             compare(person("p1").avatar, data.avatar)
-            compare(page().refusedRow, data.said ? "look" : "")
+            compare(refusedRows(), data.said ? ["look"] : [])
             compare(look().refusal, data.said ? "Could not save the change. Try again." : "")
         }
 
@@ -582,14 +583,71 @@ Item {
             announcements.start()
             Profiles.mockFailGuests("updateProfile", "failed", 1)
             retype("rowEditName", "Zoe")
-            tryCompare(page(), "refusedRow", "name")
+            tryVerify(() => refusal("name").visible, 2000)
             compare(announcements.heard(), ["Could not save the change. Try again."])
             retype("rowEditName", "Ada")
-            tryCompare(page(), "refusedRow", "name")
+            tryVerify(() => refusal("name").visible, 2000)
             compare(announcements.heard(), ["Could not save the change. Try again.", "Someone here is already called Ada."])
             retype("rowEditName", "Kim")
             tryCompare(find("rowEditName"), "value", "Kim")
             compare(announcements.heard().length, 2, "a saved name says nothing")
+        }
+
+        // Two rows refused back to back: each keeps its own sentence, said once, until that row's next change.
+        function test_two_refused_rows_each_keep_their_sentence_data() {
+            return [{ tag: "the name is saved", row: "name", values: { name: "Kim" }, left: "look" },
+                    { tag: "the look is saved", row: "look", values: { avatar: "cat" }, left: "name" }]
+        }
+        function test_two_refused_rows_each_keep_their_sentence(data) {
+            const lines = { name: "Someone here is already called Ada.", look: "Could not save the change. Try again." }
+            openOwn()
+            announcements.start()
+            Profiles.mockHoldTries(true)
+            page().change("name", { name: "Ada" })
+            const first = page().changes.request
+            Profiles.mockFailGuests("updateProfile", "failed", 1)
+            page().change("look", { avatar: "fox" })
+            Profiles.mockHoldTries(false)
+            Profiles.mockAnswerTry(first)
+            tryCompare(updateSpy, "count", 2)
+            compare(updateSpy.signalArguments.map(a => a[1]), ["name-taken", "failed"])
+            compare(refusedRows(), ["look", "name"])
+            compare([refusal("name").text, refusal("look").text], [lines.name, lines.look])
+            compare(announcements.heard(), [lines.name, lines.look], "each is said once")
+            page().change(data.row, data.values)
+            compare(refusedRows(), [data.left], "only its own goes")
+            tryCompare(updateSpy, "count", 3)
+            compare(updateSpy.signalArguments[2][1], "ok")
+            wait(20)
+            compare(refusedRows(), [data.left])
+            compare(refusal(data.left).text, lines[data.left])
+            compare(announcements.heard().length, 2, "and nothing is said again")
+        }
+
+        // Both are read at every size, with the focus on the row between them: whole, at full strength, the row too.
+        function test_two_refusals_are_readable_at_every_size_data() { return sizes() }
+        function test_two_refusals_are_readable_at_every_size(data) {
+            resize(data.h, data.size, data.edge)
+            openOwn()
+            refuseBoth()
+            const view = find("editProfileRows").viewport
+            for (const item of [refusal("look"), find("rowEditName"), refusal("name")]) {
+                tryVerify(() => isWhole(item, view), 1000, item.objectName + ": whole")
+                tryVerify(() => item.opacity === 1, 1000, item.objectName + ": at full strength, not " + item.opacity)
+            }
+        }
+        // The look first, then the name, as a person does it; the focus ends on Name.
+        function refuseBoth() {
+            openLook()
+            Profiles.mockFailGuests("updateProfile", "failed", 1)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => refusal("look").visible, 2000)
+            keyClick(Qt.Key_Escape)
+            verify(!look().shown)
+            retype("rowEditName", "Ada")
+            tryVerify(() => refusal("name").visible, 2000)
+            compare(refusedRows(), ["look", "name"])
         }
 
         // The disc and the player name stand centred on the card and the name is whole, whatever it changes to in place.
@@ -891,10 +949,11 @@ Item {
                 for (const size of [[1080, 100], [720, 100], [1080, 150], [1080, 200]])
                     rows.push({ lang: lang, h: size[0], size: size[1], theme: "dreamglass", edge: 0.05 })
             for (const lang of ["en", "tr"])                // the least room there is
-                rows.push({ lang: lang, h: 720, size: 200, theme: "dreamglass", edge: 0.1 })
+                for (const edge of [0.05, 0.1])
+                    rows.push({ lang: lang, h: 720, size: 200, theme: "dreamglass", edge: edge })
             rows.push({ lang: "en", h: 1080, size: 100, theme: "daylight", edge: 0.05 })
             for (const row of rows)
-                row.tag = row.lang + "-" + row.h + "p-" + row.size + (row.theme === "daylight" ? "-daylight" : "")
+                row.tag = row.lang + "-" + row.h + "p-" + row.size + (row.edge === 0.1 ? "-edge10" : "") + (row.theme === "daylight" ? "-daylight" : "")
             return rows
         }
         function test_zz_screenshots(data) {
@@ -936,6 +995,9 @@ Item {
             keyClick(Qt.Key_Right)
             shoot("Look-colour-" + data.tag)
             keyClick(Qt.Key_Escape)
+            goTo("rowEditName")             // the name and the look are both refused by now
+            shoot("Two-refused-" + data.tag)
+            compare(refusedRows(), ["look", "name"], "both sentences are on the picture")
             tc.shell.openPage("editProfile", { id: "p2" })
             shoot("Edit-other-" + data.tag)
         }

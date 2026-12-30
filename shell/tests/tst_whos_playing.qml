@@ -730,7 +730,7 @@ Item {
             askWith(host.pro)
             if (data.refused) {
                 Profiles.mockAnswerTry(change)
-                tryCompare(page, "refusedRow", "name")
+                tryVerify(() => find("editProfileRefused_name").visible, 2000)
             } else {
                 Profiles.deleteProfile("p1", "1234", "p2")
                 tryCompare(tc.shell, "currentPage", "settings")

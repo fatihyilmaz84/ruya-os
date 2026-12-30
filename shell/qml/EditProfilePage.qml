@@ -5,8 +5,8 @@ import RuyaShell
 // Settings -> My profile, or Manage profiles -> a person -> Edit profile (02 §1.13, 04 §5.19): the avatar and colour,
 // the name and the player name of one kept profile, opened with params { id }. No PIN: the signed-in person for
 // themselves (not a guest role), an admin for everyone. Each change is saved when it is made (ProfileChanges); nothing
-// is drawn before the record has it. A refused one leaves the old value and says why under its row, until the next
-// change. Another person, a lost role or a deleted profile closes the page with what is open over it (PersonPage).
+// is drawn before the record has it. A refused one leaves the old value and says why under its row, until that row's
+// next change. Another person, a lost role or a deleted profile closes the page with what is open over it (PersonPage).
 //
 // Left stands the card with how the person looks here and in games; content narrower than 1500 has the disc before the
 // title instead.
@@ -29,8 +29,7 @@ PersonPage {
     readonly property string playerName: last.playerName !== "" ? last.playerName : qsTr("Player %1").arg(1)
 
     // ---- saving ----
-    property string refusedRow
-    property string refusedText
+    property var refusals: ({})             // row -> the sentence under it
 
     readonly property alias changes: saver
     ProfileChanges {
@@ -39,14 +38,16 @@ PersonPage {
         profile: page.last
         onRefused: (row, status, values) => {
             Sfx.error()
-            page.refusedText = ProfileStatus.describeUpdate(status, values.name)
-            page.refusedRow = row
+            const sentence = ProfileStatus.describeUpdate(status, values.name)
+            page.refusals = Object.assign({}, page.refusals, { [row]: sentence })
             if (row === "look" && page.look?.shown)
-                page.look.refusal = page.refusedText
+                page.look.refusal = sentence
         }
     }
     function change(row, values) {
-        refusedRow = ""
+        const rest = Object.assign({}, refusals)
+        delete rest[row]
+        refusals = rest
         changes.want(row, values)
     }
 
@@ -223,8 +224,8 @@ PersonPage {
     component Refusal: RowNote {
         required property string row
         objectName: "editProfileRefused_" + row
-        visible: page.refusedRow === row
-        text: page.refusedText
+        visible: text !== ""
+        text: page.refusals[row] ?? ""
         alert: true
     }
 
