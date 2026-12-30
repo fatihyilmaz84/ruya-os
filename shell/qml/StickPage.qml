@@ -63,15 +63,34 @@ PadControlsPage {
         }
     }
 
+    // A row's second line: for a game whether this value is stored for it or comes from below (RUY-2500), then what
+    // the setting does. Only wide rows have room for both beside a slider's track; else a game's row says the first.
+    function detailOf(key, text) {
+        if (!ofGame)
+            return text
+        const stored = GameControls.doc?.settings?.[side + "_stick"]?.[key] !== undefined
+        const origin = stored ? qsTr("Changed") : unsetText(side)
+        return body.width >= 880 * u ? qsTr("%1 · %2").arg(origin).arg(text) : origin    // token-ok: component-local, 04 §5.20
+    }
+
     // "0,74" in Turkish: two decimals, the language's decimal mark.
     function decimal(v) {
         return v.toFixed(2).replace(".", Qt.locale(DeviceSettings.language).decimalPoint)
     }
 
-    // The big preview also needs the height of what it holds.
-    readonly property bool bigPreview: keepsColumn(760, body) && contentHeight >= 556 * u - 0.5      // token-ok: component-local, 04 §5.20
+    // The big preview also needs the height of what it holds: a long caption wraps and makes it taller. From the parts'
+    // own heights, which a hidden preview has too.
+    readonly property real previewWanted: 2 * Theme.spaceXl * u + responseName.implicitHeight + responsePlot.height + axes.height
+                                          + 2 * Theme.spaceXs * u + readout.implicitHeight + Math.max(20 * u, legendMetrics.height)
+                                          + 2 * Theme.spaceM * u
+    readonly property real roomHeight: contentHeight - whoseHeight
+    readonly property bool bigPreview: keepsColumn(760, body) && roomHeight >= previewWanted - 0.5
+    FontMetrics {
+        id: legendMetrics
+        font.pixelSize: Theme.typeCaption * page.u
+    }
     // The small square's side, and its panel's width, in u: the readout is 64 wide, `spaceS` right of the plot.
-    readonly property real squareSide: Math.min(240, contentHeight / u)                              // token-ok: component-local, 04 §5.20
+    readonly property real squareSide: Math.min(240, roomHeight / u)                                 // token-ok: component-local, 04 §5.20
     readonly property real squareWidth: pad ? squareSide + 72 : squareSide                           // token-ok: component-local, 04 §5.20
     readonly property bool smallPreview: !unread && !bigPreview && keepsColumn(squareWidth, body)
     readonly property bool readoutAbove: !unread && !bigPreview && !smallPreview && pad !== null
@@ -83,8 +102,9 @@ PadControlsPage {
         id: preview
         objectName: "stickPreview"
         visible: !page.unread && page.bigPreview     // a curve that was not read is not drawn; "can't be read" takes the page
+        y: page.whoseHeight
         width: 760 * page.u
-        height: Math.min(684 * page.u, parent.height)
+        height: Math.min(684 * page.u, page.roomHeight)
         radius: Theme.radiusL * page.u
         color: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
         GlassLayers {
@@ -124,6 +144,7 @@ PadControlsPage {
                 Column {
                     spacing: Theme.spaceXs * page.u
                     Text {
+                        id: responseName
                         text: qsTr("Response")
                         color: Theme.text
                         font.pixelSize: Theme.typeCaption * page.u
@@ -140,6 +161,7 @@ PadControlsPage {
                     }
                     // The axes' captions: a long one ("↑ Oyunun gördüğü") wraps rather than meet the other.
                     Item {
+                        id: axes
                         width: responsePlot.width
                         height: Math.max(axisLeft.height, axisRight.height)
                         Text {
@@ -165,6 +187,7 @@ PadControlsPage {
             }
 
             Text {
+                id: readout
                 objectName: "stickReadout"
                 text: qsTr("In %1 · Out %2").arg(page.decimal(responsePlot.r)).arg(page.decimal(responsePlot.out))
                 color: Theme.text
@@ -233,6 +256,7 @@ PadControlsPage {
         id: square
         objectName: "stickSquare"
         visible: page.smallPreview
+        y: page.whoseHeight
         width: page.squareWidth * page.u
         height: page.squareSide * page.u
         radius: Theme.radiusL * page.u
@@ -260,12 +284,16 @@ PadControlsPage {
         }
         Column {
             objectName: "stickSquareReadout"
+            // In a square too low for four lines (the largest text, under the line about whose controls) the numbers
+            // stand alone, In over Out.
+            id: smallReadout
+            readonly property bool words: 4 * legendMetrics.height + Theme.spaceXs * page.u <= square.height
             visible: page.pad !== null
             anchors { left: smallPlot.right; leftMargin: Theme.spaceS * page.u; verticalCenter: parent.verticalCenter }
-            ReadoutText { u: page.u; text: qsTr("In") }
+            ReadoutText { u: page.u; visible: smallReadout.words; text: qsTr("In") }
             ReadoutText { u: page.u; objectName: "readoutIn"; text: page.decimal(smallPlot.r); font.weight: Theme.weightDemiBold }
             Item { width: 1; height: Theme.spaceXs * page.u }
-            ReadoutText { u: page.u; text: qsTr("Out") }
+            ReadoutText { u: page.u; visible: smallReadout.words; text: qsTr("Out") }
             ReadoutText { u: page.u; objectName: "readoutOut"; text: page.decimal(smallPlot.out); font.weight: Theme.weightDemiBold }
         }
     }
@@ -282,6 +310,7 @@ PadControlsPage {
         objectName: "stickReadoutLine"
         visible: page.readoutAbove
         x: Theme.spaceL * page.u
+        y: page.whoseHeight
         text: qsTr("In %1 · Out %2").arg(page.decimal(lineInput.r)).arg(page.decimal(lineInput.out))
         color: Theme.text
         font.pixelSize: Theme.typeBody * page.u
@@ -304,7 +333,7 @@ PadControlsPage {
         anchors { left: parent.left; right: parent.right
                   leftMargin: page.unread ? 0 : page.bigPreview ? page.besideColumn(760) : page.smallPreview ? page.besideColumn(page.squareWidth) : 0
                   rightMargin: page.unread ? Math.max(0, parent.width - 1100 * page.u) : 0; top: parent.top; bottom: parent.bottom
-                  topMargin: page.readoutAbove ? readoutLine.height + Theme.spaceS * page.u : 0 }
+                  topMargin: (page.readoutAbove ? readoutLine.height + Theme.spaceS * page.u : 0) + page.whoseHeight }
         u: page.u
         focus: true
         twoLineRows: true
@@ -322,7 +351,7 @@ PadControlsPage {
             objectName: "rowInner"
             u: page.u
             label: qsTr("Inner dead zone")
-            detail: qsTr("Ignores small moves")
+            detail: page.detailOf("inner_deadzone", qsTr("Ignores small moves"))
             from: 0
             to: 30
             stepSize: 1
@@ -336,7 +365,7 @@ PadControlsPage {
             objectName: "rowOuter"
             u: page.u
             label: qsTr("Outer dead zone")
-            detail: qsTr("Full tilt before the edge")
+            detail: page.detailOf("outer_deadzone", qsTr("Full tilt before the edge"))
             from: 0
             to: 20
             stepSize: 1
@@ -350,7 +379,7 @@ PadControlsPage {
             objectName: "rowAnti"
             u: page.u
             label: qsTr("Anti dead zone")
-            detail: qsTr("Skips a game's dead zone")
+            detail: page.detailOf("anti_deadzone", qsTr("Skips a game's dead zone"))
             from: 0
             to: 30
             stepSize: 1
@@ -366,8 +395,8 @@ PadControlsPage {
             label: qsTr("Response curve")
             readonly property var curveDetails: ({ precise: qsTr("Slow near the centre"), aggressive: qsTr("Quick near the centre"),
                                                    linear: qsTr("Same all the way") })
-            detail: curveDetails[curveRow.value] ?? curveDetails.linear
-            otherDetails: Object.values(curveDetails)
+            detail: page.detailOf("curve", curveDetails[curveRow.value] ?? curveDetails.linear)
+            otherDetails: Object.values(curveDetails).map(text => page.detailOf("curve", text))
             options: [{ value: "linear", label: qsTr("Linear") }, { value: "precise", label: qsTr("Precise") },
                       { value: "aggressive", label: qsTr("Aggressive") }]
             onEdited: v => GameControls.setStick(page.side, "curve", v, false)
@@ -379,7 +408,7 @@ PadControlsPage {
             objectName: "rowSensitivity"
             u: page.u
             label: qsTr("Sensitivity")
-            detail: qsTr("Higher: full tilt sooner")
+            detail: page.detailOf("sensitivity", qsTr("Higher: full tilt sooner"))
             from: 50
             to: 150
             stepSize: 5
@@ -393,7 +422,7 @@ PadControlsPage {
             objectName: "rowInvert"
             u: page.u
             label: qsTr("Invert up and down")
-            detail: qsTr("Push up to look down")
+            detail: page.detailOf("invert_y", qsTr("Push up to look down"))
             onToggled: on => GameControls.setStick(page.side, "invert_y", on, false)
         }
         Binding { target: invertRow; property: "checked"; value: page.settings.invert_y === true }

@@ -10,10 +10,10 @@ import RuyaShell
 // "Default"), Left stick and Right stick (open StickPage; "Default" or "Changed"), Export to USB
 // drive (the drive's label) and Import from USB drive (ControlsImportPicker), or "Plug in a USB
 // drive first." without a drive, and Reset to default (a dialog). Every change saves at once
-// (GameControls). Back (or Left) closes the page.
+// (GameControls); an Applies to that would lose what its slot holds asks first (RUY-2500). Back (or Left) closes the page.
 //
 // For one game (params `item`, PadControlsPage; from its options page, RUY-2454, 06 §7.1) it is "Buttons and sticks": the
-// intro names the game; a line under Applies to says when another connected controller has other controls here; Button
+// intro names the game; a line under Applies to names the other connected controllers that changes here don't reach; Button
 // layout starts with the layout below ("Same as all games" or "Same as <app>"), which is also the value of a row with
 // nothing set; no Export and Import (RUY-688); Reset is there only while the game has a profile, and its question names
 // what applies then.
@@ -67,10 +67,41 @@ PadControlsPage {
                 : qsTr("This game then uses your controls for all games, on every controller.")
         }
         dialog.customConfirmName = qsTr("Reset controls")
+        dialog.asked = ""
         dialog.open("custom")
     }
 
+    // The slot's name as Applies to lists it.
+    function slotLabel(slot) {
+        const value = slot === "" ? "all" : slot
+        return appliesOptions.find(o => o.value === value)?.label ?? qsTr("Another controller")
+    }
+
+    // Applies to would replace what `slots` hold. Cancel has the focus; either way the row shows what is so.
+    function askReplace(value, slots) {
+        resetSlot.active = true
+        const dialog = resetConfirm
+        const names = slots.map(slotLabel)
+        dialog.customTitle = qsTr("Replace the settings for %1?").arg(names.join(", "))
+        dialog.detail = qsTr("What you see here takes their place. This can't be undone.")
+        dialog.customConfirmName = qsTr("Replace")
+        dialog.asked = value
+        dialog.open("custom")
+    }
+
+    Connections {
+        target: GameControls
+        // Something laid over the page meanwhile (the Hub): no question there, and the row goes back to what is so.
+        function onReplaceAsked(value, slots) {
+            if (page.covered)
+                appliesRow.value = GameControls.appliesValue
+            else
+                page.askReplace(value, slots)
+        }
+    }
+
     readonly property bool columnShown: keepsColumn(470, body)
+    whoseInColumn: columnShown
 
     ControlsIntro {
         id: intro
@@ -87,7 +118,8 @@ PadControlsPage {
     SettingsPane {
         id: body
         objectName: "controlsBody"
-        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom
+                  topMargin: page.whoseHeight }
         u: page.u
         focus: true
         twoLineRows: true
@@ -112,9 +144,12 @@ PadControlsPage {
         SettingNote {
             objectName: "otherPadNote"
             u: page.u
-            visible: page.ofGame && GameControls.otherPadDiffers
-            text: page.runsGames ? qsTr("Another connected controller is set separately here.")
-                                 : qsTr("Another connected controller is set separately for this game.")
+            readonly property string names: GameControls.otherPads.join(", ")
+            visible: GameControls.otherPads.length > 0
+            // Under "All controllers" the reason is theirs: they have settings of their own.
+            text: GameControls.appliesValue !== "all" ? qsTr("Changes here don't reach %1.").arg(names)
+                : GameControls.otherPads.length === 1 ? qsTr("%1 has its own settings; changes here don't reach it.").arg(names)
+                : qsTr("%1 have their own settings; changes here don't reach them.").arg(names)
         }
 
         ChoiceRow {
@@ -244,7 +279,10 @@ PadControlsPage {
             PowerConfirm {
                 objectName: "controlsResetConfirm"
                 u: page.u
-                onConfirmed: GameControls.resetAll()
+                // The Applies to value being asked about; "" the question is Reset's.
+                property string asked: ""
+                onConfirmed: asked === "" ? GameControls.resetAll() : GameControls.setAppliesTo(asked, true)
+                onClosed: appliesRow.value = GameControls.appliesValue      // a step it refused is not shown
             }
         }
     }

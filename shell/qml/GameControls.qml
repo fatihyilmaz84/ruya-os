@@ -33,11 +33,16 @@ import RuyaShell
 //  - the profile that applies in this level is the one an edit changes, whatever its slot; none: a new one for
 //    This <pad>, empty. Ids mean nothing ("game-" and 16 random hex digits).
 //  - `below` is what applies without this level (GetEffectiveProfile of `app`, or of all games), asked once per
-//    page; the profile's own values lie on top. A value the player sets is always stored, also one equal to it.
+//    page; the profile's own values lie on top. A layout or stick value the player sets is always stored, also one
+//    equal to it; a button set to what lies below is not (next).
 //  - "changed" means stored here. Layout "" is the one below, no `inherits`.
 //  - Applies to a wider slot saves under the id that slot has, empties the pad's narrower ones; a profile
 //    of this item left in no slot is deleted after each save (`sweepNext`; a refusal is tried again with the next).
 //  - Reset is ForgetItemControls: every pad's profiles of this item, after the save on its way.
+//  - A button set back to what lies below (`unsetTarget`, or pressing that button) takes its mapping out. So do
+//    "Same as ..." for the layout and a stick's reset take out theirs. A profile left with nothing goes, unless it
+//    hides a wider one that says something (`changeTakenOut`).
+// Applies to asks first (`replaceAsked`) when the slots it replaces or empties hold something else (RUY-2500).
 // Also the words the pages share: button names by family (the glyphs: Glyphs.qml), the short pad name.
 QtObject {
     id: games
@@ -166,6 +171,8 @@ QtObject {
     // "all" | "family" | "device"
     readonly property string appliesTo: matchDevice !== "" ? "device" : matchFamily !== "" ? "family" : "all"
 
+    // Applies to would lose what `slots` hold; `setAppliesTo(value, true)` does it all the same.
+    signal replaceAsked(string value, var slots)
     signal saved(string tag)
     signal failed(string tag)
     signal imported(string fileName)
@@ -186,6 +193,7 @@ QtObject {
         belowAsked = ""
         belowFailed = false
         exportVolume = ""
+        replacing = null
         importing = false       // the old owner's ImportFinished is ignored; its hold on the queue ends
         readState = "loading"
         listState = "loading"
@@ -338,21 +346,22 @@ QtObject {
     function valueText(p, level, runBy, runByName) {
         return holds(applyingFor(p, level), "") ? qsTr("Changed") : belowText(p, runBy, runByName, "")
     }
-    // Another connected controller has another profile of the game shown than its pad, or none, and one of
-    // the two sets something. A guest's counts, by the guest's rule (no profile for one device); the pad of
-    // another player with a profile has that player's controls.
-    readonly property bool otherPadDiffers: {
+    // The names, as the Controllers page shows them, of the other connected controllers that changes here don't
+    // reach: another profile of the game shown applies to each than to its pad, or none, and one of the two sets
+    // something. A guest's counts, by the guest's rule (no profile for one device); the pad of another player with
+    // a profile has that player's controls.
+    readonly property var otherPads: {
         if (item === "")
-            return false
+            return []
         const own = applyingFor(pad, item)
-        return ControllerPads.controllers().some(p => {
+        return ControllerPads.controllers().filter(p => {
             const holder = holderOf(p.id)
             const guest = Profiles.guests.some(g => g.id === holder)
             if (p.id === pad?.id || (holder !== "" && holder !== owner && !guest))
                 return false
             const other = applyingFor({ id: guest ? "" : p.id, family: p.family }, item)
             return own?.id !== other?.id && (holds(own, "") || holds(other, ""))
-        })
+        }).map(p => p.name)
     }
 
     // What applies to the pad now; its stored profile is fetched.
@@ -381,12 +390,16 @@ QtObject {
     // What an input is before the profile's own mappings: what the layout makes of it (the built-in
     // preset), and for a game what lies below, under the layout the game names (it places the face buttons only).
     function presetTarget(source) {
-        if (item !== "" && (layout === "" || !["south", "east", "west", "north"].includes(source)))
+        if (item !== "" && !layoutPlaces(source))
             return mappedTarget((below?.mappings ?? []).find(m => m.from === source)) || source
         if (layout !== "nintendo")
             return source
         const swap = { south: "east", east: "south", west: "north", north: "west" }
         return swap[source] ?? source
+    }
+    // Whether the game's own layout says what lies below the source: it places the face buttons.
+    function layoutPlaces(source) {
+        return item !== "" && layout !== "" && ["south", "east", "west", "north"].includes(source)
     }
     function ownMapping(source) {
         return (doc?.mappings ?? []).find(m => m.from === source) ?? null
@@ -550,7 +563,10 @@ QtObject {
             d.inherits = "default"
         else
             delete d.inherits
-        change(d, "layout", false)
+        if (item !== "" && value === "")
+            changeTakenOut(d, "layout")
+        else
+            change(d, "layout", false)
     }
 
     // The layout in the pad's own device slot only (RUY-503, the pairing step): a profile of
@@ -579,11 +595,15 @@ QtObject {
     // now also empties this pad's narrower ones, so the pad takes it. Another pad's own profile is
     // never rewritten. A game's profile goes under the id the slot has, else a new one, so the one it
     // had stays for the other pads (narrower) or is in no slot any more (wider; sweepNext deletes it).
-    function setAppliesTo(value) {
+    // Where that loses something a slot holds that differs from what goes there, it asks first
+    // (`replaceAsked`) unless `sure`.
+    function setAppliesTo(value, sure) {
         const v = String(value)
+        replacing = null
         if (v === appliesValue || !ready)
             return
         const d = current()
+        const had = d.id
         let slot = ""
         if (v.startsWith("family:") && v.length > 7) {
             d.id = familyProfileId(v.slice(7))
@@ -609,23 +629,92 @@ QtObject {
                     clears.push(s)
             }
         }
+        if (!sure) {
+            const lost = profiles.filter(r => inForce(r, item) && (r.slot === slot || clears.includes(r.slot))
+                                              && r.id !== had && r.changed === true)
+            if (lost.length > 0) {
+                replacing = { value: v, key: key, content: contentOf(d), waiting: lost.map(r => ({ id: r.id, slot: r.slot })), slots: [] }
+                for (const r of lost)
+                    Input.getProfile(owner, r.id)
+                return
+            }
+        }
         change(d, "match", false, clears)
+    }
+
+    // What an Applies to waits on while the profiles it would replace are read: { value, key, content, waiting, slots }.
+    property var replacing: null
+    // What a profile says, apart from its id, name and slot.
+    function contentOf(p) {
+        const named = p.inherits ?? ""
+        const mappings = (p.mappings ?? []).slice().sort((a, b) => String(a.from) < String(b.from) ? -1 : 1)
+        const sorted = v => v === null || typeof v !== "object" ? v
+            : Array.isArray(v) ? v.map(sorted)
+            : Object.keys(v).sort().reduce((out, k) => Object.assign(out, { [k]: sorted(v[k]) }), {})
+        // For all games no layout and "default" are the same; over a game's lower levels they are not.
+        return JSON.stringify(sorted({ inherits: item === "" && named === "default" ? "" : named,
+                                       mappings: mappings, settings: p.settings ?? {} }))
+    }
+    // One of those profiles is here (null: it can't be read, so it counts as different).
+    function replacedFetched(profileId, p) {
+        const at = replacing.waiting.findIndex(w => w.id === profileId)
+        if (at < 0)
+            return
+        const r = replacing
+        const slot = r.waiting[at].slot
+        const differs = p === null || contentOf(p) !== r.content
+        replacing = Object.assign({}, r, { waiting: r.waiting.filter((w, i) => i !== at),
+                                           slots: differs ? r.slots.concat([slot]) : r.slots })
+        if (replacing.waiting.length > 0)
+            return
+        const done = replacing
+        replacing = null
+        if (done.key !== key)
+            return
+        if (done.slots.length > 0)
+            replaceAsked(done.value, done.slots)
+        else
+            setAppliesTo(done.value, true)
     }
 
     // The source now acts as `target`. False (and nothing saved) when it already does: pressing the
     // same button maps it to itself, which is no change. For a game only when this profile says so already:
-    // what the pad has from below can be another pad's change.
+    // what the pad has from below can be another pad's change. There, what lies below is not stored but taken
+    // out (`unsetTarget`).
     function setTarget(source, target) {
+        if (item !== "" && target === presetTarget(source))
+            return unsetTarget(source)
         if (!ready || (item !== "" ? mappedTarget(ownMapping(source)) : targetOf(source)) === target)
             return false
         const d = editable()
         d.mappings = (d.mappings ?? []).filter(m => m.from !== source)
-        if (item !== "" || target !== presetTarget(source))
+        if (target !== presetTarget(source))
             d.mappings.push({ from: source, to: { type: isAxis(target) ? "axis" : "button", code: target } })
         if (d.mappings.length === 0)
             delete d.mappings
         change(d, "remap:" + source, false)
         return true
+    }
+
+    // Takes a game's own mapping of `source` out: it acts as below again. False when the game stores none. A
+    // profile left with nothing goes too, but one that hides a wider one with something in it stays.
+    function unsetTarget(source) {
+        if (!ready || item === "" || ownMapping(source) === null)
+            return false
+        const d = editable()
+        d.mappings = d.mappings.filter(m => m.from !== source)
+        if (d.mappings.length === 0)
+            delete d.mappings
+        changeTakenOut(d, "remap:" + source)
+        return true
+    }
+
+    // Saves a game's profile that a value was taken out of. One left with nothing is deleted, but not where it hides
+    // a wider one with something in it.
+    function changeTakenOut(d, tag) {
+        const empty = d.mappings === undefined && d.settings === undefined && d.inherits === undefined
+        const wider = empty ? applyingFor(pad, item, slotRank(slotOf(d.match))) : null
+        change(d, tag, false, [], empty && !holds(wider, ""))
     }
 
     function setStick(side, key, value, debounce) {
@@ -664,18 +753,22 @@ QtObject {
             if (Object.keys(d.settings).length === 0)
                 delete d.settings
         }
-        change(d, "resetStick:" + side, false)
+        if (item !== "")
+            changeTakenOut(d, "resetStick:" + side)
+        else
+            change(d, "resetStick:" + side, false)
     }
 
-    // `clears`: the slots to empty once `d` is saved and assigned (Applies to).
-    function change(d, tag, debounce, clears) {
+    // `clears`: the slots to empty once `d` is saved and assigned (Applies to). `remove`: `d` says nothing any
+    // more, so its profile is deleted and not saved.
+    function change(d, tag, debounce, clears, remove) {
         doc = d
         // It replaces this pad's waiting change; another pad's waits on (RUY-545 round 2). The slots that one
         // was to empty are still to be emptied, unless this one is as narrow.
         const rank = slotRank(slotOf(d.match))
         const waiting = (queue.find(isShown)?.clears ?? []).filter(s => slotRank(s) > rank && !(clears ?? []).includes(s))
         queue = queue.filter(q => !isShown(q)).concat([{ doc: d, tag: tag, clears: (clears ?? []).concat(waiting),
-                                                         padKey: padKey, item: item }])
+                                                         padKey: padKey, item: item, remove: remove === true }])
         if (debounce) {
             debounceTimer.restart()
         } else {
@@ -698,6 +791,11 @@ QtObject {
             return
         inFlight = queue[at]
         queue = queue.filter((q, i) => i !== at)
+        if (inFlight.remove) {
+            phase = "delete"
+            Input.deleteProfile(owner, inFlight.doc.id)
+            return
+        }
         phase = "validate"
         Input.validateProfile(JSON.stringify(inFlight.doc))
     }
@@ -948,6 +1046,15 @@ QtObject {
                 games.belowAsked = ""       // `refresh` asks again
         }
         function onProfileFetched(profile, profileId, status, json) {
+            if (profile === games.owner && games.replacing !== null) {
+                let other = null
+                try {
+                    other = status === "ok" ? JSON.parse(json) : null
+                } catch (e) {
+                    other = null
+                }
+                games.replacedFetched(profileId, other)
+            }
             if (profile !== games.owner || !games.summary || profileId !== games.summary.id)
                 return
             if (status !== "ok") {
@@ -1034,12 +1141,15 @@ QtObject {
                 games.fail(games.inFlight.refused)
                 return
             }
-            if (status !== "ok") {
+            // A profile that was never stored is gone too.
+            if (status !== "ok" && !(games.inFlight.remove && status === "unknown-profile")) {
                 games.fail(status)
                 return
             }
             games.stored = null
-            games.done()
+            if (games.isShown(games.inFlight) && !games.queue.some(games.isShown))
+                games.doc = null
+            games.clearNext()
         }
         function onItemControlsForgotten(profile, item, status) {
             if (games.phase !== "forget" || profile !== games.owner || item !== games.inFlight.item)
@@ -1115,6 +1225,13 @@ QtObject {
     }
 
     // ---- words -----------------------------------------------------------------------------------
+    // Whose controls the pages show, said while a guest or another player navigates them (RUY-2500): their own
+    // pad and controls are not these. "" while player 1 does.
+    readonly property string whoseLine: {
+        const holder = Input.navigator === "" ? "" : holderOf(Input.navigator)
+        return holder === "" || holder === owner ? ""
+            : qsTr("These are %1's controls. Yours don't change here.").arg(ControllerPads.playerName(owner))
+    }
     // The pad the pages are about: the one asked for (exactly: null once it is gone), "" the first connected
     // one (null without one); on a game's level (`level`) "" is none: the first one can be a guest's.
     function padFor(id, level) {
