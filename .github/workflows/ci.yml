@@ -133,7 +133,10 @@ jobs:
       - name: SDK in C# (Ruya.cs and the code of the guide's engines chapter, against the mock, RUY-2459)
         run: RUYA_PLATFORM_MOCK="$PWD/output/dev-tools/ruya-platform-mock" sh sdk/csharp/tests/test-csharp.sh
       - name: VM check lint
-        run: pwsh -NoProfile -File scripts/lint-vm-checks.ps1
+        # flatpak and ostree: the same-commit test of the section base-runtime (RUY-2549).
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends flatpak ostree
+          pwsh -NoProfile -File scripts/lint-vm-checks.ps1
       - name: Shared-homes lint (user names only from ruya-ids, RUY-1021; flatpak run only from ruya-flatpak, RUY-1453)
         run: |
           pwsh -NoProfile -File scripts/lint-shared-homes.ps1

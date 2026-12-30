@@ -50,8 +50,9 @@
 #   build-installation.sh delta <root> <list> <out>
 #       the tree's list (path, type, mode, owner, link target, SHA-256), and the delta of <root> since
 #       <list> copied to <out><root> with the folders above each entry; a path that <list> has and
-#       <root> lost fails (a layer on top cannot remove a file of the layer below). Every time in the delta is 0,
-#       as ostree has it on the console: the same content is the same layer, which an update does not download again.
+#       <root> lost fails (a layer on top cannot remove a file of the layer below).
+# Every time in what `platform`, `runtime` and `install` leave for the final image is 0, as ostree has it on the
+# console: the same content is the same layer, which an update does not download again.
 set -euo pipefail
 umask 022
 
@@ -285,6 +286,9 @@ list_tree() {
     LC_ALL=C join -t "$TAB" -a 1 -e - -o '0,1.2,1.3,1.4,1.5,2.2' "$work/meta" "$work/sums" | LC_ALL=C sort
 }
 
+# no_times <tree>: every time in it is 0. It comes after the last write: a folder's time changes with what is put into it.
+no_times() { find "$1" -exec touch -h -d @0 {} +; }
+
 delta() {
     local root="$1" base="$2" out="$3" gone p n
     [ -f "$base" ] || die "$base: no such list"
@@ -300,7 +304,7 @@ delta() {
     n="$(grep -c . "$work/changed" || true)"
     mkdir -p "$out$root"
     (cd "$root" && tar --no-recursion --verbatim-files-from -T "$work/entries" -cf -) | tar -C "$out$root" -xpf - --numeric-owner
-    find "$out" -exec touch -h -d @0 {} +
+    no_times "$out"
     say "delta: $n new or changed path(s) of $root, $(du -sh "$out" | cut -f1) in $out"
 }
 
@@ -319,6 +323,7 @@ platform() {
     assert_installation "$root" "$work/want"
     mkdir -p "$(dirname "$list")"
     list_tree "$root" > "$list"
+    no_times "$root"
     say "$root: $(du -sh "$root" | cut -f1), listed in $list"
 }
 
@@ -410,10 +415,11 @@ install_first_party() {
     { pins_of "$pins" ship | cut -d' ' -f1; printf '%s\n' "$base" "${refs[@]}"; } > "$work/want"
     reserved_lines "$root" "$baseline" > "$work/reserved-refs"
     assert_installation "$root" "$work/want" "$apps" "$work/reserved-refs" "$baseline"
-    delta "$root" "$list" "$out"
+    # Before the delta, which sets the times of all of <out>.
     mkdir -p "$out$(dirname "$RESERVED_REFS")"
     cp "$work/reserved-refs" "$out$RESERVED_REFS"
     chmod 0644 "$out$RESERVED_REFS"
+    delta "$root" "$list" "$out"
     say "$RESERVED_REFS: $(grep -c . "$out$RESERVED_REFS") line(s)"
 }
 

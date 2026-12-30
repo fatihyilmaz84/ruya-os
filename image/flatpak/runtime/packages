@@ -3,9 +3,7 @@
 # runtime links to: look at why before adding it. `<-` means "is linked by".
 
 # --- asked for by roots
-bash an app's start script, and a shell for looking into a sandbox
 filesystem the link /usr/sbin
-flatpak-runtime-config the linker's and fontconfig's folders in a sandbox (the only package the image does not have)
 glibc the C library, the loader and ldconfig
 glibc-common the locale C.UTF-8
 libdrm the kernel's graphics interface, and AMD's chip names
@@ -116,6 +114,6 @@ libmount <- glib2
 libselinux <- glib2
 libstdc++ the C++ library <- Qt, Mesa, LLVM
 libxml2 <- fontconfig, LLVM
-ncurses-libs <- bash
+ncurses-libs <- libedit
 pcre2 <- glib2
 xz-libs <- libxml2

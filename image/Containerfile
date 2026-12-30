@@ -172,22 +172,17 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
 
 # ---- The app runtime org.ruyaos.BasePlatform (ADR-015 A5, RUY-2549) ------------------
 # The files image/flatpak/runtime/roots names and what they link to, copied out of os-packages, checked
-# and exported as the one commit of /out/repo (qt6-qtdeclarative-devel: qmlimportscanner, for the stage after it). Nothing is downloaded for it but flatpak-runtime-config, by
-# hash: Fedora builds it for its runtimes only and has it in no repository of packages, only in its build system.
+# and exported as the one commit of /out/repo. Nothing is downloaded for it: three small files are carried
+# in image/flatpak/runtime/files. qt6-qtdeclarative-devel has qmlimportscanner, for the stage after it.
 FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS base-runtime
-RUN dnf -y install --setopt=install_weak_deps=False flatpak ostree python3 cpio qt6-qtdeclarative-devel \
+RUN dnf -y install --setopt=install_weak_deps=False flatpak ostree python3 qt6-qtdeclarative-devel \
     && dnf clean all
-RUN set -eux; \
-    mkdir -p /config/root; cd /config/root; \
-    curl -fsSL --retry 3 -o ../config.rpm https://kojipkgs.fedoraproject.org/packages/flatpak-runtime-config/44/2.fc44runtime1/x86_64/flatpak-runtime-config-44-2.fc44runtime1.x86_64.rpm; \
-    echo "07b4e45d2ff067812a1051c475ea9256a8894d870344378cdcfec5d02069990e  ../config.rpm" | sha256sum -c -; \
-    rpm2cpio ../config.rpm | cpio -idm --quiet
 COPY image/flatpak/runtime /src/runtime
 RUN --mount=type=bind,from=os-packages,target=/os,ro \
     set -eu; r() { python3 -I -B /src/runtime/build-runtime.py "$@"; }; mkdir /out; \
-    r table /os > /os.table; r table-rpm /config/config.rpm > /config/table; \
-    r collect /os /os.table /config/root /config/table /src/runtime /out; \
-    r bytes /out/contents /out/tree /os /config/root; \
+    r table /os > /os.table; \
+    r collect /os /os.table /src/runtime /out; \
+    r bytes /out/contents /out/tree /os /src/runtime; \
     r links /out; r nvidia /out /os /os.table; \
     r metadata /src/runtime/metadata /os/usr/lib/os-release; \
     r size /out/tree /src/runtime/budget; \
@@ -310,7 +305,7 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
     && /ctx/build/95-var-tmpfiles.sh \
     && /ctx/build/98-guard.sh \
     && r() { python3 -I -B /ctx/base-runtime/src/runtime/build-runtime.py "$@"; } \
-    && r bytes /ctx/base-runtime/out/contents /usr/lib/ruyaos/flatpak/runtime/org.ruyaos.BasePlatform/x86_64/f$(rpm -E %fedora)/active/files / \
+    && r bytes /ctx/base-runtime/out/contents /usr/lib/ruyaos/flatpak/runtime/org.ruyaos.BasePlatform/x86_64/f$(rpm -E %fedora)/active/files / /ctx/base-runtime/src/runtime \
     && r table / > /tmp/image.table && r versions /usr/share/ruyaos/flatpak/runtime-packages /tmp/image.table \
     && /ctx/build/99-cleanup.sh
 

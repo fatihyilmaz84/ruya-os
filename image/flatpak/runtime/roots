@@ -1,7 +1,7 @@
 # What goes into the app runtime org.ruyaos.BasePlatform (ADR-015 A5): `<path> <reason>`, one line each.
 #
 #   <path>   in the image; may be a pattern; ends with / for a whole folder (else folders are passed over).
-#            `flatpak-runtime-config:<path>` is a file of that package (its pin: Containerfile), which the image does not have.
+#            `files:<path>` is a file this repository carries (files/, its README), which no package of the image has.
 # The build adds every library these files link to: never list one here for that. What is listed is what linking does
 # not show: plugins, QML modules, programs, data, and libraries opened at run time. ADR-015 A5.6 says what apps are
 # promised; a module enters when a first-party app needs it (A5.7).
@@ -42,14 +42,12 @@
 # --- sound, text and input
 /usr/lib64/libpulse.so.0 promised: libpulse
 /etc/fonts/ promised: fontconfig, with the rules for the console's fonts (their files come through /run/host/fonts)
-flatpak-runtime-config:/etc/fonts/conf.d/*.conf where fonts and their caches are inside a sandbox
+files:/etc/fonts/conf.d/*.conf where fonts and their caches are inside a sandbox
 /usr/share/X11/xkb/ promised: keyboard maps
 
 # --- the sandbox itself
 /usr/bin/ldconfig Flatpak runs it at every start, for the libraries of the app and its extensions
 /usr/sbin where Flatpak and scripts may look for ldconfig
-/usr/bin/bash an app's start script, and a shell for looking into a sandbox
-/usr/bin/sh the same, by its standard name
-flatpak-runtime-config:/etc/ld.so.conf.d/app.conf the library folders of the app and of its extensions (the build links ld.so.conf to it)
+files:/etc/ld.so.conf the library folders of the app and of its extensions (Flatpak runs ldconfig in a sandbox that has only this file, no ld.so.conf.d)
 /usr/share/zoneinfo/ promised: time zones
 /usr/lib/locale/C.utf8/ promised: C.UTF-8

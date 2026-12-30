@@ -5,27 +5,29 @@ Run by the stage base-runtime of image/Containerfile, with the stage os-packages
 the final stage. Each check is a command of its own on a file tree, so scripts/test-vm-checks.sh runs them without an
 image build. Every problem names the file and the package.
 
-  collect <image root> <image table> <config root> <config table> <lists> <out>
+  collect <image root> <image table> <lists> <out>
       Copies what <lists>/roots names, and every library those files link to, out of the image into <out>/tree
+      (and the files the repository carries out of <lists>/files)
       (usr/ and etc/). Writes <out>/contents (one line per path: path, kind, package, source), <out>/runtime-packages
       (the image's /usr/share/ruyaos/flatpak/runtime-packages) and <out>/timestamp (the newest build time of its
       packages). Fails on a root that matches nothing, a dangling link, a file no package owns, a package outside
       <lists>/packages and a listed one that gives nothing.
-  table <root>, table-rpm <file.rpm>
-      The package table of a root (its RPM database) or of one package file, on stdout.
+  table <root>           the package table of a root (its RPM database), on stdout
   links <out>            every library and program resolves inside the tree alone: libraries and symbols (`ldd -r`)
   nvidia <out> <image root> <image table>
       The image's own NVIDIA EGL and Wayland libraries resolve inside the runtime, where Flatpak mounts a driver. They
       are put there for the check and taken out again: nothing of them ships, and it needs no NVIDIA hardware.
-  bytes <contents> <files> <image root> [<config root>]
-      Every file of the runtime is the image's own, by SHA-256. <files> is <out>/tree or a deployed runtime's files/.
+  bytes <contents> <files> <image root> <lists>
+      Every file of the runtime is the image's own, or the repository's (<lists>/files): SHA-256, link target, may it be
+      run. <files> is <out>/tree or a deployed runtime's files/.
   versions <runtime-packages> <image table>    every package of the runtime is in the image, in the same version
   metadata <metadata> <os-release>
-      The one extension point is the shared GL point with the settings of ADR-015 A5.5; the branch is the image's
-      Fedora release.
+      It holds the runtime's name, ref and SDK, and the shared GL point with the settings of ADR-015 A5.5, and nothing
+      else: an app inherits its runtime's permissions and environment. The branch is the image's Fedora release.
   size <tree> <budget>   the compressed size, against the budget
   qml <tree> <qmlimportscanner> <source folder>...
-      Every module the QML files import is in the runtime, or is built by one of the folders (`URI` in a CMake list).
+      Every module the QML files import is in the runtime with its plugin, or is built by one of the folders (`URI` in a
+      CMake list).
   export <out> <metadata> <repo>    the runtime as the only commit of the new repository <repo>
 
 A package table has two kinds of tab-separated lines: `P name version licence source-package build-time` and
@@ -46,22 +48,23 @@ import tarfile
 import time
 
 LOADER = "/usr/lib64/ld-linux-x86-64.so.2"
-CONFIG = "flatpak-runtime-config"
+# The files the repository carries (<lists>/files; its README has their origin), under a package name of their own.
+CARRIED = "ruyaos-runtime-files"
 # The one extension point, and what it says: Flathub's NVIDIA driver is mounted there (ADR-015 A5.5).
 POINT = "org.freedesktop.Platform.GL"
 POINT_KEYS = {
     "version": "1.4", "directory": "lib64/GL", "subdirectories": "true", "add-ld-path": "lib",
-    "merge-dirs": "egl/egl_external_platform.d;glvnd/egl_vendor.d", "enable-if": "active-gl-driver",
+    "merge-dirs": "egl/egl_external_platform.d;glvnd/egl_vendor.d;lib/gbm", "enable-if": "active-gl-driver",
     "no-autodownload": "true", "autodelete": "false"}
-# The image's packages that hold NVIDIA's EGL, and its libraries that draw into a Wayland window.
+# The image's packages that hold NVIDIA's EGL, and its libraries that draw into a Wayland window (the allocator is its
+# back end of libgbm).
 NVIDIA_PACKAGES = ("xorg-x11-drv-nvidia-libs", "egl-wayland", "egl-wayland2", "egl-gbm")
 NVIDIA_LIBRARIES = ("libEGL_nvidia.so.*", "libnvidia-eglcore.so.*", "libnvidia-glsi.so.*", "libnvidia-egl-wayland.so.*",
-                    "libnvidia-egl-wayland2.so.*", "libnvidia-egl-gbm.so.*")
-# What no package holds: where the driver is mounted, and the links into it that Fedora's own runtime has too. And the
-# linker's settings: Flatpak runs ldconfig in a sandbox that has only /etc/ld.so.conf of the runtime, so an `include
-# ld.so.conf.d/*.conf` there finds nothing, and an app would not find its extensions' libraries.
+                    "libnvidia-egl-wayland2.so.*", "libnvidia-egl-gbm.so.*", "libnvidia-allocator.so.*")
+# What no package holds: where the driver is mounted, and the links into it. They point at nothing until it is there. The
+# last is its back end of libgbm, which looks only in this folder, where Mesa's own is too.
 MADE = {"/usr/lib64/GL": None, "/etc/egl": "../lib64/GL/egl", "/etc/glvnd": "../lib64/GL/glvnd",
-        "/etc/ld.so.conf": "ld.so.conf.d/app.conf"}
+        "/usr/lib64/gbm/nvidia-drm_gbm.so": "../GL/lib/gbm/nvidia-drm_gbm.so"}
 # What Flatpak puts into every runtime it installs: empty files, over which it mounts the sandbox's own, and one link.
 FLATPAK_MAKES = {"/.ref": "", "/etc/passwd": "", "/etc/group": "", "/etc/machine-id": "",
                  "/etc/resolv.conf": "/run/host/monitor/resolv.conf"}
@@ -100,15 +103,16 @@ QUERY = ("P\t%{NAME}\t%{EVR}\t%{LICENSE}\t%{SOURCERPM}\t%{BUILDTIME}\n"
          "[F\t%{=NAME}\t%{FILENAMES}\n]")
 
 
-def rpm_table(*args):
-    done = subprocess.run(["rpm", *args, "--qf", QUERY], stdout=subprocess.PIPE, text=True, check=True)
+def rpm_table(root):
+    done = subprocess.run(["rpm", "--dbpath", os.path.abspath(root).rstrip("/") + "/usr/lib/sysimage/rpm", "-qa", "--qf", QUERY],
+                          stdout=subprocess.PIPE, text=True, check=True)
     if not done.stdout:
-        fail(["rpm %s: no package" % " ".join(args)])
+        fail(["%s: no package" % root])
     sys.stdout.write(done.stdout)
 
 
 class Source:
-    """A root whose files belong to packages: the image, or the unpacked flatpak-runtime-config."""
+    """A root whose files belong to packages: the image, or the repository's folder of carried files."""
 
     def __init__(self, name, root, table):
         self.name, self.root = name, os.path.abspath(root)
@@ -153,6 +157,19 @@ class Source:
         return found + [here or "/"]
 
 
+def carried(lists):
+    """The files the repository carries, as a package of its own. Its build time is 0: the commit's time is a package's."""
+    root = os.path.abspath(lists + "/files")
+    paths = [folder[len(root):] + "/" + name for folder, _, names in os.walk(root) if folder != root for name in names]
+    return Source("repository", root, "\n".join(["P\t%s\t-\tMIT\tthis repository\t0" % CARRIED]
+                                               + ["F\t%s\t%s" % (CARRIED, p) for p in paths]))
+
+
+def executable(source, path):
+    """May the file be run? One of the repository never: a checkout on Windows cannot tell."""
+    return source.name == "image" and bool(os.stat(source.root + path).st_mode & stat.S_IXUSR)
+
+
 # --- collect ------------------------------------------------------------------------------------------------------
 
 def is_elf(path):
@@ -166,8 +183,10 @@ def loader(root, path, *options):
         os.chroot(root)
         os.chdir("/")
     # Without the cache: the image's points at the drivers of RPM Fusion first, and in the sandbox Flatpak makes its own.
-    done = subprocess.run([LOADER, "--inhibit-cache", *options, path], preexec_fn=enter, text=True,
-                          env={"LD_TRACE_LOADED_OBJECTS": "1", "LD_WARN": "yes", "LD_BIND_NOW": "yes"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    # And without glibc-hwcaps (no folder has the name `none`): there the loader takes what suits this machine's processor.
+    done = subprocess.run([LOADER, "--inhibit-cache", "--glibc-hwcaps-mask", "none", *options, path], preexec_fn=enter, text=True,
+                          env={"LD_TRACE_LOADED_OBJECTS": "1", "LD_WARN": "yes", "LD_BIND_NOW": "yes"},
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     loads = re.findall(r"^\t(?:\S+ => )?(/\S+) \(0x", done.stdout, re.M)
     missing = [s.strip() for s in (done.stdout + done.stderr).splitlines()
                if re.search(r"not found|undefined symbol|error while loading|symbol lookup error", s)]
@@ -178,8 +197,8 @@ def loader(root, path, *options):
     return loads, missing
 
 
-def collect(image_root, image_table, config_root, config_table, lists, out):
-    image, config = Source("image", image_root, read(image_table)), Source(CONFIG, config_root, read(config_table))
+def collect(image_root, image_table, lists, out):
+    image, repository = Source("image", image_root, read(image_table)), carried(lists)
     problems, contents, todo = [], {}, []
 
     def add(source, path):
@@ -202,8 +221,8 @@ def collect(image_root, image_table, config_root, config_table, lists, out):
 
     for root, _ in lines(lists + "/roots"):
         source, path = image, root
-        if root.startswith(CONFIG + ":"):
-            source, path = config, root.partition(":")[2]
+        if root.startswith("files:"):
+            source, path = repository, root.partition(":")[2]
         before = len(contents)
         if path.endswith("/"):
             add(source, path.rstrip("/"))
@@ -237,7 +256,7 @@ def collect(image_root, image_table, config_root, config_table, lists, out):
     listed = [name for name, _ in lines(lists + "/packages")]
     problems += ["packages: %s is listed twice" % n for n in sorted({n for n in listed if listed.count(n) > 1})]
     for (owner, _), paths in sorted(gives.items()):
-        if owner not in listed:
+        if owner not in listed + [CARRIED]:
             problems.append("package %s is not in packages and gives %s%s" % (
                 owner, ", ".join(paths[:3]), " and %d more" % (len(paths) - 3) if len(paths) > 3 else ""))
     given = {owner for owner, _ in gives}
@@ -254,7 +273,7 @@ def collect(image_root, image_table, config_root, config_table, lists, out):
             os.symlink(os.readlink(real), copy)
         else:
             shutil.copyfile(real, copy)
-            os.chmod(copy, 0o755 if os.stat(real).st_mode & stat.S_IXUSR else 0o644)
+            os.chmod(copy, 0o755 if executable(source, path) else 0o644)
         rows.append((path, kind, owner, source.name))
     for path, target in MADE.items():
         if path in contents:
@@ -268,15 +287,15 @@ def collect(image_root, image_table, config_root, config_table, lists, out):
     write(out + "/contents", "".join("\t".join(r) + "\n" for r in sorted(rows)))
 
     text = ["# The packages the app runtime org.ruyaos.BasePlatform is made of (ADR-015 A5): name, version, licence,",
-            "# source package, and where its files are from: `image` (the console's own package) or `runtime` (only here)."]
+            "# source package, and where its files are from: `image` (the console's own package) or `repository` (carried)."]
     newest = 0
     for owner, source in sorted(gives):
-        evr, licence, srpm, built = (image if source == "image" else config).packages[owner]
-        text.append("\t".join((owner, evr, licence, srpm, "image" if source == "image" else "runtime")))
+        evr, licence, srpm, built = (image if source == "image" else repository).packages[owner]
+        text.append("\t".join((owner, evr, licence, srpm, source)))
         newest = max(newest, int(built))
     write(out + "/runtime-packages", "\n".join(text) + "\n")
     write(out + "/timestamp", time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime(newest)))
-    say("%d paths of %d packages" % (len(rows), len(gives)))
+    say("%d paths of %d packages" % (len(rows), len(given - {CARRIED})))
 
 
 def read(path):
@@ -348,8 +367,9 @@ def nvidia(out, image_root, image_table):
     say("%d of NVIDIA's libraries resolve inside the runtime" % len(done))
 
 
-def bytes_equal(contents_file, files, image_root, config_root=None):
+def bytes_equal(contents_file, files, image_root, lists):
     contents, problems, n = read_contents(contents_file), [], 0
+    sources = {"image": Source("image", image_root, ""), "repository": carried(lists)}
     # A deployed runtime is what /usr is in the sandbox, with etc/ in it; the tree has usr/ and etc/ side by side.
     deployed = not os.path.isdir(files + "/usr")
 
@@ -369,13 +389,12 @@ def bytes_equal(contents_file, files, image_root, config_root=None):
             problems.append("%s (%s): missing in the runtime" % (path, owner))
             continue
         if source == "made":
-            if kind == "link" and os.readlink(here) != MADE[path]:
-                problems.append("%s: links to %s, not to %s" % (path, os.readlink(here), MADE[path]))
+            is_now = "a link to " + os.readlink(here) if os.path.islink(here) else "a folder" if os.path.isdir(here) else "a file"
+            made = "a folder" if kind == "folder" else "a link to " + MADE[path]
+            if is_now != made:
+                problems.append("%s: %s, not %s" % (path, is_now, made))
             continue
-        root = image_root if source == "image" else config_root
-        if root is None:
-            continue
-        there = root.rstrip("/") + path
+        there = sources[source].root.rstrip("/") + path
         n += 1
         if not os.path.lexists(there):
             problems.append("%s (%s): the %s has no such file" % (path, owner, source))
@@ -387,8 +406,11 @@ def bytes_equal(contents_file, files, image_root, config_root=None):
                     path, owner, os.readlink(here), source, os.readlink(there)))
         elif sha256(here) != sha256(there):
             problems.append("%s (%s): not the bytes of the %s" % (path, owner, source))
+        elif bool(os.stat(here).st_mode & stat.S_IXUSR) != executable(sources[source], path):
+            problems.append("%s (%s): %s, in the %s it is not so" % (
+                path, owner, "may be run" if os.stat(here).st_mode & stat.S_IXUSR else "may not be run", source))
     fail(problems)
-    say("%d files and links are the image's own" % n)
+    say("%d files and links are the image's or the repository's own" % n)
 
 
 def versions(listing, image_table):
@@ -417,17 +439,25 @@ def runtime_ref(metadata):
 def metadata_check(metadata, os_release):
     text, ref = runtime_ref(metadata)
     release = re.search(r'^VERSION_ID="?(\d+)', read(os_release), re.M).group(1)
-    problems, want = [], "org.ruyaos.BasePlatform/x86_64/f" + release
+    problems, groups, want = [], {}, "org.ruyaos.BasePlatform/x86_64/f" + release
     if ref != want:
         problems.append("%s: runtime=%s, not %s (the branch is the image's Fedora release)" % (metadata, ref, want))
-    points = re.findall(r"^\[Extension ([^\]]+)\]$", text, re.M)
-    if points != [POINT]:
-        problems.append("%s declares the extension points [%s], not only %s" % (metadata, ", ".join(points), POINT))
-    else:
-        section = text.partition("[Extension %s]\n" % POINT)[2].partition("\n[")[0]
-        keys = dict(line.split("=", 1) for line in section.splitlines() if "=" in line)
-        problems += ["%s: %s has %s=%s, ADR-015 A5.5 says %s" % (metadata, POINT, k, keys.get(k), POINT_KEYS.get(k))
-                     for k in sorted(set(keys) | set(POINT_KEYS)) if keys.get(k) != POINT_KEYS.get(k)]
+    allowed = {"[Runtime]": {"name": "org.ruyaos.BasePlatform", "runtime": want, "sdk": "org.ruyaos.BaseSdk/x86_64/f" + release},
+               "[Extension %s]" % POINT: POINT_KEYS}
+    group = None
+    for n, line in enumerate(text.split("\n"), 1):
+        key, equals, value = line.partition("=")
+        if line in allowed and line not in groups:
+            group = groups[line] = {}
+        elif line and not (equals and group is not None and key not in group):
+            problems.append("%s:%d: `%s`: only the groups %s, each once with its keys once" % (
+                metadata, n, line, " and ".join(allowed)))
+        elif line:
+            group[key] = value
+    for name, keys in allowed.items():
+        has = groups.get(name, {})
+        problems += ["%s: %s has %s=%s, not %s (ADR-015 A5.5)" % (metadata, name, k, has.get(k), keys.get(k))
+                     for k in sorted(set(keys) | set(has)) if has.get(k) != keys.get(k) and not (k == "runtime" and ref != want)]
     fail(problems)
     say("%s declares only %s" % (ref, POINT))
 
@@ -479,6 +509,10 @@ def qml(tree, scanner, *folders):
     problems = ["the QML module %s is not in the runtime (imported from %s; add it to roots)" % (
         m["name"], ", ".join(importers(files, m["name"])) or "a module of the runtime")
         for m in modules if m["name"] not in own and not m.get("path", "").startswith(path + "/")]
+    # A module without its plugin is there for the scanner, and fails when an app imports it.
+    problems += ["the QML module %s: its plugin lib%s.so is not in the runtime (%s)" % (m["name"], plugin, m["path"][len(tree):])
+                 for m in modules if m["name"] not in own and m.get("path", "").startswith(path + "/")
+                 for plugin in m.get("plugin", "").split() if not os.path.exists("%s/lib%s.so" % (m["path"], plugin))]
     if not any(m["name"] not in own for m in modules):
         problems.append("qml: %s names no module of Qt" % scanner)
     fail(problems)
@@ -509,11 +543,10 @@ def export(out, metadata, repo):
 
 
 COMMANDS = {
-    "collect": (collect, 6, 6), "links": (links, 1, 1), "nvidia": (nvidia, 3, 3),
-    "bytes": (bytes_equal, 3, 4), "versions": (versions, 2, 2),
+    "collect": (collect, 4, 4), "links": (links, 1, 1), "nvidia": (nvidia, 3, 3),
+    "bytes": (bytes_equal, 4, 4), "versions": (versions, 2, 2),
     "metadata": (metadata_check, 2, 2), "size": (size, 2, 2), "qml": (qml, 3, 99), "export": (export, 3, 3),
-    "table": (lambda root: rpm_table("--dbpath", os.path.abspath(root).rstrip("/") + "/usr/lib/sysimage/rpm", "-qa"), 1, 1),
-    "table-rpm": (lambda rpm: rpm_table("-qp", rpm), 1, 1),
+    "table": (rpm_table, 1, 1),
 }
 
 if __name__ == "__main__":

@@ -458,5 +458,5 @@ Systems without a dat: chip8, wiiu, switch, ps4, neogeo, pet, cpc, zxspectrum, z
 - An SBOM (SPDX via `syft`) for every image and for our Flatpaks, generated in CI.
 - A licence scan of our code and dependencies (`cargo deny`, REUSE/SPDX headers).
 - An allow-list for firmware, codecs and NVIDIA blobs, with redistribution terms recorded (ADR-009). `LICENSE.md` points users at the SBOM.
-- The app runtime (ADR-015 A5) is made of the image's own packages. `/usr/share/ruyaos/flatpak/runtime-packages` lists them with licence and source package; a release offers the sources of the image, of `flatpak-runtime-config` and of the published SDK.
+- The app runtime (ADR-015 A5) is made of the image's own packages and three small files from this repository (MIT, from Fedora's `flatpak-runtime-config`). `/usr/share/ruyaos/flatpak/runtime-packages` lists them with licence and source package; a release offers the sources of the image and of the published SDK.
 - Qt: LGPLv3 modules dynamically linked. The shell is GPL-3.0-or-later (ADR-008), so linking QtWaylandCompositor (GPLv3) is fine.
