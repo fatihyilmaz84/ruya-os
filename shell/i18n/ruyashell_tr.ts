@@ -2052,7 +2052,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+5"/>
         <source>Player %1</source>
-        <translation>Oyuncu %1</translation>
+        <translation>%1. oyuncu</translation>
     </message>
     <message>
         <location line="+9"/>
