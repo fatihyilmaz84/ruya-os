@@ -63,6 +63,10 @@ Item {
 
         function start(scenario) {
             Library.resetMockForTests(scenario ?? "playwith")
+            // The Library's ROM is in the collection (ManageList). Else the shell's sweep of removed games takes it for
+            // gone and forgets the controls a test gave it, whenever its turn comes (on a loaded PC: after given()).
+            GameData.mockReset()
+            GameData.mockSetEntries({ [rom.slice("rom:".length)]: 10 })
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host)
