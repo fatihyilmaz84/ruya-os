@@ -624,17 +624,24 @@ Item {
             compare(announcements.heard().length, 2, "and nothing is said again")
         }
 
-        // Both are read at every size, with the focus on the row between them: whole, at full strength, the row too.
+        // Each is read at every size with the focus on its own row, and from Name both at once: whole, at full strength, the
+        // row too. The one exception is 200 % with the 10 % edge: the page has room for one row and its sentence there.
         function test_two_refusals_are_readable_at_every_size_data() { return sizes() }
         function test_two_refusals_are_readable_at_every_size(data) {
             resize(data.h, data.size, data.edge)
             openOwn()
             refuseBoth()
             const view = find("editProfileRows").viewport
-            for (const item of [refusal("look"), find("rowEditName"), refusal("name")]) {
-                tryVerify(() => isWhole(item, view), 1000, item.objectName + ": whole")
-                tryVerify(() => item.opacity === 1, 1000, item.objectName + ": at full strength, not " + item.opacity)
-            }
+            const both = !(data.size === 200 && data.edge === 0.1)
+            // The scroll that brings the last sentence in is the last thing that moves: only then are the others looked at.
+            tryVerify(() => isWhole(refusal("name"), view), 1000, "the name's sentence is whole")
+            verify(isWhole(find("rowEditName"), view), "the row with the focus is whole")
+            compare(isWhole(refusal("look"), view), both, "the look's sentence beside it")
+            for (const row of both ? ["look", "name"] : ["name"])
+                tryVerify(() => refusal(row).opacity === 1, 1000, row + ": at full strength, not " + refusal(row).opacity)
+            goTo("rowEditLook", Qt.Key_Up)
+            tryVerify(() => isWhole(refusal("look"), view) && isWhole(find("rowEditLook"), view), 1000, "the look's, on its own row")
+            tryVerify(() => refusal("look").opacity === 1, 1000)
         }
         // The look first, then the name, as a person does it; the focus ends on Name.
         function refuseBoth() {
@@ -836,7 +843,9 @@ Item {
                 fuzzyCompare(card.width, 480 * u, 0.5)
                 fuzzyCompare(rows.x, 544 * u, 0.5)
                 compare(find("editProfileTitleDisc"), null)
-                verify(card.mapToItem(tc.shell, 0, card.height).y <= Theme.bandBottom(tc.shell.height, u) + 1, "the card ends over the hints")
+                const top = card.mapToItem(tc.shell, 0, 0).y
+                const end = Theme.bandBottom(tc.shell.height, u)
+                verify(top + card.height <= end + 1, "the card ends over the hints: " + top + " + " + card.height + ", hints at " + end)
             } else {
                 compare(rows.x, 0)
                 const disc = find("editProfileTitleDisc")
