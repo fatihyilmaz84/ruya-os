@@ -409,11 +409,9 @@ FocusScope {
         ahead = Math.max(ahead, notes)
         if (top < 0)
             top = place(up, ahead)
-        if (top < 0 && notes > i)          // the row above gives way to the row's own notes
-            top = place(ownNote(i - 1) ? i - 1 : i, notes)
         // No room for the look-ahead: a group's first row still brings its label, a row the note over it.
         if (top < 0 && i > 0 && (isLabel(list[i - 1]) || ownNote(i - 1)))
-            top = place(i - 1, ownNote(i + 1) ? i + 1 : i)
+            top = place(i - 1, notes)
         if (top < 0 && ownNote(i - 1))
             top = place(i - 1, i)
         // Nor for the row above: what lies under the row and is no row (its note) still comes with it. A heading,

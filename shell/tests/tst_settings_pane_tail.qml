@@ -63,6 +63,7 @@ Item {
         u: 1
 
         SettingRow { objectName: "rowA"; kind: "info"; label: "A"; value: "1" }
+        GroupLabel { id: headingB; visible: false; text: "Heading" }
         SettingRow { objectName: "rowB"; kind: "info"; label: "B"; value: "2" }
         SettingNote {
             objectName: "note1"
@@ -181,14 +182,15 @@ Item {
 
         function test_every_note_under_a_row_is_seen_whole_data() {
             const rows = []
-            for (const notes of [2, 3]) {
+            for (const [notes, heading] of [[2, false], [3, false], [3, true]]) {
                 for (let h = 130; h <= 470; h += 10)
-                    rows.push({ tag: notes + " notes, " + h, notes: notes, h: h })
+                    rows.push({ tag: notes + " notes" + (heading ? " under a heading, " : ", ") + h, notes: notes, heading: heading, h: h })
             }
             return rows
         }
         function test_every_note_under_a_row_is_seen_whole(data) {
             third.visible = data.notes === 3
+            headingB.visible = data.heading
             notesPane.height = data.h
             notesPane.forceActiveFocus()
             tryVerify(() => note(1).height > 0 && findChild(notesPane, "rowD").y > note(data.notes).y)
@@ -205,6 +207,7 @@ Item {
 
         function test_a_note_that_is_no_stop_any_more_leaves_the_focus_on_its_row() {
             third.visible = false
+            headingB.visible = false
             notesPane.height = 130
             notesPane.forceActiveFocus()
             findChild(notesPane, "rowB").forceActiveFocus()
