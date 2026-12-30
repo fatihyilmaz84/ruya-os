@@ -163,14 +163,13 @@ def step(c, expect, family):
     """One family on the console `c`; `expect(cond, good, wrong)` prints one line."""
     kind = KINDS[family]
     name, parts = kind["name"], kind["parts"]
-    games = []
 
-    def proven(what, attempt):
-        """The reads of `attempt`, which is tried once more when the kernel dropped events of them; None with a FAIL
-        when it did so both times."""
+    def proven(what, attempt, settled):
+        """The reads of `attempt`. What `settled(reads)` decides on what was read stands, also when the kernel dropped
+        events; else such reads are taken once more, and are None with a FAIL the second time."""
         for second in (False, True):
             reads = attempt()
-            if not any(isinstance(r, list) and dropped(r) for r in reads):
+            if settled(reads) or not any(isinstance(r, list) and dropped(r) for r in reads):
                 return reads
             if not second:
                 print(f"NOTE: {name}: {what} is not proven, the kernel dropped events (SYN_DROPPED): once more", flush=True)
@@ -198,8 +197,9 @@ def step(c, expect, family):
         return nodes, events, hidraw[0]
 
     def game(node):
-        games.append(c.game(node))
-        return games[-1]
+        opened = c.game(node)
+        undo.append(opened.close)
+        return opened
 
     def gone(open_games, what):
         said = [g.events(2000) for g in open_games]
@@ -207,7 +207,8 @@ def step(c, expect, family):
                f"{name}: {what}: the game's descriptors read {said}, not ENODEV")
         expect(c.within(5, lambda: not c.ours()), f"{name}: {what}: its nodes are gone", f"{name}: {what}: nodes are left: {c.ours()}")
 
-    try:
+    with motion.putting_back() as undo:
+        undo.append(c.home)   # last, after the games
         if not joined():
             return
         c.pad.neutral()
@@ -285,15 +286,23 @@ def step(c, expect, family):
             c.sleep(0.5)
             return [*watched(meanwhile), *watched(resume)]
 
-        reads = proven("the hold", hold)
-        if reads is not None:
+        def got(reads):
+            """Of the reads of `hold`: whether the game could read all along, what the pad's and the motion node
+            gave, and whether any of it is the held player's."""
             read = all(isinstance(r, list) for r in reads) and said == ["ok"] and back == ["ok"]
             late = [e for r in reads[0::2] if isinstance(r, list) for e in r]
-            turned = [e for r in reads[1::2] if isinstance(r, list) for e in r]
-            quiet = (read and not presses(late) and not any(off_centre(e, info["abs"]) for e in late)
-                     and not any(map(turning, turned)))
-            expect(quiet, f"{name}: after a hold the game reads nothing of what the player did meanwhile",
-                   f"{name}: held ({said[0]}, back {back[0]}), the game read {late[:12]} on the pad and {[e for e in turned if turning(e)][:8]} on the motion"
+            turned = [e for r in reads[1::2] if isinstance(r, list) for e in r if turning(e)]
+            return read, late, turned, bool(presses(late) or turned or any(off_centre(e, info["abs"]) for e in late))
+
+        def decided(reads):
+            read, _, _, leaked = got(reads)
+            return leaked or not read
+
+        reads = proven("the hold", hold, decided)
+        if reads is not None:
+            read, late, turned, leaked = got(reads)
+            expect(read and not leaked, f"{name}: after a hold the game reads nothing of what the player did meanwhile",
+                   f"{name}: held ({said[0]}, back {back[0]}), the game read {late[:12]} on the pad and {turned[:8]} on the motion"
                    if read else f"{name}: held ({said[0]}, back {back[0]}), the game could not read on: {reads}")
 
         # The same things in the game do arrive (so the silence above means something), the buttons by their place.
@@ -314,11 +323,16 @@ def step(c, expect, family):
             c.pad.neutral()
             return reads
 
-        reads = proven("that a stick and a turn arrive", arrives)
+        def arrived(reads):
+            heard, turned = reads
+            return (isinstance(heard, list) and any(off_centre(e, info["abs"]) for e in heard)
+                    and isinstance(turned, list) and any(map(turning, turned)))
+
+        reads = proven("that a stick and a turn arrive", arrives, arrived)
         if reads is not None:
             heard, turned = reads
-            expect(isinstance(heard, list) and any(off_centre(e, info["abs"]) for e in heard) and isinstance(turned, list) and any(map(turning, turned)),
-                   f"{name}: and its stick and turn arrive", f"{name}: in the game a stick gave {str(heard)[:300]}, a turn {str(turned)[:300]}")
+            expect(arrived(reads), f"{name}: and its stick and turn arrive",
+                   f"{name}: in the game a stick gave {str(heard)[:300]}, a turn {str(turned)[:300]}")
 
         c.home()
         gone([pad, sensors], "the game is over")
@@ -336,10 +350,6 @@ def step(c, expect, family):
             return
         if joined():
             made()
-    finally:
-        for g in games:
-            g.close()
-        c.home()
 
 
 def run(probe, args):

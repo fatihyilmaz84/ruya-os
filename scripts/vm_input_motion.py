@@ -67,7 +67,7 @@ def putting_back():
             try:
                 if step() is False:
                     failed.append("a step says no")
-            except Exception as err:  # noqa: BLE001 - the other steps still have to run
+            except (Exception, SystemExit) as err:  # noqa: BLE001 - the other steps still have to run
                 failed.append(repr(err))
         for s, handler in before:
             signal.signal(s, handler)

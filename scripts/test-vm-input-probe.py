@@ -931,11 +931,16 @@ def real_pipes():
     check("watch waits for its answer, so stop's is its own", got == (None, []), got)
     outcome(game.close)
 
-    game = child_game("print('OPEN ok {}', flush=True)\nimport time; time.sleep(120)")
+    # As under runuser: the game is a child of the process that is killed and holds its pipes on. It ends with its stdin.
+    game = child_game("print('OPEN ok {}', flush=True)\nimport subprocess, sys\n"
+                      "subprocess.run([sys.executable, '-c', 'import sys; sys.stdin.read()'])")
     game.ANSWER_S = 0.5
     got = outcome(lambda: game.ask("stop"))
     check("a game that does not answer ends the check with a FAIL", got == "FAIL: the game's process did not answer 'stop' within 0.5 s", got)
-    check("and its process is ended", game.p.wait(30) != 0)
+    check("and its process is ended", game.p.returncode not in (None, 0), game.p.returncode)
+    got = outcome(game.close)
+    check("closing it then asks it nothing, so the FAIL stays the one of the question that hung", got is None, got)
+    game.p.stdin.close()
 
 
 if os.name == "nt":

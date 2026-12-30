@@ -468,6 +468,7 @@ class Game:
         while not self.answers.waiting():
             if not select.select([self.answers.fd], [], [], max(0, end - time.monotonic()))[0]:
                 self.p.kill()
+                self.p.wait()
                 raise SystemExit(f"FAIL: the game's process did not answer {asked!r} within {seconds:g} s")
             self.answers.fill()
         return self.answers.take()
@@ -510,6 +511,8 @@ class Game:
         return got + more if isinstance(more, list) else more
 
     def close(self):
+        if self.p.returncode is not None:
+            return   # `answer` killed it, and said so
         try:
             self.ask("quit")
         except (BrokenPipeError, OSError):

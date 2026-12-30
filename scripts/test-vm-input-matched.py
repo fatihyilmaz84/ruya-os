@@ -151,6 +151,7 @@ class Held:
 class Game:
     def __init__(self, console, node_role):
         self.c, self.role, self.made, self.queue, self.watching = console, node_role, console.generation, [], False
+        self.hung = False
         info = {"id": "0003:" + console.kind["ids"] + ":8111", "abs": {str(a): [-32767, 32767, 0, 0] for a in matched.STICKS}}
         if "wrong ids" in console.broken:
             info["id"] = "0003:045e:028e:0114"
@@ -182,6 +183,9 @@ class Game:
         self.watching = True
 
     def stop(self):
+        if "the game hangs at stop" in self.c.broken and self.role == "pad":
+            self.hung = True
+            raise SystemExit("FAIL: the game's process did not answer 'stop' within 15 s")
         self.watching = False
         out = self.events()
         slow = "the reader is too slow" in self.c.broken or "the reader is slow once" in self.c.broken and not self.c.lost
@@ -189,6 +193,8 @@ class Game:
         return [(0, 3, 0), *out] if slow else out
 
     def close(self):
+        if self.hung and "and at quit" in self.c.broken:
+            raise SystemExit("FAIL: the game's process did not answer 'quit' within 15 s")
         self.c.games.remove(self)
 
 
@@ -221,6 +227,8 @@ class Fake:
                 g.push(event)
 
     def deliver(self, to, event, leak):
+        if "only in the first hold" in self.broken and self.routes.count("overlay") > 1:
+            leak = ""
         if self.at == "app" or leak in self.broken:
             self.push(to, event)
         elif leak.replace("leaks", "comes at the return") in self.broken:
@@ -370,7 +378,7 @@ for broken, needle, family in (
         ("a held button comes at the return", ": held (ok", "switchpro"),
         ("a held turn comes at the return", ": held (ok", "dualsense"),
         ("the reader is too slow", "the hold is not proven twice", "switchpro"),
-        ("the reader is too slow", "a stick and a turn arrive is not proven twice", "dualsense"),
+        ("the stick never arrives, the reader is too slow", "a stick and a turn arrive is not proven twice", "dualsense"),
         ("south is east", "the player's south button gives", "switchpro"),
         ("buttons never arrive", "the player's east button gives", "dualsense"),
         ("the stick never arrives", "in the game a stick gave", "dualsense"),
@@ -380,7 +388,7 @@ for broken, needle, family in (
         ("a descriptor survives the kill", "ruya-inputd is killed: the game's descriptors read", "dualsense"),
         ("nodes survive the kill", "ruya-inputd is killed: nodes are left", "switchpro"),
         ("the service stays down", "is not back", "dualsense")):
-    wrong, c = stepped([broken], family)
+    wrong, c = stepped(broken.split(", "), family)
     check(f"{family}, {broken}: FAIL, and all is put back", any(needle in w for w in wrong) and not c.games and c.routes[-1:] in ([], ["shell"]),
           (needle, wrong))
 
@@ -393,6 +401,34 @@ with contextlib.redirect_stdout(io.StringIO()) as said:
     wrong, c = stepped(["the reader is slow once"], "switchpro")
 check("a queue that dropped once is read a second time and passes, said in the output",
       not wrong and c.routes.count("overlay") == 2 and "NOTE: Pro Controller: the hold is not proven" in said.getvalue(), (wrong, said.getvalue()))
+
+# What the first try read stands: a leak is not tried away because the kernel dropped other events of that hold.
+for leak in ("button", "stick", "turn"):
+    wrong, c = stepped(["the reader is slow once", "only in the first hold", f"a held {leak} leaks"], "switchpro")
+    check(f"a held {leak} in a hold that also dropped events: FAIL at once",
+          any(": held (ok" in w for w in wrong) and c.routes.count("overlay") == 1, (wrong, c.routes))
+
+with contextlib.redirect_stdout(io.StringIO()) as said:
+    wrong, c = stepped(["the reader is too slow"], "switchpro")
+check("a stick and a turn that were read have arrived, also when other events were dropped",
+      len(wrong) == 1 and "that a stick" not in said.getvalue(), (wrong, said.getvalue()))
+
+
+def ended(broken):
+    try:
+        stepped_on = Fake(broken, "switchpro")
+        matched.step(stepped_on, lambda cond, _good, _bad: cond, "switchpro")
+    except SystemExit as err:
+        return str(err), [g.role for g in stepped_on.games], stepped_on.routes[-1]
+    return "", [g.role for g in stepped_on.games], stepped_on.routes[-1]
+
+
+got = ended(["the game hangs at stop"])
+check("a game that hangs at stop: its FAIL, both games closed, the route back",
+      got == ("FAIL: the game's process did not answer 'stop' within 15 s", [], "shell"), got)
+got = ended(["the game hangs at stop", "and at quit"])
+check("also when closing it fails: the other game is closed and the route is back",
+      "'quit'" in got[0] and got[1:] == (["pad"], "shell"), got)
 
 # the fault the fake has: a motion node read only afterwards has forgotten a turn
 c = Fake(family="switchpro")
