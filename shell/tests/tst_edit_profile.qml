@@ -683,6 +683,16 @@ Item {
             tryVerify(() => isWhole(find("editProfileLine"), rows.viewport), 1000, "the line comes with the Player name row")
         }
 
+        // The focused disc stands whole inside the sheet's view, at full strength.
+        function wholeInSheet(where) {
+            const view = find("lookView")
+            const item = Window.activeFocusItem
+            const y = item.mapToItem(view, item.width / 2, item.height / 2).y
+            verify(y - item.height / 2 >= view.margin - 1 && y + item.height / 2 <= view.height - view.margin + 1,
+                   where + ": " + item.objectName + " at " + y)
+            compare(item.opacity, 1, where + ": " + item.objectName)
+        }
+
         function test_the_sheet_at_every_size_data() { return sizes() }
         function test_the_sheet_at_every_size(data) {
             resize(data.h, data.size, data.edge)
@@ -705,24 +715,17 @@ Item {
             verify(content.x <= card.width - (Theme.spaceXl - Theme.spaceM / 2) * u + 1, "inside the padding")
             const last = find("lookColor_brown")
             verify(last.x + last.width <= look().gridWidth * u + 1, "ten colours fit in the row")
-            const whole = where => {
-                const item = Window.activeFocusItem
-                const at = item.mapToItem(view, item.width / 2, item.height / 2)
-                const half = item.height / 2
-                verify(at.y - half >= view.margin - 1 && at.y + half <= view.height - view.margin + 1, where + ": " + item.objectName + " at " + at.y)
-                compare(item.opacity, 1, where + ": " + item.objectName)
-            }
-            whole("opening")
+            wholeInSheet("opening")
             for (let i = 0; i < 12 && !look().onColors; ++i) {
                 keyClick(Qt.Key_Down)
-                whole("down " + i)
+                wholeInSheet("down " + i)
             }
             verify(look().onColors)
             fuzzyCompare(look().scrollY % look().rowStep, 0, 0.01)
             compare(find("lookColorLabel").opacity, 1, "with their label")
             for (let i = 0; i < 12 && look().avatarAt > look().columns - 1; ++i) {
                 keyClick(Qt.Key_Up)
-                whole("up " + i)
+                wholeInSheet("up " + i)
             }
         }
 
