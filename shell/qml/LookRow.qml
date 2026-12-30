@@ -9,22 +9,24 @@ SettingRow {
     property string lookName            // whose letter the disc shows without a picture
     property string avatar
     property string colorId
+    property bool discShown: true       // false where the disc stands elsewhere (first setup)
 
     kind: "page"
     label: qsTr("Avatar and colour")
     value: ProfileLooks.avatar(avatar).name
     accessibleValue: value + ", " + ProfileLooks.color(colorId).name
-    innerRoom: Theme.statusAvatarSize + Theme.spaceS
+    innerRoom: discShown ? Theme.statusAvatarSize + Theme.spaceS : 0
 
     PersonDisc {
         objectName: "lookRowDisc"
+        visible: row.discShown
         // `trailingWidth` ends the label before the disc's gap; the disc stands between that gap and the value.
         anchors {
             right: parent.right
             rightMargin: row.trailingWidth + (Theme.spaceL - row.innerRoom) * row.u
             verticalCenter: parent.verticalCenter
         }
-        width: Theme.statusAvatarSize * row.u
+        width: row.discShown ? Theme.statusAvatarSize * row.u : 0     // 0: it decodes nothing
         name: row.lookName
         fill: ProfileLooks.color(row.colorId).value
         picture: ProfileLooks.avatar(row.avatar).picture

@@ -40,8 +40,8 @@ PersonPage {
             Sfx.error()
             const sentence = ProfileStatus.describeUpdate(status, values.name)
             page.refusals = Object.assign({}, page.refusals, { [row]: sentence })
-            if (row === "look" && page.look?.shown)
-                page.look.refusal = sentence
+            if (row === "look" && lookSlot.shown)
+                lookSlot.sheet.refusal = sentence
         }
     }
     function change(row, values) {
@@ -53,7 +53,6 @@ PersonPage {
 
     // ---- what opens over it: the keyboard and the look sheet, each built on its first opening ----
     readonly property TextEntry entry: entrySlot.item as TextEntry
-    readonly property LookSheet look: lookSlot.item as LookSheet
     property string typedRow
 
     function typeName() {
@@ -69,15 +68,9 @@ PersonPage {
             note: qsTr("Games see this name. Leave it empty to stay “Player 1”.")
         })
     }
-    function openLook() {
-        lookSlot.active = true
-        look.open()
-    }
-
     onLeaving: {
         changes.abandon()
-        if (look?.shown)
-            look.close()
+        lookSlot.close()
         if (entry?.shown)
             entry.close()
     }
@@ -101,23 +94,18 @@ PersonPage {
             }
         }
     }
-    Loader {
+    LookSlot {
         id: lookSlot
         parent: page.overlay
         width: parent ? parent.width : 0
         height: parent ? parent.height : 0
-        active: false
-        sourceComponent: Component {
-            LookSheet {
-                objectName: "editProfileLook"
-                u: page.u
-                personName: page.last.name
-                avatar: page.last.avatar
-                colorId: page.last.color
-                onAvatarChosen: id => page.change("look", { avatar: id })
-                onColorChosen: id => page.change("look", { color: id })
-            }
-        }
+        u: page.u
+        sheetName: "editProfileLook"
+        personName: page.last.name
+        avatar: page.last.avatar
+        colorId: page.last.color
+        onAvatarChosen: id => page.change("look", { avatar: id })
+        onColorChosen: id => page.change("look", { color: id })
     }
 
     Component {
@@ -246,7 +234,7 @@ PersonPage {
             lookName: page.last.name
             avatar: page.last.avatar
             colorId: page.last.color
-            onActivated: page.openLook()
+            onActivated: lookSlot.open()
         }
         Refusal { row: "look" }
         SettingRow {

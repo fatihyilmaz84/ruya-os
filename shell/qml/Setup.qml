@@ -16,8 +16,9 @@ import RuyaShell
 // zone that fits the language. Accept on a city asks Devices1.Time to set it (no admin is needed: no
 // profile exists yet) and goes on; Start skips the step and leaves the zone alone.
 //
-// Step 4 collects a name (on-screen keyboard) and a PIN (PIN pad, entered twice), then calls
-// Profiles.createProfile with no admin credentials (the first profile needs none). The Done
+// Step 4 collects a name (on-screen keyboard), a look (04 §5.19: a random avatar and colour from the start, changed in
+// LookSheet) and a PIN (PIN pad, entered twice), then calls Profiles.createProfile with no admin credentials (the first
+// profile needs none). The Done
 // step is the only way out (finished()), so the picker never flashes between "profile created"
 // and "all set". The shell hosts this and leaves it on finished().
 FocusScope {
@@ -32,6 +33,9 @@ FocusScope {
     readonly property int stepDone: 5
     property int step: 0
     property string adminName: ""
+    property string adminAvatar: ""    // drawn when the wizard opens (start), kept until it opens again
+    property string adminColor: ""
+    readonly property bool nameGiven: adminName.trim().length > 0
     property string message: ""
     property string messageDetail: ""  // the details line under a create failure (RUY-1347)
     property string zoneChoice: ""     // the city chosen in the time zone step ("" = none yet)
@@ -74,6 +78,8 @@ FocusScope {
                                      : [{ action: "back", text: qsTr("Skip") }]
         if (pad.shown)
             return pad.modalHints
+        if (lookSlot.shown)
+            return lookSlot.sheet.modalHints
         const a = { action: "accept", text: step === stepAdmin || step === stepZone ? qsTr("Select") : qsTr("Next") }
         if (step === 0 || step === stepDone || busy)
             return step === 0 || step === stepDone ? [a] : []
@@ -87,6 +93,9 @@ FocusScope {
     function start() {
         step = 0
         adminName = ""
+        const fresh = Profiles.freshLook()
+        adminAvatar = fresh.avatar
+        adminColor = fresh.color
         zoneChoice = ""
         zoneFailed = false
         zoneAsked = false
@@ -107,7 +116,17 @@ FocusScope {
         } else if (step === stepZone) {
             enterZone()
         } else if (step === stepAdmin) {
-            (adminName.length > 0 ? createRow : nameRow).forceActiveFocus()
+            if (lookSlot.shown) {
+                lookSlot.sheet.forceActiveFocus()
+                return
+            }
+            adminPane.reflow()
+            if (nameGiven) {
+                createRow.forceActiveFocus()
+            } else {
+                nameRow.forceActiveFocus()
+                adminPane.ensureFocusedVisible()
+            }
         } else
             keySink.forceActiveFocus()
     }
@@ -188,7 +207,7 @@ FocusScope {
     function startCreate() {
         if (busy)
             return
-        if (adminName.trim().length === 0) {
+        if (!nameGiven) {
             Sfx.back()
             tell(qsTr("Enter a name first."), "")
             return
@@ -243,6 +262,7 @@ FocusScope {
             setup.busy = false
             if (status === "ok") {
                 setup.created = true
+                lookSlot.close()
                 setup.tell("", "")
                 setup.step = setup.stepDone
                 setup.focusStep()
@@ -273,10 +293,10 @@ FocusScope {
         }
     }
 
-    // ---- progress ----
-    Column {
-        visible: !setup.pairingStage
-        anchors { top: parent.top; topMargin: 2 * Theme.spaceXxxl * setup.u; horizontalCenter: parent.horizontalCenter }
+    component Progress: Column {
+        id: progress
+        property bool labelShown: true
+        property string labelName       // the label's objectName
         spacing: Theme.spaceS * setup.u
 
         Row {
@@ -296,12 +316,20 @@ FocusScope {
             }
         }
         Text {
-            objectName: "setupStepLabel"
+            objectName: progress.labelName
+            visible: progress.labelShown
             anchors.horizontalCenter: parent.horizontalCenter
             text: qsTr("Step %1 of %2").arg(setup.step + 1).arg(setup.stepCount)
             color: Theme.text
             font.pixelSize: Theme.typeCaption * setup.u
         }
+    }
+
+    // ---- progress ----
+    Progress {
+        visible: !setup.pairingStage && setup.step !== setup.stepAdmin
+        anchors { top: parent.top; topMargin: 2 * Theme.spaceXxxl * setup.u; horizontalCenter: parent.horizontalCenter }
+        labelName: "setupStepLabel"
     }
 
     // ---- pairing stage: no keyboard or controller yet ----
@@ -468,37 +496,97 @@ FocusScope {
     }
 
     // ---- step 4: create the admin ----
+    // 04 §5.19: centred between the top safe edge and the hint bar. Where the screen is low the disc is small and then, with
+    // the step line and the sentence, gone (the row shows it). What does not fit scrolls above the button, which stays.
     Column {
+        id: adminStep
         objectName: "setupAdmin"
         visible: setup.step === setup.stepAdmin
-        anchors.centerIn: parent
-        width: 1000 * setup.u
-        spacing: Theme.spaceM * setup.u
-        Text {
+        readonly property real designHeight: setup.u > 0 ? setup.height / setup.u : 0
+        readonly property bool tight: designHeight < 900                      // token-ok: component-local, 04 §5.19
+        readonly property bool bare: designHeight < 700                       // token-ok: component-local, 04 §5.19
+        readonly property real bandTop: Theme.bandTop(setup.height)
+        readonly property real bandHeight: Math.max(0, Theme.bandBottom(setup.height, setup.u) - bandTop)
+        // What stays under the pane: the button and, after a refusal, its sentences.
+        readonly property real underPane: createRow.height + spacing
+                                          + (messageText.visible ? messageText.height + spacing : 0)
+                                          + (detailText.visible ? detailText.height + spacing : 0)
+        width: Math.min(1000 * setup.u, setup.width * (1 - 2 * Theme.safeArea))  // token-ok: component-local, 04 §5.19
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: bandTop + Math.max(0, (bandHeight - height) / 2)
+        spacing: (tight ? Theme.spaceS : Theme.spaceM) * setup.u
+
+        SettingsPane {
+            id: adminPane
+            objectName: "setupAdminPane"
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            text: qsTr("Create your profile")
-            color: Theme.text
-            font.pixelSize: Theme.typeDisplay * setup.u
-            font.weight: Theme.weightLight
-        }
-        Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            text: qsTr("You will be the admin of this console. Choose a name and a PIN of 4 to 6 digits.")
-            color: Theme.text
-            font.pixelSize: Theme.typeBody * setup.u
-        }
-        SettingRow {
-            id: nameRow
-            objectName: "setupNameRow"
-            kind: "page"
+            height: Math.max(0, Math.min(naturalHeight, adminStep.bandHeight - adminStep.underPane))
             u: setup.u
-            label: qsTr("Name")
-            value: setup.adminName.length > 0 ? setup.adminName : qsTr("Not set")
-            KeyNavigation.down: createRow
-            onActivated: nameEntry.open(qsTr("Your name"), setup.adminName, { maxLength: 32, layout: "text" })
+            rowSpacing: adminStep.spacing
+            below: createRow
+            leftExits: false
+            exitSound: false            // back() has the cue
+            onExitRequested: setup.back()
+
+            Progress {
+                width: parent.width
+                labelShown: !adminStep.bare
+                labelName: "setupAdminStepLabel"
+            }
+            Text {
+                objectName: "setupAdminTitle"
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: qsTr("Create your profile")
+                color: Theme.text
+                font.pixelSize: Theme.typeDisplay * setup.u
+                font.weight: Theme.weightLight
+            }
+            Text {
+                objectName: "setupAdminSentence"
+                visible: !adminStep.bare
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: qsTr("You will be the admin of this console.")
+                color: Theme.text
+                font.pixelSize: Theme.typeBody * setup.u
+            }
+            PersonDisc {
+                objectName: "setupDisc"
+                visible: !adminStep.bare
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: adminStep.bare ? 0 : (adminStep.tight ? 96 : 160) * setup.u   // token-ok: component-local, 04 §5.19
+                name: setup.adminName
+                fill: ProfileLooks.color(setup.adminColor).value
+                picture: ProfileLooks.avatar(setup.adminAvatar).picture
+            }
+            SettingRow {
+                id: nameRow
+                objectName: "setupNameRow"
+                kind: "page"
+                u: setup.u
+                label: qsTr("Name")
+                value: setup.adminName.length > 0 ? setup.adminName : qsTr("Not set")
+                onActivated: {
+                    if (!setup.busy)
+                        nameEntry.open(qsTr("Your name"), setup.adminName, { maxLength: 32, layout: "text" })
+                }
+            }
+            LookRow {
+                id: lookRow
+                objectName: "setupLookRow"
+                u: setup.u
+                discShown: adminStep.bare
+                lookName: setup.adminName
+                avatar: setup.adminAvatar
+                colorId: setup.adminColor
+                onActivated: {
+                    if (!setup.busy)
+                        lookSlot.open()
+                }
+            }
         }
         SettingRow {
             id: createRow
@@ -508,13 +596,20 @@ FocusScope {
             u: setup.u
             label: qsTr("Choose a PIN and finish")
             value: setup.busy ? qsTr("Creating…") : ""
-            KeyNavigation.up: nameRow
+            dimmed: !setup.nameGiven
+            property bool answers: setup.message === ""     // the hint bar keeps its A until the reason stands there
+            Keys.onUpPressed: {
+                lookRow.forceActiveFocus()
+                adminPane.ensureFocusedVisible()
+                Sfx.navigate()
+            }
             onActivated: setup.startCreate()
         }
         Text {
+            id: messageText
             objectName: "setupMessage"
+            visible: text !== ""
             width: parent.width
-            height: 40 * setup.u
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
             text: setup.message
@@ -523,7 +618,9 @@ FocusScope {
             wrapMode: Text.Wrap
         }
         Text {
+            id: detailText
             objectName: "setupMessageDetail"
+            visible: text !== ""
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             textFormat: Text.PlainText
@@ -591,6 +688,24 @@ FocusScope {
             }
         }
 
+        LookSlot {
+            id: lookSlot
+            anchors.fill: parent
+            u: setup.u
+            sheetName: "setupLook"
+            personName: setup.adminName
+            avatar: setup.adminAvatar
+            colorId: setup.adminColor
+            onAvatarChosen: id => setup.adminAvatar = id
+            onColorChosen: id => setup.adminColor = id
+            onClosed: {
+                if (setup.step !== setup.stepAdmin)
+                    return
+                lookRow.forceActiveFocus()
+                adminPane.ensureFocusedVisible()
+            }
+        }
+
         TextEntry {
             id: zoneEntry
             objectName: "setupZoneEntry"
@@ -609,7 +724,8 @@ FocusScope {
             onClosed: createRow.forceActiveFocus()
             onCollected: pin => {
                 setup.busy = true
-                Profiles.createProfile("", "", { name: setup.adminName.trim(), role: "admin" }, pin)
+                Profiles.createProfile("", "", { name: setup.adminName.trim(), role: "admin",
+                                                 avatar: setup.adminAvatar, color: setup.adminColor }, pin)
             }
         }
     }

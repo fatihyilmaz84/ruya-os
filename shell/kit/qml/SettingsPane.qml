@@ -34,6 +34,8 @@ FocusScope {
     }
 
     default property alias rows: column.data
+    // Between two rows. Internal (RUY-2482): a step of first setup gives it the step's own gap.
+    property real rowSpacing: Theme.spaceS * u
 
     signal exitRequested()
 
@@ -524,7 +526,7 @@ FocusScope {
                 Column {
                     id: column
                     width: flick.width
-                    spacing: Theme.spaceS * pane.u
+                    spacing: pane.rowSpacing
                     onHeightChanged: Qt.callLater(pane.relayout)
                     onPositioningComplete: pane.updateRules()
                 }

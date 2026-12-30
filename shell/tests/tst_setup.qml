@@ -42,6 +42,14 @@ Item {
             TimeZone.mockReset()
         }
 
+        function cleanup() {
+            Display.setUiScale(0)
+            DeviceSettings.overscan = 0.05
+            DeviceSettings.theme = "dreamglass"
+            host.width = 1280
+            host.height = 720
+        }
+
         function startShell() {
             tc.shell = createTemporaryObject(shellComponent, host)
             verify(tc.shell)
@@ -302,6 +310,7 @@ Item {
         function test_name_is_required() {
             startShell()
             goToStep(4)
+            keyClick(Qt.Key_Down)                             // past the look row
             keyClick(Qt.Key_Down)                             // to the PIN row
             tryVerify(() => find("setupCreateRow").activeFocus)
             keyClick(Qt.Key_Return)
@@ -328,6 +337,7 @@ Item {
             startShell()
             goToStep(4)
             setup().adminName = "x".repeat(40)                // the keyboard stops at 32; the service refuses this
+            keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Down)
             tryVerify(() => find("setupCreateRow").activeFocus)
             keyClick(Qt.Key_Return)
@@ -439,6 +449,7 @@ Item {
             compare(hintsShown(), "accept Select|back Back")
             setup().adminName = "Owner"
             keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("setupPinPad").shown, 2000)
             compare(hintsShown(), "accept Select|back Back")
@@ -450,6 +461,235 @@ Item {
             enterPin("2468")
             tryCompare(setup(), "step", 5)
             compare(hintsShown(), "accept Next", "done: the account exists, no Back")
+        }
+
+        // ---- RUY-2482: the look (04 section 5.19) ----
+
+        function focused(name) { tryVerify(() => find(name).activeFocus, 2000, name + " has the focus") }
+        function look() { return { avatar: setup().adminAvatar, color: setup().adminColor } }
+        function compareLook(expected, what) {
+            compare(setup().adminAvatar, expected.avatar, what + ": avatar")
+            compare(setup().adminColor, expected.color, what + ": colour")
+        }
+        // The row and the disc show what the wizard holds.
+        function compareShown(expected) {
+            const row = find("setupLookRow")
+            compare(row.avatar, expected.avatar)
+            compare(row.colorId, expected.color)
+            compare(row.value, ProfileLooks.avatar(expected.avatar).name)
+            const disc = find("setupDisc")
+            compare(disc.picture, ProfileLooks.avatar(expected.avatar).picture)
+            compare(disc.fill, ProfileLooks.color(expected.color).value)
+        }
+        // From the look row: open the sheet, choose the avatar next to the chosen one and the colour next to it, close.
+        function chooseAnotherLook() {
+            const before = look()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupLook") !== null && find("setupLook").shown && find("setupLook").activeFocus, 2000,
+                      "the sheet has the focus")
+            const sheet = find("setupLook")
+            compare(sheet.avatar, before.avatar, "it shows the look the step has")
+            focused("lookAvatar_" + ProfileLooks.avatars[sheet.chosenAvatar].id)
+            compare(hintsShown(), "accept Choose|back Close")
+            keyClick(Qt.Key_Right)
+            focused("lookAvatar_" + ProfileLooks.avatars[sheet.chosenAvatar + 1].id)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => setup().adminAvatar !== before.avatar, 2000, "A chooses the avatar")
+            verify(sheet.shown, "and the sheet stays")
+            for (let i = 0; i < 6 && !sheet.onColors; ++i)
+                keyClick(Qt.Key_Down)
+            verify(sheet.onColors, "Down reaches the colours")
+            focused("lookColor_" + Profiles.colors[sheet.chosenColor].id)
+            const step = sheet.chosenColor === Profiles.colors.length - 1 ? Qt.Key_Left : Qt.Key_Right
+            keyClick(step)
+            focused("lookColor_" + Profiles.colors[sheet.colorAt].id)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => setup().adminColor !== before.color, 2000, "A chooses the colour")
+            keyClick(Qt.Key_Escape)                           // B: from the sheet to the row
+            tryVerify(() => !sheet.shown)
+            focused("setupLookRow")
+            compare(setup().step, setup().stepAdmin, "the sheet does not leave the step")
+            return look()
+        }
+
+        function test_the_look_is_drawn_once_and_chosen_with_controller_keys() {
+            const fresh = Profiles.freshLook()
+            startShell()
+            compareLook(fresh, "drawn when the wizard opens")
+            goToStep(4)
+            focused("setupNameRow")
+            compareShown(fresh)
+            verify(find("setupDisc").visible)
+            verify(!findChild(find("setupLookRow"), "lookRowDisc").visible, "one disc: the large one")
+            compare(find("setupCreateRow").dimmed, true, "no name yet")
+            keyClick(Qt.Key_Down)
+            focused("setupLookRow")
+            compare(hintsShown(), "accept Select|back Back")
+            keyClick(Qt.Key_Down)
+            focused("setupCreateRow")
+            compare(hintsShown(), "accept Select|back Back", "dimmed, but the reason is not on the screen yet")
+            keyClick(Qt.Key_Return)                           // it says why when pressed
+            tryCompare(find("setupMessage"), "text", "Enter a name first.")
+            verify(!find("setupPinPad").shown)
+            compare(hintsShown(), "back Back", "the reason stands there: no A")
+            keyClick(Qt.Key_Up)
+            focused("setupLookRow")
+            const chosen = chooseAnotherLook()
+            compareShown(chosen)
+            keyClick(Qt.Key_Up)
+            focused("setupNameRow")
+            typeName("Owner")
+            focused("setupCreateRow")
+            compare(find("setupCreateRow").dimmed, false)
+
+            keyClick(Qt.Key_Escape)                           // B: the step before
+            tryCompare(setup(), "step", 3)
+            keyClick(Qt.Key_Return)
+            tryCompare(setup(), "step", 4)
+            focused("setupCreateRow")
+            compareLook(chosen, "after Back")
+            compareShown(chosen)
+            keyClick(Qt.Key_Up)
+            focused("setupLookRow")
+            keyClick(Qt.Key_Down)
+            focused("setupCreateRow")
+        }
+
+        function test_create_gets_exactly_the_look_shown_also_after_a_refusal() {
+            startShell()
+            goToStep(4)
+            keyClick(Qt.Key_Down)
+            focused("setupLookRow")
+            const chosen = chooseAnotherLook()
+            keyClick(Qt.Key_Up)
+            focused("setupNameRow")
+            typeName("Owner")
+            focused("setupCreateRow")
+            Profiles.mockFailGuests("createProfile", "failed", 1)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupPinPad").shown)
+            enterPin("2468")
+            enterPin("2468")
+            tryCompare(find("setupMessage"), "text", "The profile could not be created. Try again.", 3000)
+            focused("setupCreateRow")
+            compareLook(chosen, "after a refused create")
+            compareShown(chosen)
+            compare(setup().adminName, "Owner")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupPinPad").shown)
+            enterPin("2468")
+            enterPin("2468")
+            tryCompare(setup(), "step", 5)
+            compare(Profiles.profiles.length, 1)
+            compare(Profiles.profiles[0].avatar, chosen.avatar)
+            compare(Profiles.profiles[0].color, chosen.color)
+        }
+
+        function test_a_pad_or_keyboard_that_comes_and_goes_keeps_the_look() {
+            startShell()
+            goToStep(4)
+            keyClick(Qt.Key_Down)
+            const chosen = chooseAnotherLook()
+            Bluetooth.mockSetInputPresent(false)
+            tryVerify(() => !Bluetooth.inputPresent)
+            wait(50)
+            verify(!setup().pairingStage, "the stage is for the start only")
+            compareLook(chosen, "no pad")
+            Bluetooth.mockSetInputPresent(true)
+            tryVerify(() => Bluetooth.inputPresent)
+            compareLook(chosen, "a pad again")
+            focused("setupLookRow")
+        }
+
+        function test_the_look_drawn_before_pairing_is_the_one_on_the_step() {
+            startWithoutInput("")
+            tryVerify(() => setup().pairingStage)
+            const drawn = look()
+            verify(drawn.avatar !== "" && drawn.color !== "")
+            keyClick(Qt.Key_Escape)                           // skip the pairing
+            tryVerify(() => !setup().pairingStage)
+            goToStep(4)
+            compareLook(drawn, "after the pairing stage")
+        }
+
+        // 04 section 5.19 "First setup": at every size the focused row and the button are whole, between the top safe edge and
+        // the hint bar; what is dropped where the screen is low is gone.
+        function sizes() {
+            const rows = []
+            for (const lang of ["en", "tr"])
+                for (const size of [100, 125, 150, 200])
+                    for (const edge of [0.05, 0.1])
+                        rows.push({ tag: lang + ", " + size + " %, edge " + edge, lang: lang, size: size, edge: edge })
+            return rows
+        }
+        function stands() {
+            const inner = find("setupNameRow").parent
+            tryVerify(() => !isPolishScheduled(inner) && !isPolishScheduled(find("setupAdmin")), 2000, "the step stands")
+        }
+        function assertWhole(name) {
+            const item = find(name)
+            const u = tc.shell.u
+            const at = item.mapToItem(tc.shell, 0, 0)
+            verify(at.y >= Theme.bandTop(tc.shell.height) - 1, name + " under the top edge: " + at.y)
+            verify(at.y + item.height <= Theme.bandBottom(tc.shell.height, u) + 1,
+                   name + " over the hint bar: " + (at.y + item.height) + " of " + Theme.bandBottom(tc.shell.height, u))
+            verify(at.x >= -1 && at.x + item.width <= tc.shell.width + 1, name + " inside the sides")
+            const pane = find("setupAdminPane")
+            if (name !== "setupCreateRow") {
+                const inPane = item.mapToItem(pane.viewport, 0, 0)
+                verify(inPane.y >= -1 && inPane.y + item.height <= pane.viewport.height + 1,
+                       name + " whole in the pane: " + inPane.y + " + " + item.height + " of " + pane.viewport.height)
+            }
+            const label = findChild(item, "label")
+            verify(!label.truncated, name + "'s label is whole: " + label.text)
+        }
+
+        function test_the_step_at_every_size_data() { return sizes() }
+        function test_the_step_at_every_size(data) {
+            host.width = 1280
+            host.height = 720
+            Display.setUiScale(data.size)
+            DeviceSettings.overscan = data.edge
+            DeviceSettings.language = data.lang
+            startShell()
+            goToStep(4)
+            focused("setupNameRow")
+            stands()
+            const design = 1080 * 100 / data.size
+            const bare = design < 700
+            compare(find("setupDisc").visible, !bare)
+            compare(find("setupAdminSentence").visible, !bare)
+            compare(find("setupAdminStepLabel").visible, !bare)
+            compare(findChild(find("setupLookRow"), "lookRowDisc").visible, bare)
+            if (!bare)
+                fuzzyCompare(find("setupDisc").width, (design < 900 ? 96 : 160) * tc.shell.u, 0.5)
+            assertWhole("setupNameRow")
+            assertWhole("setupCreateRow")
+            keyClick(Qt.Key_Down)
+            focused("setupLookRow")
+            stands()
+            assertWhole("setupLookRow")
+            assertWhole("setupCreateRow")
+            keyClick(Qt.Key_Down)
+            focused("setupCreateRow")
+            stands()
+            assertWhole("setupCreateRow")
+            // A refusal is said under the button, whole, and the button stays whole.
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupMessage").visible)
+            stands()
+            assertWhole("setupCreateRow")
+            const message = find("setupMessage")
+            const end = message.mapToItem(tc.shell, 0, message.height).y
+            verify(end <= Theme.bandBottom(tc.shell.height, tc.shell.u) + 1, "the reason is over the hint bar: " + end)
+            keyClick(Qt.Key_Up)
+            focused("setupLookRow")
+            stands()
+            assertWhole("setupLookRow")
+            keyClick(Qt.Key_Up)
+            focused("setupNameRow")
+            stands()
+            assertWhole("setupNameRow")
         }
 
         // ---- T-213: where are you? ----
@@ -854,9 +1094,45 @@ Item {
             keyClick(Qt.Key_Menu)
             tryCompare(setup(), "step", 3)
             goToStep(4)
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12-setup-admin-empty.png")
             setup().adminName = "Owner"
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/12-setup-admin.png")
+            find("setupLookRow").forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupLook") !== null && find("setupLook").activeFocus, 2000)
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12d-setup-look.png")
+            DeviceSettings.language = "tr"
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12e-setup-look-tr.png")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("setupLookRow").activeFocus, 2000)
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12f-setup-admin-tr.png")
+            DeviceSettings.theme = "daylight"
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12g-setup-admin-daylight-tr.png")
+            DeviceSettings.language = "en"
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12h-setup-admin-daylight.png")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupLook").activeFocus, 2000)
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12i-setup-look-daylight.png")
+            keyClick(Qt.Key_Escape)
+            DeviceSettings.theme = "dreamglass"
+            // 04 section 5.19 at large text, the widest safe edge.
+            for (const size of [150, 200]) {
+                Display.setUiScale(size)
+                DeviceSettings.overscan = 0.1
+                find("setupLookRow").forceActiveFocus()
+                wait(600)
+                grabImage(tc.shell).save(shotsDir + "/12j-setup-admin-" + size + ".png")
+            }
+            Display.setUiScale(0)
+            DeviceSettings.overscan = 0.05
             // RUY-1347: a create the service could not finish, with its details line.
             find("setupCreateRow").forceActiveFocus()
             Profiles.mockFailGuests("createProfile", "failed", 1)
