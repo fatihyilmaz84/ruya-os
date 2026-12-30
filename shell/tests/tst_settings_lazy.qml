@@ -190,32 +190,47 @@ Item {
 
         // ---- modals: built on their first opening, then kept ----
 
-        // PIN pad, delete confirmation and name keyboard of the profile panes (one family each pane).
+        // PIN pad and delete confirmation of the profile panes (one family each pane), the keyboard and the look sheet of
+        // Edit profile, and Add profile with its own.
         function test_profile_modals_wait_for_their_first_opening() {
             openSettings()
-            for (const name of ["myProfilePinPad", "myProfileRenameEntry", "myProfileDeleteConfirm"])
+            for (const name of ["myProfilePinPad", "myProfileDeleteConfirm"])
                 compare(find(name), null, name + " is not built with the pane")
             enterPane("paneMyProfile")
-            goToRow("rowRenameMe")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("myProfileRenameEntry") !== null && find("myProfileRenameEntry").shown, 2000, "the keyboard opens")
-            tryVerify(() => find("myProfileRenameEntry").activeFocus, 2000, "with the focus")
-            verify(find("myProfilePinPad") !== null, "its flow's PIN pad is built with it")
-            backOut("myProfileRenameEntry")
-            tryVerify(() => find("rowRenameMe").activeFocus, 2000, "focus returns to the row")
-            verify(find("myProfileRenameEntry") !== null, "the keyboard is kept")
-
             goToRow("rowChangePin")
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("myProfilePinPad").shown, 2000, "the PIN pad opens")
+            tryVerify(() => find("myProfilePinPad") !== null && find("myProfilePinPad").shown, 2000, "the PIN pad opens")
+            verify(find("myProfileDeleteConfirm") !== null, "the pane's modals are built together")
             backOut("myProfilePinPad")
             tryVerify(() => find("rowChangePin").activeFocus, 2000, "focus returns to the row")
+            verify(find("myProfilePinPad") !== null, "the pad is kept")
 
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("categoryList").activeFocus, 2000)
             selectCategory("profiles")
-            for (const name of ["profilesPinPad", "profilesRenameEntry", "profilesDeleteConfirm", "profileNameEntry", "profileAddSheet"])
+            for (const name of ["profilesPinPad", "profilesDeleteConfirm", "profileNameEntry", "profileAddSheet"])
                 compare(find(name), null, name + " is not built with the pane")
+        }
+
+        function test_edit_profile_builds_its_keyboard_and_its_sheet_when_they_open() {
+            openSettings()
+            enterPane("paneMyProfile")
+            goToRow("rowEditMe")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("rowEditLook") !== null && find("rowEditLook").activeFocus, 2000, "Edit profile opens")
+            for (const name of ["editProfileEntry", "editProfileLook"])
+                compare(find(name), null, name + " is not built with the page")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("editProfileLook") !== null && find("editProfileLook").shown, 2000, "the sheet opens")
+            compare(find("editProfileEntry"), null, "the keyboard is still not built")
+            backOut("editProfileLook")
+            tryVerify(() => find("rowEditLook").activeFocus, 2000, "focus returns to the row")
+            goToRow("rowEditName")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("editProfileEntry") !== null && find("editProfileEntry").shown, 2000, "the keyboard opens")
+            tryVerify(() => find("editProfileEntry").activeFocus, 2000, "with the focus")
+            backOut("editProfileEntry")
+            tryVerify(() => find("rowEditName").activeFocus, 2000, "focus returns to the row")
         }
 
         function test_display_pickers_wait_for_their_first_opening() {
@@ -380,21 +395,21 @@ Item {
             openSettings()
             compare(tc.shell.modalShown(), false, "Settings is open, no modal is")
         }
-        // The same with the modals built (their Loaders hold an item, hidden since the keyboard closed):
+        // The same with the modals built (their Loaders hold an item, hidden since the pad closed):
         // that is no modal either, so the focus safety net still acts when a pane's focus falls out.
         function test_the_focus_net_works_with_a_settings_pane_loaded() {
             openSettings()
             enterPane("paneMyProfile")
-            goToRow("rowRenameMe")
+            goToRow("rowChangePin")
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("myProfileRenameEntry") !== null && find("myProfileRenameEntry").shown, 2000, "the keyboard opens")
-            backOut("myProfileRenameEntry")
-            tryVerify(() => find("rowRenameMe").activeFocus, 2000, "focus returns to the row")
+            tryVerify(() => find("myProfilePinPad") !== null && find("myProfilePinPad").shown, 2000, "the PIN pad opens")
+            backOut("myProfilePinPad")
+            tryVerify(() => find("rowChangePin").activeFocus, 2000, "focus returns to the row")
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("categoryList").activeFocus, 2000)
-            const entry = find("myProfileRenameEntry")
-            verify(entry !== null, "the keyboard is built")
-            tryVerify(() => !entry.visible, 2000, "and hidden once it has faded out; its Loader still shows")
+            const pad = find("myProfilePinPad")
+            verify(pad !== null, "the pad is built")
+            tryVerify(() => !pad.visible, 2000, "and hidden once it has faded out; its Loader still shows")
             compare(tc.shell.modalShown(), false, "a built, closed modal is no modal")
             tc.shell.openPage("power")                   // a page over Settings
             tryCompare(tc.shell, "currentPage", "power")

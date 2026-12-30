@@ -156,7 +156,7 @@ Page {
         focus: true
         // The chart is read with Left and Right (a bar at a time); every other row gives its own hints by kind.
         hints: chartRow.activeFocus ? [{ actions: ["left", "right"], text: qsTr("Browse") }, { action: "back", text: qsTr("Back") }]
-               : focusedRow ? (focusedRow as SettingControl).hints : [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Back") }]
+               : ownHints
         onExitRequested: page.backRequested()
 
         // Shown instead of the data.

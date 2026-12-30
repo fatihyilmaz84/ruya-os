@@ -444,11 +444,24 @@ Item {
         }
         function openForFocus(key, extra, bad) {
             const chess = "org.example.Chess"
-            const params = { appDetail: { appId: chess }, activityGame: { appId: chess } }
+            const params = { appDetail: { appId: chess }, activityGame: { appId: chess },
+                             managedProfile: { id: "p2" }, editProfile: { id: "p2" } }
             if (bad)
                 Usage.mockFailNextRefresh("failed")
             tc.shell.openPage(key, Object.assign({}, params[key] ?? {}, extra))
             tryCompare(tc.shell, "currentPage", key)
+        }
+        // From Home, and over the app page.
+        function visitPage(key, bad) {
+            openForFocus(key, {}, bad)
+            settleAndCheck(key + " from Home", bad)
+            backTo("", key)
+            openForFocus("appDetail", {}, bad)
+            settleAndCheck("appDetail", bad)
+            openForFocus(key, {}, bad)
+            settleAndCheck(key + " over the app page", bad)
+            backTo("appDetail", key + " over the app page")
+            backTo("", "appDetail")
         }
         function backTo(key, what) {
             for (let i = 0; i < 2 && tc.shell.currentPage !== key; ++i)
@@ -469,21 +482,16 @@ Item {
             // Short but real fades (30 ms instead of 300): about 90 page changes would wait ~35 s for
             // them, and the covered page must still hide itself in a fade for this to test the race.
             Theme.motionFactor = 0.03
-            for (const key of Object.keys(tc.shell.builtinPages)) {
-                openForFocus(key, {}, data.bad)
-                settleAndCheck(key + " from Home", data.bad)
-                backTo("", key)
-                openForFocus("appDetail", {}, data.bad)
-                settleAndCheck("appDetail", data.bad)
-                openForFocus(key, {}, data.bad)
-                settleAndCheck(key + " over the app page", data.bad)
-                backTo("appDetail", key + " over the app page")
-                backTo("", "appDetail")
-            }
+            // A person's page is an admin's alone: it closes at once for Ada, and is visited as Player One below.
+            const adminPages = ["managedProfile"]
+            for (const key of Object.keys(tc.shell.builtinPages).filter(k => !adminPages.includes(k)))
+                visitPage(key, data.bad)
             // Player One is an admin: his list also has Manage profiles ("profiles"), which Ada's has not.
             Profiles.switchTo("p1", "1234")
             tryCompare(Profiles, "activeProfile", "p1")
             tryVerify(() => find("homePlay").activeFocus, 2000, "Play takes focus after the switch")
+            for (const key of adminPages)
+                visitPage(key, data.bad)
             for (const category of ["myprofile", "profiles", "network", "bluetooth", "controllers", "display", "audio", "storage",
                                     "accessibility", "power", "system", "about"]) {
                 openForFocus("settings", { category: category }, data.bad)

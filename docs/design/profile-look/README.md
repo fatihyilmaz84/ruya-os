@@ -1,7 +1,7 @@
 # Your profile
 
-Boards for RUY-2353: how a person makes their profile their own. **Approved by the owner on 2026-12-27; nothing here is
-built yet.** The numbers, focus rules and copy are in `04-design-system.md` 5.19, the behaviour in `02-shell.md` 1.13.
+Boards for RUY-2353: how a person makes their profile their own. **Approved by the owner on 2026-12-27.** The
+numbers, focus rules, copy and what is built are in `04-design-system.md` 5.19, the behaviour in `02-shell.md` 1.13.
 
 `Main.dc.html` draws every state (props `state`, `lang`, `theme`, `ui`). Each other board is one state: `-tr` is Turkish,
 `-720` a 1280 x 720 screen, `-150` and `-200` the UI size, `-daylight` the light theme. **The avatars are placeholders**

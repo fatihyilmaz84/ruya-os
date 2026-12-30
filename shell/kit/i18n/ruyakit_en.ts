@@ -597,7 +597,7 @@
 <context>
     <name>TextEntry</name>
     <message>
-        <location filename="../qml/TextEntry.qml" line="+69"/>
+        <location filename="../qml/TextEntry.qml" line="+71"/>
         <location line="+3"/>
         <source>Delete</source>
         <translation>Delete</translation>
@@ -614,7 +614,7 @@
         <translation>Type</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>Press Back to delete, Back on an empty field to cancel</source>
         <translation>Press Back to delete, Back on an empty field to cancel</translation>
     </message>
@@ -624,14 +624,14 @@
         <translation>Press Back to cancel</translation>
     </message>
     <message>
-        <location line="+92"/>
+        <location line="+94"/>
         <source>Space</source>
         <translation>Space</translation>
     </message>
     <message>
-        <location line="-97"/>
+        <location line="-100"/>
         <location line="+3"/>
-        <location line="+95"/>
+        <location line="+98"/>
         <source>Done</source>
         <translation>Done</translation>
     </message>

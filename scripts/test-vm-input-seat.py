@@ -79,6 +79,8 @@ def judged(text, kind="xbox"):
 check("a right answer passes", judged(GOOD) == [], judged(GOOD))
 dualsense = GOOD.replace("045e:028e", "054c:0ce6") + "".join(f"  node /dev/input/event{n} seat={n % 2 + 1}\n" for n in range(20, 24))
 check("a right answer with DualSense passes", judged(dualsense, "match") == [], judged(dualsense, "match"))
+pro = GOOD.replace("045e:028e", "057e:2009") + "".join(f"  node /dev/input/event{n} seat={n % 2 + 1}\n" for n in range(20, 22))
+check("a right answer with Switch Pro passes", judged(pro, "switch") == [], judged(pro, "switch"))
 both = GOOD.replace("buttons=[0]", "buttons=[0, 1]")
 for name, text, kind, want in (
     ("the sandbox did not start", "error: runtime not installed", "xbox", "it said: 'error: runtime not installed'"),
@@ -91,6 +93,8 @@ for name, text, kind, want in (
     ("nobody is heard", GOOD.replace("buttons=[0]", "buttons=[]"), "xbox", "the buttons heard"),
     ("a node without a seat", GOOD.replace("node /dev/input/event9 seat=2", "node /dev/input/event9 seat=0"), "xbox", "the nodes that the game can open"),
     ("a motion node too few", dualsense.replace("  node /dev/input/event20 seat=1\n", ""), "match", "want 3 of each"),
+    ("SDL has a pad twice, once without a mapping", pro.replace("joysticks=2", "joysticks=3"), "switch", "more or fewer than the two pads"),
+    ("SDL has a Switch Pro twice, both as pads", pro.replace("joysticks=2 gamepads=2", "joysticks=4 gamepads=4"), "switch", "more or fewer"),
 ):
     got = judged(text, kind)
     check(f"{name}: FAIL", got and want in got[0], got)
@@ -179,7 +183,7 @@ class Probe:
     VM_CHECK_APP, VM_CHECK_ITEM, EV_KEY, BTN_SOUTH, BTN_EAST = "test.App", "flatpak:test.App", 1, 0x130, 0x131
 
     def __init__(self, broken=""):
-        self.broken, self.routes, self.open, self.pressed = broken, [], [], set()
+        self.broken, self.routes, self.open, self.pressed, self.families = broken, [], [], set(), []
 
     def Bus(self):
         self.open.append("bus")
@@ -195,7 +199,8 @@ class Probe:
         self.open.append(name)
         return types.SimpleNamespace(emit=lambda _kind, code, down: self.pressed.add((name[-1], code, down)), close=lambda: self.open.remove(name))
 
-    def uhid_stand_in(self, phys, mac, name):
+    def uhid_stand_in(self, phys, mac, name, family):
+        self.families.append(family)
         self.open.append(name)
         return types.SimpleNamespace(close=lambda: self.open.remove(name), pad=types.SimpleNamespace(
             set_button=lambda button, down: self.pressed.add((name[-1], button, down))))
@@ -211,7 +216,8 @@ class Probe:
 
 
 args = types.SimpleNamespace(profile="p1", other="p2")
-for kind, buttons in (("xbox", (0x130, 0x131)), ("match", ("south", "east"))):
+for kind, buttons, families, word in (("xbox", (0x130, 0x131), [], "xbox"), ("match", ("south", "east"), ["dualsense"] * 2, "match"),
+                                      ("switch", ("south", "east"), ["switchpro"] * 2, "match")):
     probe, wrong, ran = Probe(), [], []
 
     def step(_bus, pads, names, probe=probe, ran=ran):
@@ -224,7 +230,8 @@ for kind, buttons in (("xbox", (0x130, 0x131)), ("match", ("south", "east"))):
         ran.append(probe.pressed == want)
     seat.played(probe, args, kind, lambda cond, _g, bad: cond or wrong.append(bad), step)
     check(f"{kind}: each player presses the own button, down and up, while the step runs", ran == [True] and not wrong, (ran, wrong, probe.pressed))
-    check(f"{kind}: the game asks for these pads", probe.routes[1] == ["app", f"vm-check-seat-{kind}", "test.App", "flatpak:test.App", "p1", kind], probe.routes)
+    check(f"{kind}: the game asks for these pads", probe.routes[1] == ["app", f"vm-check-seat-{kind}", "test.App", "flatpak:test.App", "p1", word], probe.routes)
+    check(f"{kind}: the stand-ins of its family", probe.families == families, probe.families)
     check(f"{kind}: the route and the pads are put back", probe.routes[-1][0] == "shell" and len(probe.routes) == 3 and not probe.open, (probe.routes, probe.open))
 for broken, want in (("join", "not seated"), ("app", "not ready"), ("ready", "not ready")):
     probe, wrong = Probe(broken), []

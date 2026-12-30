@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: caps check close confirm coop fallback forget guide hold join match nodes owner players profiles restart seat seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
+# modes: caps check close confirm coop cost fallback forget guide hold join match nodes owner players profiles restart seat seathold security shell shutdown shutdown-verify signals start startpad twopads uinput useractive
 # signs-out: fallback shell
 # Checks Ruya Input (ruya-inputd, org.ruyaos.Input1, RUY-3 / T-367) inside a running VM, as root:
 # the service runs as ruya-input, a uinput "physical" pad gets a virtual Xbox 360-style pad for
@@ -9,9 +9,9 @@
 # is back within 0.5 s. The restart step (RUY-597) runs three kills and passes when the MEDIAN is at most
 # 500 ms and the worst at most 1000 ms: the first run after heavy checks is slow (644 ms once; a lone re-run
 # gave 190-426 ms), and the 1000 ms ceiling still catches a real regression. Copy and run (boot with plain smoke-test.ps1 -Keep):
-#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_uhid_pad.py scripts/vm_input_motion.py root@127.0.0.1:/root/
+#   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-input-check.sh scripts/vm-input-probe.py scripts/vm_dbus.py scripts/vm_uinput_trust.py scripts/vm_uhid_pad.py scripts/vm_input_motion.py scripts/vm_input_matched.py root@127.0.0.1:/root/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh root@127.0.0.1:/root/lib/   (join)
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|match|start|useractive|signals|players|seathold|coop|join|seat]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-input-check.sh [check|restart|security|caps|profiles|forget|shell|close|shutdown|shutdown-verify|fallback|confirm|hold|twopads|startpad|guide|owner|nodes|uinput|match|cost|start|useractive|signals|players|seathold|coop|join|seat]
 # The probe's stand-in pads are root's uinput devices, which root vouches for (vm_uinput_trust.py next to the probe,
 # RUY-1063): a uinput device nobody vouched for is foreign and ruya-inputd never reads it.
 # `startpad` (RUY-837) with the shell stopped like `twopads`: a uinput pad signs the profile in; the profile user opens no
@@ -113,7 +113,20 @@
 # that goes in the game leaves no thread or descriptor of ruya-inputd behind; a game with Xbox pads has an Xbox pad only and
 # no sensor node is opened; pads prepared as matched are ready within 1 s and the game's route keeps them. At its end it
 # waits until the shell that it starts again has shown itself, and so has sent its route.
-# RUY-2305 extends it with the service's own pads. Run it alone.
+# Before that wait (RUY-2305, vm_input_matched.py): the pads ruya-inputd makes, a DualSense for a stand-in DualSense
+# and a Switch Pro for a stand-in Switch Pro. Their nodes and names; the pad, motion and touchpad nodes are
+# ruya-input's with the player's entry, every other node (hidraw among them) with none; the player's user cannot open
+# hidraw, another profile's user no node, for reading or writing; ruya-inputd holds none open and does not list the
+# pad; a rumble on the virtual pad reaches the stand-in; what the player does while the game is held is not in the
+# descriptors the game kept; South and East come by their place; the descriptors end (ENODEV) when the pad goes and
+# when ruya-inputd is killed, and it makes the pad again after that. Player lights: the service does not carry them,
+# said as a NOTE (RUY-2540); without hid_nintendo the Switch Pro is SKIPPED. Run it alone.
+# `cost` (RUY-2305, 06 section 5.5) with the shell stopped: over 60 s with a held game and 0, 1 and 4 Switch Pros it
+# prints the CPU time (utime + stime) and the voluntary context switches of ruya-inputd. It FAILs above generous limits
+# (vm_input_matched.py says why they are what they are), or when the pads it counts are not there, before or after the 60 s. Interrupted (INT, TERM, HUP) it still removes the two
+# profiles and its directory, as `players` does. A signal to the script alone is handled when the probe ends. It makes two more
+# profiles for players 3 and 4 and removes them; without hid_nintendo it exits 2, SKIPPED. Needs vm-input-probe.py,
+# vm_dbus.py, vm_uhid_pad.py, vm_input_motion.py and vm_input_matched.py. About 4 minutes; run it alone.
 # `seat` (RUY-2299) with the shell stopped like `players`: a game's program reads which player holds each pad with the
 # SDK's ruya_input_seat. Two stand-in pads are player 1 and 2, first in a game that gets Xbox pads, then two DualSense in
 # one that gets matched pads; pad-sdl-probe.py runs in a Flatpak sandbox as the profile's user, on SDL 3 and SDL 2, and the
@@ -187,12 +200,13 @@ ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 # The probe in a directory the profile users can read, with the modules it imports: its D-Bus client
 # (vm_dbus.py, RUY-157), the vouching its stand-in devices need (vm_uinput_trust.py, RUY-1063), the
-# uhid stand-ins (vm_uhid_pad.py, RUY-2301) and the steps `motion` (vm_input_motion.py, RUY-2332) and `seat`
+# uhid stand-ins (vm_uhid_pad.py, RUY-2301) and the steps `motion` (vm_input_motion.py, RUY-2332), `matched` and `cost`
+# (vm_input_matched.py, RUY-2305) and `seat`
 # (vm_input_seat.py and what it runs in the sandbox, RUY-2299).
 install_probe() {
     chmod 0755 "$1"
     install -m 0644 "$probe" "$1/vm-input-probe.py"
-    for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py vm_input_motion.py vm_input_seat.py pad-sdl-probe.py libruya.so; do
+    for m in vm_dbus.py vm_uinput_trust.py vm_uhid_pad.py vm_input_motion.py vm_input_matched.py vm_input_seat.py pad-sdl-probe.py libruya.so; do
         [ -f "$here/$m" ] && install -m 0644 "$here/$m" "$1/$m"
     done
     [ -f "$here/two-players" ] && install -m 0755 "$here/two-players" "$1/two-players"
@@ -1034,6 +1048,37 @@ fresh_activity_gate() {
     ok "ruya-inputd restarted: the 30 s activity gate starts empty"
 }
 
+# What a check made and has to take away again, however it ends: profiles of its own and the probe's directory.
+# Interrupted it takes them away too; the exit that follows runs stopped_shell_probe's trap, which starts the screen.
+made_profiles=()
+made_dir=""
+make_profile() {   # <name> <PIN of the admin $me>: appends its id to made_profiles
+    local out
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" "$2" 2 name s "$1" role s standard "")"
+    case "$out" in
+    'ssuu "ok" '*) made_profiles+=("$(echo "$out" | cut -d'"' -f4)") ;;
+    *) bad "CreateProfile $1: $out"; return 1 ;;
+    esac
+    ok "CreateProfile made ${made_profiles[-1]} ($1)"
+}
+take_away() {
+    local p out
+    for p in "${made_profiles[@]}"; do
+        out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$me" 1234 "$p")"
+        case "$out" in 'suu "ok"'*) ok "DeleteProfile $p: the check's profile is removed" ;; *) bad "DeleteProfile $p: $out" ;; esac
+    done
+    made_profiles=()
+    if [ -n "$made_dir" ]; then rm -rf "$made_dir"; fi
+    made_dir=""
+}
+interrupted() {
+    trap '' INT TERM HUP
+    bad "interrupted"
+    take_away
+    exit 1
+}
+take_away_when_interrupted() { trap interrupted INT TERM HUP; }
+
 # The probe command $1 with the compositor (and the shell) stopped, so no Accept or arrow reaches Home.
 stopped_shell_probe() {
     local what="$1"
@@ -1255,18 +1300,15 @@ players)
     two_profiles
     [ -n "$me" ] && ok "profile $me signs in" || { bad "need a profile"; exit 1; }
     echo "--- the players' seats (RUY-121): a second profile for player 2"
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Player" role s standard "")"
-    player2=""; case "$out" in 'ssuu "ok" '*) player2="$(echo "$out" | cut -d'"' -f4)" ;; esac
-    [ -n "$player2" ] && ok "CreateProfile made $player2 (Check Player)" || { bad "CreateProfile Check Player: $out"; echo "SOME CHECKS FAILED"; exit 1; }
-    dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    install_probe "$dir"
-    probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe players --user "ruya-$me" --other "$player2"
+    take_away_when_interrupted
+    make_profile "Check Player" 1234 || { echo "SOME CHECKS FAILED"; exit 1; }
+    made_dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
+    install_probe "$made_dir"
+    probe_cwd="$made_dir" probe_py="$made_dir/vm-input-probe.py" stopped_shell_probe players --user "ruya-$me" --other "${made_profiles[0]}"
     # RUY-124: the owners file the probe's restart read back is private to ruya-input.
     st="$(stat -c '%a %U' /var/lib/ruya-input/owners.json 2>&1)"
     [ "$st" = "600 ruya-input" ] && ok "owners.json is 0600 ruya-input" || bad "owners.json: $st (want 600 ruya-input)"
-    rm -rf "$dir"
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$me" 1234 "$player2")"
-    case "$out" in 'suu "ok"'*) ok "DeleteProfile $player2: the check's profile is removed" ;; *) bad "DeleteProfile $player2: $out" ;; esac
+    take_away
     ;;
 seathold|coop)
     # RUY-627: the seat hold under RUYA_SEAT_HOLD_SECS=5, with a profile made for player 2 (removed at the end);
@@ -1348,7 +1390,7 @@ owner)
 match)
     two_profiles
     [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me and $other" || { bad "need two profiles"; exit 1; }
-    for f in vm-input-probe.py vm_uhid_pad.py vm_input_motion.py; do
+    for f in vm-input-probe.py vm_uhid_pad.py vm_input_motion.py vm_input_matched.py; do
         [ -f "$here/$f" ] || { bad "$f is missing: copy it next to this script"; exit 1; }
     done
     systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
@@ -1360,9 +1402,29 @@ match)
     suid="$(id -u ruya-shell)"
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe motion
+    echo "--- the pads ruya-inputd makes: nodes, who opens them, rumble, hold, destroy and restart (RUY-2305)"
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe matched --user "ruya-$me" --other "ruya-$other"
     rm -rf "$dir"
     # The shell sends its route before its first frame: a check that comes next must not have its own route taken away.
     wait_shell_log '^ruya-shell: ready$' 60 && ok "the shell is back and has sent its route" || bad "the shell did not say 'ruya-shell: ready' within 60 s"
+    ;;
+cost)
+    [ -d "${SYS_MODULE:-/sys/module}/hid_nintendo" ] || { echo "SKIPPED: no hid_nintendo in this kernel: there is no Switch Pro to measure"; exit 2; }
+    two_profiles
+    [ -n "$me" ] && [ -n "$other" ] && ok "profiles: $me and $other" || { bad "need two profiles"; exit 1; }
+    for f in vm-input-probe.py vm_uhid_pad.py vm_input_motion.py vm_input_matched.py; do
+        [ -f "$here/$f" ] || { bad "$f is missing: copy it next to this script"; exit 1; }
+    done
+    systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
+    echo "--- what a held game costs ruya-inputd with 0, 1 and 4 Switch Pros (RUY-2305): players 3 and 4"
+    take_away_when_interrupted
+    if make_profile "Check Cost 3" 1234 && make_profile "Check Cost 4" 1234; then
+        made_dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
+        install_probe "$made_dir"
+        probe_cwd="$made_dir" probe_py="$made_dir/vm-input-probe.py" stopped_shell_probe cost --others "$other,${made_profiles[0]},${made_profiles[1]}"
+    fi
+    take_away
     ;;
 seat)
     for f in libruya.so two-players; do

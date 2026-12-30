@@ -140,9 +140,11 @@ Item {
             const top = pane.scrollY, bottom = top + pane.viewport.height
             return pane.laidOutRows().filter(r => !pane.isLabel(r) && r.y >= top - 0.5 && r.y + r.height <= bottom + 0.5).length
         }
+        // A note is never on top without its row (04 §5.20): About's last row then stands alone under its long notes, and
+        // at 200 % Privacy's note is a stop of its own that fills the pane.
         function test_settings_keeps_its_room_data() {
-            return [{ tag: "150", scale: 150, categories: 4, rows: 3, fewer: { storage: 2, about: 2 } },
-                    { tag: "200", scale: 200, categories: 2, rows: 2, fewer: { display: 1, home: 1, about: 1 } }]
+            return [{ tag: "150", scale: 150, categories: 4, rows: 3, fewer: { storage: 2, about: 1 } },
+                    { tag: "200", scale: 200, categories: 2, rows: 2, fewer: { display: 1, home: 1, about: 1, privacy: 1 } }]
         }
         function test_settings_keeps_its_room(data) {
             size({ lang: "en", scale: data.scale, edge: overscan })

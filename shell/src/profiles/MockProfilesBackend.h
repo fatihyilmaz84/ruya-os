@@ -9,7 +9,7 @@
 
 // In-memory stand-in for ruya-profiles. Mirrors the rules of services/ruya-profiles
 // (service.rs, lockout.rs): PIN format, name and role validation, the admin check for
-// CreateProfile, who may UpdateProfile and with what (its avatars: "robot" and "rocket"), PIN rules for SetPin, and one lockout counter shared by every PIN check
+// CreateProfile, who may UpdateProfile and with what, PIN rules for SetPin, and one lockout counter shared by every PIN check
 // (5 free attempts, then 30 s doubling up to an hour). It is not the security
 // implementation. Seeded profiles: p1 "Player One" (admin, PIN 1234), p2 "Ada" (no PIN),
 // p3 "Sam" (role guest, no PIN). Temporary guests (RUY-125) follow the service too: only while a profile is signed
@@ -52,8 +52,8 @@ public:
     // in any order.
     void setHoldTries(bool hold) { m_holdTries = hold; }
     void answerHeldTry(int tryId);
-    // Tests: the next `times` calls of "createGuest", "removeGuest" or "createProfile" (RUY-1347)
-    // answer `status` and change nothing;
+    // Tests: the next `times` calls of "createGuest", "removeGuest", "createProfile" (RUY-1347) or
+    // "updateProfile" (RUY-2360) answer `status` and change nothing;
     // "listGuests": the next `times` guest lists of a refresh fail (no guestsListed; RUY-468).
     void failGuestCalls(const QString &method, const QString &status, int times);
 

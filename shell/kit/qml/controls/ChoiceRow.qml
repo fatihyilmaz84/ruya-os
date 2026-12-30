@@ -34,16 +34,24 @@ SettingControl {
     accessibleValue: currentLabel
     hintKind: "choice"      // a dimmed row shows Back only (ControlState.resolveHints, ADR-054)
     trailingWidth: trailingLine > 0 ? 0 : valueLabel.implicitWidth + (arrowsShown ? 2 * (circle + Theme.spaceXs * u) : 0)
+    // The widest option, so that the row keeps its form while it is stepped.
+    tailWanted: options.reduce((widest, o) => Math.max(widest, valueFont.height > 0 ? valueFont.advanceWidth(o.label) : 0), 0)
+                + (arrowsShown ? 2 * (circle + Theme.spaceXs * u) + Theme.spaceS * u : Theme.spaceL * u)
     Accessible.role: Accessible.ComboBox
 
     function step(delta) {
-        if (options.length === 0 || dimmed)
+        if (options.length === 0 || dimmed || held)
             return
         const from = currentIndex >= 0 ? currentIndex : 0
         const next = (from + delta + options.length) % options.length
         Sfx.navigate()
         value = options[next].value
         edited(value)
+    }
+
+    FontMetrics {
+        id: valueFont
+        font.pixelSize: Theme.typeBody * row.u
     }
 
     Text {

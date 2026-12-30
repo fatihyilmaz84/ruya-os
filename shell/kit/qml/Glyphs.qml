@@ -93,6 +93,9 @@ QtObject {
     }
 
     // The glyph of an action (06 §11.1) on the family's device, after the Confirm setting.
+    function entryFor(action, position, family, confirmMode) {
+        return action !== "" ? glyphFor(action, family, confirmMode) : glyphForPosition(position, family)
+    }
     function glyphFor(action, family, confirmMode) {
         const set = setOf(family)
         if (set === "keyboard")

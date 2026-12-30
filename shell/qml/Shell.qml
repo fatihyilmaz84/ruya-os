@@ -2337,6 +2337,7 @@ FocusScope {
         systemInfo: systemInfoPage,
         controller: controllerPage,
         managedProfile: managedProfilePage,
+        editProfile: editProfilePage,
         appPermissions: appPermissionsPage,
         playCompatibility: playCompatibilityPage,
         gameOptions: gameOptionsPage,
@@ -3409,6 +3410,7 @@ FocusScope {
     Component { id: systemInfoPage; SystemInfoPage {} }
     Component { id: controllerPage; ControllerPage {} }
     Component { id: managedProfilePage; ManagedProfilePage {} }
+    Component { id: editProfilePage; EditProfilePage {} }
     Component { id: appPermissionsPage; AppPermissionsPage {} }
     Component { id: playCompatibilityPage; CompatibilityPage {} }
     Component { id: gameOptionsPage; GameOptionsPage {} }

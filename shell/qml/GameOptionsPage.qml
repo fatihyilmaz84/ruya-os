@@ -247,13 +247,6 @@ Page {
             text: page.controller.error
             color: Theme.errorText
         }
-        SettingNote {
-            objectName: "romControllerNote"
-            u: page.u
-            visible: page.romApp !== ""
-            text: qsTr("What kind of controller this game sees is set on %1's page.").arg(page.romAppName)
-        }
-
         // The game's own buttons and sticks (RUY-2454).
         SettingRow {
             objectName: "gameControlsRow"
@@ -276,6 +269,12 @@ Page {
                                                   app: page.romApp, appName: page.romAppName, title: page.title,
                                                   runsGames: page.item.runsGames === true }))
             }
+        }
+        SettingNote {
+            objectName: "romControllerNote"
+            u: page.u
+            visible: page.romApp !== ""
+            text: qsTr("What kind of controller this game sees is set on %1's page.").arg(page.romAppName)
         }
     }
 

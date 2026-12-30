@@ -39,6 +39,12 @@ QtObject {
         return known(status, attemptsLeft, retryAfterSecs, name) || qsTr("The profile could not be created. Try again.")
     }
 
+    // An UpdateProfile that changed nothing (04 section 5.19): only a name that is in use has words of its own. `name` is
+    // the name that was asked for.
+    function describeUpdate(status, name) {
+        return (status === "name-taken" ? known(status, 0, 0, name) : "") || qsTr("Could not save the change. Try again.")
+    }
+
     // The details line under such a message: the status itself, for a support question; "" for a
     // status that has its own sentence.
     function detail(status) {

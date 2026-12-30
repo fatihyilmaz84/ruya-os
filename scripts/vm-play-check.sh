@@ -960,16 +960,23 @@ wait_play_log() {
     return 1
 }
 
+# play_service start|restart: the service as a check wants it. systemd refuses a sixth start within ten seconds, and a
+# check may restart it that often on purpose (RUY-2502): its count of starts is cleared first.
+play_service() {
+    systemctl reset-failed ruya-play.service 2>/dev/null
+    systemctl "$1" ruya-play.service
+}
+
 # ADR-038 (RUY-900): an app recorded with an older metadata generation is committed again at the
 # next start, once. The service is stopped while installed.json is edited (it keeps the file in
 # memory), and the second start must plan nothing for the app.
 recommit_check() { # <id>
-    local id="$1" before t n
+    local id="$1" before t
     before="$(flatpak info --system --show-commit "play.$id" 2>/dev/null)"
     systemctl stop ruya-play.service
     generation "$state/state/installed.json" "$id" 0 >/dev/null
     t="$(date '+%Y-%m-%d %H:%M:%S')"
-    systemctl start ruya-play.service || { bad "ruya-play.service did not start for the recommit"; return; }
+    play_service start || { bad "ruya-play.service did not start for the recommit"; return; }
     wait_play_log "$t" "^ruya-play: recommitted play.$id\$" 120
     journalctl -u ruya-play.service --since "$t" -o cat | grep -qx "ruya-play: recommitted play.$id" \
         && ok "play.$id of generation 0 is committed again at start" \
@@ -982,12 +989,9 @@ recommit_check() { # <id>
     flatpak info --system --show-metadata "play.$id" 2>/dev/null | grep -qx '\[Extension org.ruyaos.Play.Runner\]' \
         && ok "the new metadata declares the runners' point" || bad "the new metadata has no org.ruyaos.Play.Runner point"
     t="$(date '+%Y-%m-%d %H:%M:%S')"
-    systemctl restart ruya-play.service
-    n=0
-    while [ "$n" -lt 30 ]; do
-        journalctl -u ruya-play.service --since "$t" -o cat | grep -q '^ruya-play: serving' && break
-        sleep 1; n=$((n + 1))
-    done
+    play_service restart || { bad "ruya-play.service did not start again after the recommit"; return; }
+    wait_play_log "$t" "^ruya-play: serving" 30 \
+        || { bad "ruya-play.service did not serve again within 30 s: nothing says what it plans"; return; }
     journalctl -u ruya-play.service --since "$t" -o cat | grep -q "Recommit { id: \"$id\" }" \
         && bad "play.$id is planned for a recommit again on an unchanged generation" \
         || ok "a second start plans no recommit for play.$id"
@@ -1614,7 +1618,7 @@ leftover_checks() {
         || { bad "no refs could be planted in $repo"; return; }
     [ -n "$(refs_of "$gone")" ] && ok "refs of an app that is not installed are planted" || bad "the planted refs are not listed"
     t="$(date '+%Y-%m-%d %H:%M:%S')"
-    systemctl restart ruya-play.service || { bad "ruya-play.service did not restart"; return; }
+    play_service restart || { bad "ruya-play.service did not restart"; return; }
     # Logged once the clean-up is over, its prune included.
     wait_play_log "$t" "^ruya-play: dropped ruyaos/previous/play\.$gone:" 180
     [ -z "$(refs_of "$gone")" ] && ok "the start dropped the refs of the app that is not installed" || bad "refs after the restart: '$(refs_of "$gone")'"
@@ -2496,7 +2500,7 @@ recommit_while_running() {
     generation "$state/state/installed.json" "$appid" 0 >/dev/null
     before="$(deployed_commit "$appid") $(installed_entry "$appid")"
     t="$(date '+%Y-%m-%d %H:%M:%S')"
-    systemctl start ruya-play.service || { bad "ruya-play.service did not start while the game runs"; return; }
+    play_service start || { bad "ruya-play.service did not start while the game runs"; return; }
     wait_play_log "$t" "^ruya-play: play.$appid not recommitted: it is running" 120 \
         && ok "the start-up re-commit of the running play.$appid is skipped, with the reason logged" \
         || bad "no 'not recommitted: it is running' line for play.$appid: $(journalctl -u ruya-play.service --since "$t" -o cat | grep "play.$appid" | tail -3)"
@@ -2540,7 +2544,7 @@ running_checks() {
     stop_wait "$app" 1 "Stop ends the game" || return
     # The next start finds it stopped: the re-commit that was skipped goes through.
     t="$(date '+%Y-%m-%d %H:%M:%S')"
-    systemctl restart ruya-play.service
+    play_service restart
     wait_play_log "$t" "^ruya-play: recommitted play.$appid\$" 120 \
         && ok "after the game stopped, the next start commits play.$appid again" \
         || bad "play.$appid was not committed again after the game stopped: $(journalctl -u ruya-play.service --since "$t" -o cat | grep "play.$appid" | tail -3)"

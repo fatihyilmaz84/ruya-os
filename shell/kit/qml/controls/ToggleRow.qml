@@ -20,6 +20,7 @@ SettingControl {
     Accessible.role: Accessible.CheckBox
     Accessible.checkable: true
     Accessible.checked: checked
+    tailWanted: trackInset + trackWidth
 
     hintKind: "toggle"
     trailingWidth: trailingLine > 0 ? 0 : (trackShown ? track.width + Theme.spaceS * u : 0) + trackInset - Theme.spaceL * u       // a long label (an app's name) ends before the switch
@@ -54,6 +55,8 @@ SettingControl {
     }
 
     function toggle() {
+        if (held)
+            return
         checked = !checked
         Sfx.toggled(checked)          // the cue says which way the switch went
         toggled(checked)

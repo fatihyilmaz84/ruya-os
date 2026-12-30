@@ -184,8 +184,6 @@ RomPage {
         SettingNote {
             objectName: "noDriveNote"
             u: page.u
-            leftPadding: Theme.spaceL * page.u
-            rightPadding: Theme.spaceL * page.u
             visible: addRow.visible && page.settings.locations.length === 1 && !page.settings.notAdmin
             text: qsTr("Games can also live on a USB drive. Plug one in to use it.")
         }

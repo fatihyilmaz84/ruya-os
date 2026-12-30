@@ -63,6 +63,10 @@ Item {
 
         function start(scenario) {
             Library.resetMockForTests(scenario ?? "playwith")
+            // The Library's ROM is in the collection (ManageList). Else the shell's sweep of removed games takes it for
+            // gone and forgets the controls a test gave it, whenever its turn comes (on a loaded PC: after given()).
+            GameData.mockReset()
+            GameData.mockSetEntries({ [rom.slice("rom:".length)]: 10 })
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host)
@@ -243,7 +247,9 @@ Item {
             const view = find("gameOptionsBody").viewport
             const inView = item => item.mapToItem(view, 0, 0).y >= -0.5
                                    && item.mapToItem(view, 0, item.height).y <= view.height + 0.5
-            tryVerify(() => inView(note) && inView(row()), 2000, "the line and the row are whole in the pane")
+            tryVerify(() => inView(row()), 2000, "the row is whole in the pane")
+            tryVerify(() => inView(note), 2000, "the line under it is whole in the pane")
+            verify(note.mapToItem(view, 0, 0).y >= row().mapToItem(view, 0, row().height).y - 0.5, "under the row")
             verify(note.width <= view.width + 0.5 && note.implicitWidth > 0)
         }
 
@@ -270,7 +276,7 @@ Item {
             Input.mockClearProfileCalls()
             openControls()
             compare(methods().sort(), ["GetEffectiveProfile", "ListProfiles"], "a game without controls")
-            compare(find("page_controls").title, "Buttons and sticks")
+            compare(find("page_controls").title, "Turbo Racer · Buttons and sticks")
             compare(find("controlsGamesOnly").text, "Changes here count for Turbo Racer only. Menus keep their buttons.")
             compare(find("controlsBody").focusableRows().map(r => r.objectName),
                     ["rowAppliesTo", "rowLayout", "rowRemap", "rowLeftStick", "rowRightStick"], "no Export, Import or Reset")
@@ -290,7 +296,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "controlsStick")
             tryVerify(() => find("rowInner") && find("rowInner").activeFocus, 2000)
-            compare(find("page_controlsStick").title, "Left stick · Turbo Racer")
+            compare(find("page_controlsStick").title, "Turbo Racer · Left stick")
             settled()
             compare(methods().filter(m => m === "GetEffectiveProfile").length, 1, "what lies below is asked once")
             keyClick(Qt.Key_Right)
@@ -363,7 +369,7 @@ Item {
             tryCompare(tc.shell, "currentPage", "controlsStick")
             const page = find("page_controlsStick")
             const heading = findChild(page, "pageTitle")
-            tryCompare(heading, "text", data.stick + " · Turbo Racer")
+            tryCompare(heading, "text", "Turbo Racer · " + data.stick)
             verify(heading.width <= page.width - 2 * page.marginX, "in the safe area")
         }
 
