@@ -1,0 +1,53 @@
+# What goes into the app runtime org.ruyaos.BasePlatform (ADR-015 A5): `<path> <reason>`, one line each.
+#
+#   <path>   in the image; may be a pattern; ends with / for a whole folder (else folders are passed over).
+#            `files:<path>` is a file this repository carries (files/, its README), which no package of the image has.
+# The build adds every library these files link to: never list one here for that. What is listed is what linking does
+# not show: plugins, QML modules, programs, data, and libraries opened at run time. ADR-015 A5.6 says what apps are
+# promised; a module enters when a first-party app needs it (A5.7).
+
+# --- Qt
+/usr/lib64/qt6/plugins/platforms/libqwayland.so Qt's window system in the sandbox: the console's compositor speaks Wayland
+/usr/lib64/qt6/plugins/platforms/libqoffscreen.so an app's own tests run in the sandbox without a screen
+/usr/lib64/qt6/plugins/wayland-shell-integration/libxdg-shell.so opened by the Wayland platform for a window
+/usr/lib64/qt6/plugins/wayland-graphics-integration-client/libqt-plugin-wayland-egl.so opened by the Wayland platform for OpenGL
+/usr/lib64/qt6/plugins/imageformats/libqjpeg.so promised: JPEG (PNG is in Qt Gui)
+/usr/lib64/qt6/plugins/imageformats/libqwebp.so promised: WebP
+/usr/lib64/qt6/qml/QML/ the language's own module, which QtQml imports
+/usr/lib64/qt6/qml/QtQml/ promised: Qml, with Models and WorkerScript, which QtQuick imports
+/usr/lib64/qt6/qml/QtQuick/* promised: Quick (the module itself, without the folders of Controls, Dialogs and the rest)
+/usr/lib64/qt6/qml/QtQuick/Window/ promised: Window
+/usr/lib64/qt6/qml/QtQuick/Effects/ promised: Effects
+/usr/lib64/qt6/qml/QtQuick/Shapes/ promised: Shapes
+
+# --- OpenGL and EGL
+/usr/lib64/libEGL_mesa.so.0 the driver for AMD, Intel and llvmpipe, opened by libglvnd
+/usr/lib64/gbm/dri_gbm.so Mesa's back end of libgbm, opened by it
+/usr/share/glvnd/egl_vendor.d/50_mesa.json tells libglvnd about Mesa
+/usr/share/drirc.d/00-mesa-defaults.conf Mesa's settings per app, read when a context is made
+/usr/share/drirc.d/00-radeonsi-defaults.conf the same, for AMD
+/usr/share/drirc.d/00-r600-defaults.conf the same, for older AMD
+/usr/share/drirc.d/00-r300-defaults.conf the same, for the oldest AMD
+/usr/share/drirc.d/00-iris-defaults.conf the same, for Intel
+/usr/share/drirc.d/00-crocus-defaults.conf the same, for older Intel
+/usr/share/drirc.d/00-virtio_gpu-defaults.conf the same, for a VM
+/usr/share/libdrm/ the names of AMD's chips, read by libdrm_amdgpu
+
+# --- what NVIDIA's driver links to (Flathub's extension brings the driver, not these)
+/usr/lib64/libpthread.so.0 an empty library since glibc has threads itself; older programs still ask for it
+/usr/lib64/libdl.so.2 the same, for opening libraries
+/usr/lib64/librt.so.1 the same, for timers
+/usr/lib64/libwayland-server.so.0 of its Wayland library
+
+# --- sound, text and input
+/usr/lib64/libpulse.so.0 promised: libpulse
+/etc/fonts/ promised: fontconfig, with the rules for the console's fonts (their files come through /run/host/fonts)
+files:/etc/fonts/conf.d/*.conf where fonts and their caches are inside a sandbox
+/usr/share/X11/xkb/ promised: keyboard maps
+
+# --- the sandbox itself
+/usr/bin/ldconfig Flatpak runs it at every start, for the libraries of the app and its extensions
+/usr/sbin where Flatpak and scripts may look for ldconfig
+files:/etc/ld.so.conf the library folders of the app and of its extensions (Flatpak runs ldconfig in a sandbox that has only this file, no ld.so.conf.d)
+/usr/share/zoneinfo/ promised: time zones
+/usr/lib/locale/C.utf8/ promised: C.UTF-8

@@ -277,13 +277,14 @@ two folders of one major (counted by the `runner.json` family and version). Toda
 ADR-048 A15.6 and ADR-015 A1.2/A2 (RUY-1643): the image's own read-only Flatpak installation `ruyaos`, at
 `/usr/lib/ruyaos/flatpak` (`/usr/share/ruyaos/flatpak/ruyaos.conf`, linked to `/etc/flatpak/installations.d/ruyaos.conf` by tmpfiles at every boot), with no remote: it updates with the OS only.
 How it is built and checked: [`01-platform.md`](specs/01-platform.md) §3 item 16; `scripts/build.sh`'s pre-stage
-(`scripts/lib-flatpak-repo.sh`) and the stages `flatpak-platform` and `first-party` of `image/Containerfile` run
+(`scripts/lib-flatpak-repo.sh`) and the stages `flatpak-platform`, `flatpak-runtime` and `first-party` of `image/Containerfile` run
 `image/flatpak/build-installation.sh`.
 
 | In the installation | What | From | Size |
 |---|---|---|---|
 | `org.fedoraproject.KDE6Platform//f44` | the Qt 6 runtime every first-party app runs on (ADR-015 A2.1: Fedora's KDE 6 runtime, Qt 6.11 like the shell's RPMs) | Fedora's OCI image `registry.fedoraproject.org/f44/flatpak-kde6-runtime`, pinned by manifest digest in `image/flatpak/pins` (`2fa61fec...0944`, Fedora release 22); the source offer is Fedora's SRPMs | **1768 MiB** installed (the image's `org.flatpak.installed-size` label; the download is 667 MiB); to be measured in the image (RUY-1368 D) |
 | `org.fedoraproject.Platform.GL.default//f44` | Mesa for the runtime (its `org.fedoraproject.Platform.GL` extension point) | `registry.fedoraproject.org/f44/mesa`, pinned the same way (`a0ba0759...cb63`) | **369 MiB** installed (label; the download is 103 MiB) |
+| `org.ruyaos.BasePlatform//f44` | our own app runtime (ADR-015 A5, RUY-2549): Qt Quick, Mesa and what they link to; no app uses it yet | the image's own packages, file by file (`image/flatpak/runtime`: `roots` says what goes in, `packages` which packages may give files, each with a reason), and three small files carried in `image/flatpak/runtime/files` (MIT, from Fedora's `flatpak-runtime-config`); nothing is downloaded for it. The list with versions, licences and source packages: `/usr/share/ruyaos/flatpak/runtime-packages` | **327 MiB** installed, **121 MiB** compressed (2026-12-30); the build stops above 133 MiB compressed |
 | `org.ruyaos.Platform//0` | the platform extension (ADR-015): the RuyaKit and RuyaPlatform QML modules in `qml/`, `libruyakit.so` and `libruyaplatform.so` in `lib/`, the fonts' licence texts; mounted at `/app/ruyaos` of an app that declares it | `shell/kit`, built by `flatpak-builder` with `KDE6Sdk//f44` from `shell/kit/org.ruyaos.Platform.json` (a module the first app's manifest includes) | to be measured (the spike's probe extension was 179 KB) |
 | `org.ruyaos.RomManager//stable` | the ROM Manager (ADR-048, RUY-1408), the first app of `manager-apps` | `apps/rom-manager/org.ruyaos.RomManager.json`, built by `flatpak-builder` | to be measured (the spike's probe app was 17 KB) |
 
@@ -305,12 +306,16 @@ the empty mountpoint in the app's commit. A second first-party app builds agains
 
 **Size and layers.** The runtime and GL add about 2.1 GiB to `/usr` (the labels' installed sizes) and about 770 MiB to
 the image as a container (their downloads). They are a layer of their own (the `flatpak-platform` stage, copied right
-after the runners), which stays as it is while `image/flatpak/pins` and `build-installation.sh` do; the extension and
-the apps, with the objects and refs they add, are a second layer (`first-party`'s delta), so an app-only change adds a
+after the runners), which stays as it is while `image/flatpak/pins` and `build-installation.sh` do. Our own runtime is the
+next layer (`flatpak-runtime`'s delta): it changes when one of its packages does. The extension and
+the apps, with the objects and refs they add, are the third layer (`first-party`'s delta), so an app-only change adds a
 small layer. Measured numbers (the image's size, the layer delta of an app-only rebuild): RUY-1368 D.
 
 **Bump.** A new Fedora release of the runtime is a new digest in `image/flatpak/pins` (how to find it: the file's
-header); bump the runtime, GL and the SDK together.
+header); bump the runtime, GL and the SDK together. Our own runtime follows the image's packages by itself. When its
+build names a package that is not in `image/flatpak/runtime/packages`, find out what links to it before adding it; a new
+Fedora release also needs the branch in `image/flatpak/runtime/metadata`; compare the three files of
+`image/flatpak/runtime/files` with that release's `flatpak-runtime-config`.
 
 ## Bundled assets that are not packages (licences)
 
