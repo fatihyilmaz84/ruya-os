@@ -16,12 +16,14 @@ Rectangle {
     property color ringColor: "transparent"
     property real contentShift: 0           // the letter and the glyph move up and left (clear of a dot)
     // A held seat: the colour, the picture and the ring at half strength; the letter and the glyph stay full, in
-    // the theme's text ink, so they read on light and dark themes.
+    // `heldInk`: the theme's text ink on the theme's own ground, so they read on light and dark themes. A host that
+    // draws the disc over art gives the ink that reads over that art.
     property bool dimmed: false
+    property color heldInk: Theme.text
     readonly property real strength: dimmed ? 0.5 : 1 // token-ok: 04 §5.19, a held seat
     readonly property bool bare: !guest && (picture.toString() === "" || image.status === Image.Error)     // no picture to draw
     readonly property string initial: CapsText.initial(name.trim())
-    readonly property color ink: dimmed ? Theme.text : Theme.inkLight
+    readonly property color ink: dimmed ? heldInk : Theme.inkLight
 
     height: width
     radius: width / 2

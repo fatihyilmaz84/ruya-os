@@ -14,8 +14,8 @@
 //! - `available` needs the part to be usable now: a node that exists but does not open, or a
 //!   battery that does not report, is not available. A missing node is neither.
 //! - `output` follows the virtual pad the device has now (`with_output`, RUY-2339): the Xbox 360-style
-//!   one carries buttons, sticks, analog triggers, the D-pad and rumble; the DualSense motion and
-//!   touch too. No virtual pad counts as the Xbox one.
+//!   one carries buttons, sticks, analog triggers, the D-pad and rumble; a matched one what its
+//!   kind says (`matched::Kind::carries`). No virtual pad counts as the Xbox one.
 
 use crate::battery::Reading;
 use crate::pad::PadKind;
@@ -41,10 +41,11 @@ pub const NAMES: [&str; 15] = [
 
 /// Whether a virtual pad of `kind` can carry the capability `name`.
 fn carries(kind: PadKind, name: &str) -> bool {
-    match name {
-        "buttons" | "sticks" | "analog_triggers" | "dpad" | "rumble" => true,
-        "gyro" | "accelerometer" | "touchpad" => kind == PadKind::DualSense,
-        _ => false,
+    match kind {
+        PadKind::Xbox360 => {
+            ["buttons", "sticks", "analog_triggers", "dpad", "rumble"].contains(&name)
+        }
+        PadKind::Matched(kind) => kind.carries(name),
     }
 }
 
@@ -218,6 +219,7 @@ fn part(p: Part) -> (bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::matched::Kind;
 
     fn cap(caps: &[Capability], name: &str) -> Capability {
         *caps
@@ -318,14 +320,14 @@ mod tests {
     }
 
     #[test]
-    fn a_dualsense_passes_motion_and_touch_on_where_the_pad_has_them() {
+    fn a_matched_pad_passes_on_what_its_kind_and_the_physical_pad_have() {
         let outputs = |probe: &Probe, kind| -> Vec<&str> {
             let caps = with_output(describe(model(0x054c, 0x0ce6), probe), kind);
             caps.iter().filter(|c| c.output).map(|c| c.name).collect()
         };
         let plain = ["buttons", "sticks", "analog_triggers", "dpad", "rumble"];
         assert_eq!(
-            outputs(&full_pad(), PadKind::DualSense),
+            outputs(&full_pad(), PadKind::Matched(Kind::DualSense)),
             [
                 "buttons",
                 "sticks",
@@ -343,9 +345,24 @@ mod tests {
             touchpad: Part::Missing,
             ..full_pad()
         };
-        assert_eq!(outputs(&shut, PadKind::DualSense), plain);
+        assert_eq!(outputs(&shut, PadKind::Matched(Kind::DualSense)), plain);
+        // A Switch Pro has the motion, no touchpad, and buttons for triggers.
+        assert_eq!(
+            outputs(&full_pad(), PadKind::Matched(Kind::SwitchPro)),
+            [
+                "buttons",
+                "sticks",
+                "dpad",
+                "gyro",
+                "accelerometer",
+                "rumble"
+            ]
+        );
         // Back on an Xbox pad nothing of it stays.
-        let ds = with_output(describe(None, &full_pad()), PadKind::DualSense);
+        let ds = with_output(
+            describe(None, &full_pad()),
+            PadKind::Matched(Kind::DualSense),
+        );
         assert_eq!(
             with_output(ds, PadKind::Xbox360),
             describe(None, &full_pad())

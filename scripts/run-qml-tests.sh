@@ -1,14 +1,27 @@
 #!/bin/bash
 # T-463: the offscreen Qt Quick tests, one process per test file (the runner takes one -input), N of
-# them at a time, biggest file first, each with its own log. CI's shell job runs this; dev.ps1 does the
+# them at a time, biggest file first, each with its own log. CI's shell-tests jobs run this; dev.ps1 does the
 # same on Windows (Invoke-QmlShards). A file whose process exits non-zero, ends without a "Totals" line
 # (a crash) or runs longer than RUYA_QML_TIMEOUT seconds (default 600) fails the run and its log is named.
 # The slowest files are named with their seconds, and each over half the limit gets a WARNING line that fails
 # nothing (RUY-2466: a file grew past the limit unseen).
-# Usage: scripts/run-qml-tests.sh <tst_ruyashell> <shards> <logdir> [testdir]   (testdir: shell/tests)
+# Each file is one line when it ends ("finished <file> <s> s"), so a cancelled run shows how far it came.
+# --part k/n (RUY-2523) runs the k-th of n parts of the files, for n jobs beside each other: the biggest file first, each
+# goes to the part that has the fewest bytes so far. The same files give the same parts on every machine, and every
+# file is in exactly one of them (scripts/test-qml-parts.sh). A part without a file passes; a folder without one fails.
+# Usage: scripts/run-qml-tests.sh [--part k/n] <tst_ruyashell> <shards> <logdir> [testdir]   (testdir: shell/tests)
 # Needs QT_QPA_PLATFORM=offscreen in the environment, as the gate sets it.
 set -u
-exe="${1:?usage: run-qml-tests.sh <tst_ruyashell> <shards> <logdir> [testdir]}"
+part=1 parts=1
+if [ "${1:-}" = --part ]; then
+  if ! [[ "${2:-}" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+    echo "run-qml-tests: FAILED (--part needs k/n with 1 <= k <= n, got '${2:-}')"
+    exit 2
+  fi
+  part="${BASH_REMATCH[1]}" parts="${BASH_REMATCH[2]}"
+  shift 2
+fi
+exe="${1:?usage: run-qml-tests.sh [--part k/n] <tst_ruyashell> <shards> <logdir> [testdir]}"
 shards="${2:-3}"
 logdir="${3:?log directory}"
 testdir="${4:-shell/tests}"
@@ -23,14 +36,16 @@ rm -f "$logdir"/*.txt "$logdir"/*.out "$logdir"/*.err "$logdir"/*.sec
 limit="${RUYA_QML_TIMEOUT:-600}"
 
 run_one() {
-  local f="$1" base log code began
+  local f="$1" base log code began took
   base=$(basename "$f" .qml)
   log="$LOGDIR/$base.txt"
   began=$(date +%s)
   # -k: a hung program that ignores the first signal is killed 5 s later (RUY-2197).
   timeout -k 5 "$LIMIT" "$EXE" -o "$log,txt" -input "$f" >"$log.out" 2>"$log.err"
   code=$?
-  echo "$base $(( $(date +%s) - began ))" > "$log.sec"
+  took=$(( $(date +%s) - began ))
+  echo "$base $took" > "$log.sec"
+  echo "finished $base $took s"
   if ! grep -aq '^Totals:' "$log" 2>/dev/null; then
     echo "SHARD FAILED: $base: crashed or hung (exit code $code, no Totals line) - log $log"
     return 1
@@ -45,11 +60,24 @@ run_one() {
 export -f run_one
 export EXE="$exe" LOGDIR="$logdir" LIMIT="$limit"
 
-files=$(ls -S "$testdir"/tst_*.qml)
-count=$(echo "$files" | wc -l)
+all=$(stat -c '%s %n' "$testdir"/tst_*.qml | LC_ALL=C sort -k1,1nr -k2)
+if [ -z "$all" ]; then
+  echo "run-qml-tests: FAILED (no tst_*.qml in $testdir)"
+  exit 1
+fi
+files=$(echo "$all" | awk -v part="$part" -v parts="$parts" '
+  { to = 1
+    for (i = 2; i <= parts; i++) if (bytes[i] + 0 < bytes[to] + 0) to = i
+    bytes[to] += $1
+    if (to == part) print substr($0, index($0, " ") + 1) }')
+count=$(echo "$files" | grep -c .)
+echo "part $part of $parts: $count of $(echo "$all" | wc -l) files"
+if [ "$count" -eq 0 ]; then
+  echo "run-qml-tests: ok (no file in this part)"
+  exit 0
+fi
 start=$(date +%s)
-echo "$files" | xargs -P "$shards" -I{} bash -c 'run_one {}' > "$logdir/shards.out"
-cat "$logdir/shards.out"
+echo "$files" | xargs -P "$shards" -I{} bash -c 'run_one {}' | tee "$logdir/shards.out"
 bad=$(grep -c '^SHARD FAILED' "$logdir/shards.out")
 elapsed=$(( $(date +%s) - start ))
 
