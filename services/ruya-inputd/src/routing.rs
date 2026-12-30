@@ -56,13 +56,14 @@
 //!   button. The end of the read is an edit like any other.
 //! - Which pads a game gets is said by the call that makes them (`pads_for`, RUY-2339) and kept with the
 //!   owner for its run, also while it is set aside: Xbox 360 ones, or matched ones, where a
-//!   PlayStation pad's is a DualSense (RUY-2302, 06 §5.5). The kernel's driver makes its nodes
-//!   later: they are found by the address the pad was made with, in udev's events, and it is ready
-//!   when an app can open all three and its first report arrived. One that is not ready within
-//!   `MATCH_DEADLINE` is replaced by the Xbox pad. A pad of another kind that takes a seat never gets
-//!   the seat's device: that is destroyed, then its own is made.
+//!   PlayStation pad's is a DualSense and a Nintendo pad's a Switch Pro (`matched`, 06 §5.5). The
+//!   kernel's driver makes its nodes later: they are found by the address the pad was made with, in
+//!   udev's events. It is ready when an app can open all of its kind's nodes and the pad's own shows the
+//!   sticks as they are (`Kind::shows`). One that is not ready within `MATCH_DEADLINE` is replaced by
+//!   the Xbox pad. A pad of another kind that takes a seat never gets the seat's device: that is
+//!   destroyed, then its own is made.
 //! - The sensors of a physical pad are read only while a game can use them: its virtual pad is a
-//!   DualSense and ready, and the route is `app` (RUY-2332, `sync_sensors`). Any other time their
+//!   matched one and ready, and the route is `app` (RUY-2332, `sync_sensors`). Any other time their
 //!   nodes are closed and the virtual pad is at rest. They are no input of the player: nothing is
 //!   announced for them, and no profile changes them yet (RUY-46).
 
@@ -76,9 +77,9 @@ use crate::activity::ActivityGate;
 use crate::battery::Reading;
 use crate::book::{Book, Ended, Loaded, ProfileStore, SaveAnswer, Summary, Whose};
 use crate::caps::{self, Capability};
-use crate::dualsense::{self, Address, Clock, Motors, NodePart};
 use crate::engine::Engine;
 use crate::mapping::{Axis, Button, Confirm, KeyBoard, KeyEvent, Mapper, NavKey};
+use crate::matched::{Address, Clock, Kind, Motors, NodePart};
 use crate::origin::{self, Foreign, Origin, UINPUT_NODE};
 use crate::owners::Owners;
 use crate::pad::{
@@ -99,7 +100,7 @@ pub type VirtualId = u64;
 /// this long after creation anyway, and the journal says so.
 pub const UDEV_FALLBACK: Duration = Duration::from_secs(2);
 
-/// A virtual DualSense that an app cannot open this long after it was made is replaced by an Xbox pad.
+/// A matched virtual pad that an app cannot open this long after it was made is replaced by an Xbox pad.
 /// It leaves time for that pad inside the shell's second for a start, of which Library1 may have taken its part first
 /// (`LaunchPads.qml` `limitMs`, `askMs`).
 /// On the Dell, with udev leaving our pads alone (`59-ruya-input-own.rules`), one pad was ready after
@@ -129,7 +130,7 @@ pub const TEST_AXIS_INTERVAL: Duration = Duration::from_micros(33_334);
 
 const ENODEV: i32 = 19;
 
-/// The id of a virtual DualSense's one effect among a virtual pad's effects (`set_motors`).
+/// The id of a matched virtual pad's one effect among a virtual pad's effects (`set_motors`).
 const LEVEL_EFFECT: i16 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +214,14 @@ pub struct PadInfo {
     /// The stable id names the USB port, not the pad: a USB pad without a serial
     /// (`identity::port_bound`). Such a pad may take a like pad's held seat (06 §4.1, RUY-627).
     pub port_bound: bool,
+}
+
+impl PadInfo {
+    /// The kind of virtual pad it gets in a game that gets `pads`.
+    fn kind(&self, pads: PadChoice) -> PadKind {
+        let analog = |c: &Capability| c.name == "analog_triggers" && c.driver;
+        PadKind::choose(&self.family, self.capabilities.iter().any(analog), pads)
+    }
 }
 
 /// One row of `ListDevices` and the device signals.
@@ -311,15 +320,15 @@ pub enum Notice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Made {
     Xbox360,
-    /// With the address its nodes are found by.
-    DualSense(Address),
+    /// Like the player's controller, with the address its nodes are found by.
+    Matched(Kind, Address),
 }
 
 impl Made {
     fn kind(self) -> PadKind {
         match self {
             Made::Xbox360 => PadKind::Xbox360,
-            Made::DualSense(_) => PadKind::DualSense,
+            Made::Matched(kind, _) => PadKind::Matched(kind),
         }
     }
 }
@@ -334,7 +343,7 @@ pub struct VirtualSpec {
 }
 
 /// A created virtual pad: its id and the input device's sysfs name (`input23`), which the udev
-/// events of its node name in their `DEVPATH`. A DualSense has none yet: the kernel's driver makes
+/// events of its node name in their `DEVPATH`. A matched pad has none yet: the kernel's driver makes
 /// its input devices later (`Backend::uhid_node`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created {
@@ -358,7 +367,7 @@ pub trait Backend {
     /// `UI_DEV_DESTROY`: every descriptor on the node reads `ENODEV` from now on.
     fn destroy_virtual(&mut self, id: VirtualId);
     fn write_virtual(&mut self, id: VirtualId, events: &[OutEvent]);
-    /// Sends a virtual DualSense's whole report; `micros` is its clock.
+    /// Sends a matched virtual pad's whole report; `micros` is its clock.
     fn write_matched(&mut self, id: VirtualId, state: &PadState, sensors: &Sensors, micros: u64);
     /// Sends a report with `state` and the sensors at rest, and says whether the pad's node shows it
     /// now: a report sent while the driver still starts is lost. Never waits.
@@ -481,7 +490,7 @@ struct PadNode {
 struct Virtual {
     id: VirtualId,
     made: Made,
-    /// The kind its physical pad asked for; `made` is the Xbox pad where a DualSense failed. A pad
+    /// The kind its physical pad asked for; `made` is the Xbox pad where a matched one failed. A pad
     /// that asks for another kind does not get this device.
     wanted: PadKind,
     /// Its nodes as far as they are known: an Xbox pad's one from the start.
@@ -496,11 +505,11 @@ struct Virtual {
     fallback_tried: bool,
     /// Its first ACL waits for pad1 (RUY-541, RUY-681): the reason it was due for.
     acl_due: Option<String>,
-    /// Why this DualSense will never be ready: replaced at the next tick.
+    /// Why this matched pad will never be ready: replaced at the next tick.
     trouble: Option<String>,
     /// What the virtual pad shows now.
     sent: PadState,
-    /// What its sensors show (a DualSense's).
+    /// What its sensors show (a matched pad's).
     sensors: Sensors,
     clock: Clock,
     /// Held when the route entered `app`: not forwarded until let go.
@@ -675,7 +684,7 @@ impl Virtual {
     fn node_paths(&self) -> Option<Vec<String>> {
         let parts = match self.made {
             Made::Xbox360 => &[NodePart::Pad][..],
-            Made::DualSense(_) => &dualsense::PARTS,
+            Made::Matched(kind, _) => kind.parts(),
         };
         parts
             .iter()
@@ -683,9 +692,17 @@ impl Virtual {
             .collect()
     }
 
-    /// A DualSense no app can open yet.
+    /// Its kind, for one that matches the player's controller.
+    fn matched(&self) -> Option<Kind> {
+        match self.made {
+            Made::Xbox360 => None,
+            Made::Matched(kind, _) => Some(kind),
+        }
+    }
+
+    /// A matched pad no app can open yet.
     fn matched_settling(&self) -> bool {
-        matches!(self.made, Made::DualSense(_)) && !self.ready
+        self.matched().is_some() && !self.ready
     }
 
     /// Makes the pad show `target`: only what differs from what it shows, nothing when nothing does.
@@ -709,10 +726,9 @@ impl Virtual {
                 }
                 !events.is_empty()
             }
-            Made::DualSense(_) => {
+            Made::Matched(kind, _) => {
                 let sensed = std::mem::replace(&mut self.sensors, sensors);
-                let differs = sensed != self.sensors
-                    || dualsense::controls(&sent) != dualsense::controls(&self.sent);
+                let differs = sensed != self.sensors || !kind.same(&sent, &self.sent);
                 if differs {
                     self.report(backend);
                 }
@@ -721,7 +737,7 @@ impl Virtual {
         }
     }
 
-    /// Sends a DualSense's report as the pad is now.
+    /// Sends a matched pad's report as the pad is now.
     fn report(&self, backend: &mut impl Backend) {
         backend.write_matched(self.id, &self.sent, &self.sensors, self.clock.micros());
     }
@@ -1288,15 +1304,16 @@ impl<B: Backend> Router<B> {
         let Some(pad) = self.pads.get(&key) else {
             return;
         };
-        let wanted = PadKind::choose(&pad.info.family, owner.pads);
+        let wanted = pad.info.kind(owner.pads);
         let pad_id = pad.info.id.clone();
-        if wanted == PadKind::DualSense {
+        if let PadKind::Matched(kind) = wanted {
             self.addresses += 1;
-            let made = Made::DualSense(Address::made(n, self.addresses));
+            let made = Made::Matched(kind, Address::made(n, self.addresses));
             match self.make(key, &owner, (n, &player), wanted, made, now) {
                 Ok(()) => return,
                 Err(err) => self.journal(format!(
-                    "virtual pad {PAD_PHYS_PREFIX}{n}: no DualSense ({err}): an Xbox pad instead"
+                    "virtual pad {PAD_PHYS_PREFIX}{n}: no {} ({err}): an Xbox pad instead",
+                    kind.name()
                 )),
             }
         }
@@ -1362,7 +1379,7 @@ impl<B: Backend> Router<B> {
         }
         let kind = match made {
             Made::Xbox360 => String::new(),
-            Made::DualSense(address) => format!(" as a DualSense, {address}"),
+            Made::Matched(kind, address) => format!(" as a {}, {address}", kind.name()),
         };
         self.journal(format!(
             "virtual pad {} created for ruya-{} ({pad_id}){kind}",
@@ -1371,7 +1388,7 @@ impl<B: Backend> Router<B> {
         Ok(())
     }
 
-    /// The DualSense of `key` cannot be opened by an app and will not be: the Xbox pad takes its
+    /// The matched pad of `key` cannot be opened by an app and will not be: the Xbox pad takes its
     /// place (RUY-2302), once it is gone.
     fn give_up_matched(&mut self, key: PadKey, now: Instant) {
         let Some(owner) = self.owner.clone() else {
@@ -1380,9 +1397,10 @@ impl<B: Backend> Router<B> {
         let Some(v) = self.pads.get_mut(&key).and_then(|p| p.virt.take()) else {
             return;
         };
+        let (parts, name) = v.matched().map_or((&[][..], ""), |k| (k.parts(), k.name()));
         let why = v.trouble.clone().unwrap_or_else(|| {
             let ms = now.saturating_duration_since(v.created).as_millis();
-            let missing: Vec<&str> = dualsense::PARTS
+            let missing: Vec<&str> = parts
                 .iter()
                 .filter(|&&part| v.nodes.iter().all(|n| n.part != part))
                 .map(|part| part.name())
@@ -1394,7 +1412,7 @@ impl<B: Backend> Router<B> {
             }
         });
         self.journal(format!(
-            "virtual pad {}: no DualSense ({why}): an Xbox pad instead",
+            "virtual pad {}: no {name} ({why}): an Xbox pad instead",
             v.phys
         ));
         let (n, player, wanted) = (v.n, v.player.clone(), v.wanted);
@@ -1771,7 +1789,7 @@ impl<B: Backend> Router<B> {
             self.drop_virtual(key, v);
             return;
         };
-        if v.wanted != PadKind::choose(&pad.info.family, owner.pads) {
+        if v.wanted != pad.info.kind(owner.pads) {
             let line = format!(
                 "virtual pad {}: {} is another kind of controller",
                 v.phys, pad.info.id
@@ -1953,7 +1971,7 @@ impl<B: Backend> Router<B> {
     }
 
     /// Opens a virtual pad that is not ready to the app: the one-entry ACL on each of its nodes, once
-    /// all are known (and, for a DualSense, the driver takes its reports), and it is ready.
+    /// all are known (and, for a matched pad, the driver takes its reports), and it is ready.
     fn open_pad(&mut self, key: PadKey, why: &str) {
         let Some(owner) = self.owner.clone() else {
             return;
@@ -2054,7 +2072,7 @@ impl<B: Backend> Router<B> {
     /// nobody gets an entry.
     fn uhid_node_event(&mut self, found: UhidNode, sysname: &str, node: &str, why: &str) {
         let is =
-            |v: &Virtual| matches!(v.made, Made::DualSense(a) if a.to_string() == found.address);
+            |v: &Virtual| matches!(v.made, Made::Matched(_, a) if a.to_string() == found.address);
         let live = self.live(is).map(|(key, _)| key);
         let v = match live {
             Some(_) => self.live(is).map(|(_, v)| v),
@@ -2074,7 +2092,7 @@ impl<B: Backend> Router<B> {
         }
     }
 
-    /// Each DualSense no app can open yet: tried again, and given up when it is too late or something
+    /// Each matched pad no app can open yet: tried again, and given up when it is too late or something
     /// failed. One that only waits for pad1 is not late.
     fn settle_matched(&mut self, now: Instant) {
         let mut settling: Vec<(u32, PadKey)> = self
@@ -2099,7 +2117,7 @@ impl<B: Backend> Router<B> {
         }
     }
 
-    /// A DualSense is on its way: the caller ticks fast, so that `MATCH_DEADLINE` holds.
+    /// A matched pad is on its way: the caller ticks fast, so that `MATCH_DEADLINE` holds.
     pub fn settling(&self) -> bool {
         self.pads
             .values()
@@ -2292,7 +2310,7 @@ impl<B: Backend> Router<B> {
         }
     }
 
-    /// Timers: a DualSense that does not come up is replaced; an Xbox pad with no udev event after
+    /// Timers: a matched pad that does not come up is replaced; an Xbox pad with no udev event after
     /// `UDEV_FALLBACK` gets its ACL anyway (then the ACLs that waited for pad1 are set, also when its
     /// ACL could not be set); a button test sends the axis values it held back and ends after
     /// `TEST_IDLE` without input.
@@ -2826,12 +2844,12 @@ impl<B: Backend> Router<B> {
 
     // ---- the sensors (06 §5.5; RUY-2332) -----------------------------------------------------
 
-    /// Starts and stops reading the pads' sensors: read is a pad whose virtual pad is a DualSense an
+    /// Starts and stops reading the pads' sensors: read is a pad whose virtual pad is a matched one an
     /// app can open, while the route is `app`. The one place that decides it.
     fn sync_sensors(&mut self) {
         let app = self.route == Route::App;
         for (&key, pad) in &mut self.pads {
-            let matched = |v: &Virtual| matches!(v.made, Made::DualSense(_)) && v.ready;
+            let matched = |v: &Virtual| v.matched().is_some() && v.ready;
             let wanted = app && pad.virt.as_ref().is_some_and(matched);
             if wanted == pad.sensing.is_some() {
                 continue;
@@ -3625,7 +3643,7 @@ impl<B: Backend> Router<B> {
         }
     }
 
-    /// An app set the motors of the virtual DualSense `id` to this level, which holds until the next
+    /// An app set the motors of the matched virtual pad `id` to this level, which holds until the next
     /// one: one effect of the physical pad that never ends by itself. Only while the route is `app`;
     /// a level set before is stopped with every other effect when the route leaves it.
     pub fn set_motors(&mut self, id: VirtualId, level: Motors) {
@@ -3690,6 +3708,7 @@ mod tests {
     use super::*;
     use crate::accounts::FixedAccounts;
     use crate::book::{MemStore, ASSIGNMENTS, SETTINGS};
+    use crate::dualsense;
     use crate::pad::code;
     use crate::sensors::{Contact, Touch};
     use std::collections::HashMap;
@@ -3701,7 +3720,8 @@ mod tests {
         Create(PadKey, VirtualSpec),
         Destroy(VirtualId),
         Write(VirtualId, Vec<OutEvent>),
-        /// A DualSense's report: what the player presses, the sensors, its clock.
+        /// A matched pad's report: what the player presses (written as a DualSense's, whatever its
+        /// kind), the sensors, its clock.
         Report(VirtualId, dualsense::Controls, Sensors, u64),
         StartSensors(PadKey, u64),
         StopSensors(PadKey),
@@ -3729,8 +3749,10 @@ mod tests {
         no_uhid: bool,
         /// The driver has not started: it takes no report.
         deaf: bool,
-        /// The address of each DualSense there is.
+        /// The address of each matched pad there is.
         uhid: BTreeMap<VirtualId, String>,
+        /// Those of the Switch Pros.
+        switches: BTreeSet<String>,
     }
 
     impl Fake {
@@ -3754,6 +3776,7 @@ mod tests {
                 no_uhid: false,
                 deaf: false,
                 uhid: BTreeMap::new(),
+                switches: BTreeSet::new(),
             }
         }
     }
@@ -3765,13 +3788,16 @@ mod tests {
             }
         }
         fn create_virtual(&mut self, pad: PadKey, spec: &VirtualSpec) -> Result<Created, String> {
-            if self.no_uhid && matches!(spec.made, Made::DualSense(_)) {
+            if self.no_uhid && spec.made != Made::Xbox360 {
                 return Err("Permission denied".into());
             }
             self.next += 1;
             self.alive.insert(self.next);
             self.calls.push(Call::Create(pad, spec.clone()));
-            if let Made::DualSense(address) = spec.made {
+            if let Made::Matched(kind, address) = spec.made {
+                if kind == Kind::SwitchPro {
+                    self.switches.insert(address.to_string());
+                }
                 self.uhid.insert(self.next, address.to_string());
                 return Ok(Created {
                     id: self.next,
@@ -7256,7 +7282,7 @@ mod tests {
             })
         };
         let before = state(&r);
-        assert!(before.iter().all(|v| matches!(v.1, Made::DualSense(_))));
+        assert!(before.iter().all(|v| matches!(v.1, Made::Matched(..))));
         r.backend_mut().take();
         r.tick(start + MATCH_DEADLINE - Duration::from_millis(100));
         finish_read(&mut r, "p1");
@@ -8023,7 +8049,7 @@ mod tests {
         let begins = r.set_route("app", "i1", OTHER, ROMS[0], "p1", "match", SHELL, start);
         assert_eq!(begins, Status::Ok);
         let made = |r: &Router<Fake>| r.pads[&a].virt.as_ref().unwrap().made;
-        assert!(matches!(made(&r), Made::DualSense(_)));
+        assert!(matches!(made(&r), Made::Matched(..)));
         let late = start + MATCH_DEADLINE * 3 / 4;
         let next = r.set_route("app", "i1", OTHER, ROMS[1], "p1", "match", SHELL, late);
         assert_eq!(next, Status::Ok);
@@ -10233,6 +10259,15 @@ mod tests {
         }
     }
 
+    fn switch_pad(id: &str) -> PadInfo {
+        PadInfo {
+            name: "Pro Controller".into(),
+            family: "nintendo".into(),
+            model: "switch_pro".into(),
+            ..pad(id)
+        }
+    }
+
     /// The udev event of the node `event<n>` that is `part` of the pad with `address`.
     fn part_event(action: &str, address: &str, part: &str, n: u32) -> UdevEvent {
         UdevEvent {
@@ -10253,12 +10288,15 @@ mod tests {
     }
 
     /// udev processes the nodes of the pad with `address`, in the order the driver makes them, from
-    /// `event<n>` (the pad) on: motion, touchpad, headset jack.
+    /// `event<n>` (the pad) on: motion, and a DualSense's touchpad and headset jack.
     fn nodes_appear(r: &mut Router<Fake>, address: &str, n: u32, now: Instant) {
-        for (i, part) in ["pad", "motion", "touchpad", "jack"]
-            .into_iter()
-            .enumerate()
-        {
+        let parts = ["pad", "motion", "touchpad", "jack"];
+        let some = if r.backend().switches.contains(address) {
+            2
+        } else {
+            4
+        };
+        for (i, part) in parts[..some].iter().enumerate() {
             r.udev_event_at(&part_event("add", address, part, n + i as u32), now);
         }
     }
@@ -10284,17 +10322,17 @@ mod tests {
             .collect()
     }
 
-    fn is_dualsense(spec: &VirtualSpec) -> bool {
-        matches!(spec.made, Made::DualSense(_))
-    }
-
-    /// What became of the devices: `+D` and `+X` made (a DualSense, an Xbox pad), `-` destroyed.
+    /// What became of the devices: `+D`, `+S` and `+X` made (a DualSense, a Switch Pro, an Xbox pad), `-`
+    /// destroyed.
     fn makes(calls: &[Call]) -> String {
         calls
             .iter()
             .filter_map(|c| match c {
-                Call::Create(_, s) if is_dualsense(s) => Some("+D"),
-                Call::Create(..) => Some("+X"),
+                Call::Create(_, s) => Some(match s.made {
+                    Made::Matched(Kind::DualSense, _) => "+D",
+                    Made::Matched(Kind::SwitchPro, _) => "+S",
+                    Made::Xbox360 => "+X",
+                }),
                 Call::Destroy(_) => Some("-"),
                 _ => None,
             })
@@ -10302,8 +10340,16 @@ mod tests {
     }
 
     /// A PlayStation pad in a game, its DualSense (the address) made and none of its nodes there yet.
-    fn coming_up(mut r: Router<Fake>, start: Instant) -> (Router<Fake>, PadKey, String) {
-        let a = r.add_pad(pad("a"), start);
+    fn coming_up(r: Router<Fake>, start: Instant) -> (Router<Fake>, PadKey, String) {
+        coming_up_as(r, pad("a"), start)
+    }
+
+    fn coming_up_as(
+        mut r: Router<Fake>,
+        info: PadInfo,
+        start: Instant,
+    ) -> (Router<Fake>, PadKey, String) {
+        let a = r.add_pad(info, start);
         sign_in(&mut r, a, "p1");
         matched(&mut r, "i1");
         let address = address_of(&r, a);
@@ -10312,7 +10358,11 @@ mod tests {
 
     /// A PlayStation pad in a game with its DualSense ready; its journal and calls are dropped.
     fn in_game(start: Instant) -> (Router<Fake>, PadKey, VirtualId) {
-        let (mut r, a, address) = coming_up(router(), start);
+        in_game_as(pad("a"), start)
+    }
+
+    fn in_game_as(info: PadInfo, start: Instant) -> (Router<Fake>, PadKey, VirtualId) {
+        let (mut r, a, address) = coming_up_as(router(), info, start);
         nodes_appear(&mut r, &address, 20, start);
         let id = virtual_id(&r, a).expect("a virtual pad");
         assert!(r.pads[&a].virt.as_ref().is_some_and(|v| v.ready));
@@ -10343,6 +10393,67 @@ mod tests {
         assert_eq!(play(STK, "match", xbox_pad("a")), "+X");
         // The kit finds its pads by a phys that a DualSense's nodes do not have.
         assert_eq!(play("org.ruyaos.RomManager", "match", pad("a")), "+X");
+        // A Nintendo pad is a Switch Pro in the same places,
+        assert_eq!(play(STK, "match", switch_pad("a")), "+S");
+        assert_eq!(play(STK, "xbox", switch_pad("a")), "+X");
+        assert_eq!(
+            play("org.ruyaos.RomManager", "match", switch_pad("a")),
+            "+X"
+        );
+        // but not one whose triggers would be lost on it.
+        let gamecube = |analog_triggers| PadInfo {
+            capabilities: crate::caps::describe(
+                None,
+                &crate::caps::Probe {
+                    analog_triggers,
+                    ..Default::default()
+                },
+            ),
+            ..switch_pad("a")
+        };
+        assert_eq!(play(STK, "match", gamecube(true)), "+X");
+        assert_eq!(play(STK, "match", gamecube(false)), "+S");
+    }
+
+    #[test]
+    fn a_switch_pro_is_ready_with_its_two_nodes_and_its_motion_is_read() {
+        let start = t0();
+        let (mut r, a, address) = coming_up_as(router(), switch_pad("a"), start);
+        r.udev_event_at(&part_event("add", &address, "pad", 20), start);
+        assert!(r.settling());
+        assert!(acl_writes(&r.backend_mut().take()).is_empty());
+        r.udev_event_at(&part_event("add", &address, "motion", 21), start);
+        assert!(!r.settling());
+        let calls = r.backend_mut().take();
+        assert_eq!(
+            acl_writes(&calls),
+            ["/dev/input/event21", "/dev/input/event20"],
+            "the pad's own node last"
+        );
+        assert_eq!(sensing(&calls), format!("+{a}:1"));
+        turn(&mut r, a, TURNING, 1_000);
+        let said = whole_reports(&r.backend_mut().take());
+        assert!(matches!(said[..], [(_, _, TURNING, _)]), "{said:?}");
+        // Held: once at rest. The device goes on from there by itself (`switchpro::Voice`).
+        r.route_app("overlay", "i1", STK, "p1", "match", SHELL, start);
+        r.route_app("overlay", "i1", STK, "p1", "match", SHELL, start);
+        let said = whole_reports(&r.backend_mut().take());
+        assert!(matches!(said[..], [(_, _, Sensors::REST, _)]), "{said:?}");
+    }
+
+    #[test]
+    fn a_button_reaches_a_switch_pro_by_its_own_report() {
+        // Two pulls that are the same to a pad whose triggers are buttons.
+        let (mut r, a, id) = in_game_as(switch_pad("a"), t0());
+        r.input(a, &[PadInput::Axis(PadAxis::LeftTrigger, TRIGGER_MAX)]);
+        assert_eq!(reports(&r.backend_mut().take()).len(), 1);
+        r.input(a, &[PadInput::Axis(PadAxis::LeftTrigger, TRIGGER_MAX / 2)]);
+        assert!(reports(&r.backend_mut().take()).is_empty());
+        r.input(a, &[press(PadButton::Guide)]);
+        assert!(reports(&r.backend_mut().take()).is_empty());
+        r.input(a, &[press(PadButton::South)]);
+        let said = reports(&r.backend_mut().take());
+        assert!(matches!(said[..], [(i, _)] if i == id), "{said:?}");
     }
 
     #[test]
@@ -10471,7 +10582,8 @@ mod tests {
             let mut seats = BTreeMap::new();
             for v in pads {
                 let kind = match v.made {
-                    Made::DualSense(_) => "D",
+                    Made::Matched(Kind::DualSense, _) => "D",
+                    Made::Matched(Kind::SwitchPro, _) => "S",
                     Made::Xbox360 => "X",
                 };
                 let two = seats.insert(v.n, (v.id, kind));
@@ -10633,7 +10745,7 @@ mod tests {
                         r.remove_pad_at(key, now);
                     }
                     (0, None) => {
-                        let info = if pick(2) == 0 { pad(id) } else { xbox_pad(id) };
+                        let info = [pad, xbox_pad, switch_pad][pick(3) as usize](id);
                         r.add_pad(info, now);
                     }
                     (1, _) => {
@@ -10659,7 +10771,7 @@ mod tests {
                         r.tick(now);
                     }
                     _ => {
-                        // The driver has made the nodes of every DualSense.
+                        // The driver has made the nodes of every matched pad.
                         let all: Vec<String> = r.backend().uhid.values().cloned().collect();
                         for address in all {
                             nodes_appear(&mut r, &address, node, now);
@@ -10822,17 +10934,23 @@ mod tests {
     }
 
     #[test]
-    fn a_dualsense_that_never_comes_up_is_an_xbox_pad_inside_the_shells_second() {
+    fn a_matched_pad_that_never_comes_up_is_an_xbox_pad_inside_the_shells_second() {
         // No driver (no node at all), hid-generic (one node), a sensor missing.
-        for (parts, said) in [
-            (&[][..], "no motion, touchpad, pad node"),
-            (&["pad"], "no motion, touchpad node"),
-            (&["pad", "touchpad"], "no motion node"),
-            (&["pad", "motion"], "no touchpad node"),
+        type Info = fn(&str) -> PadInfo;
+        let d = (pad as Info, "DualSense", "+D");
+        let s = (switch_pad as Info, "Switch Pro", "+S");
+        for ((info, kind, made), parts, said) in [
+            (d, &[][..], "no motion, touchpad, pad node"),
+            (d, &["pad"], "no motion, touchpad node"),
+            (d, &["pad", "touchpad"], "no motion node"),
+            (d, &["pad", "motion"], "no touchpad node"),
+            (s, &[], "no motion, pad node"),
+            (s, &["pad"], "no motion node"),
+            (s, &["motion"], "no pad node"),
         ] {
             let start = t0();
             let mut r = router();
-            let a = r.add_pad(pad("a"), start);
+            let a = r.add_pad(info("a"), start);
             sign_in(&mut r, a, "p1");
             assert_eq!(r.prepare_app(STK, "p1", "match", start), Status::Ok);
             let address = address_of(&r, a);
@@ -10840,7 +10958,7 @@ mod tests {
                 r.udev_event_at(&part_event("add", &address, part, 20 + i as u32), start);
             }
             r.tick(start + MATCH_DEADLINE - Duration::from_millis(1));
-            assert_eq!(makes(&r.backend_mut().take()), "+D");
+            assert_eq!(makes(&r.backend_mut().take()), made);
             r.take_notices();
             // The loop comes by a little after the deadline: the journal says when.
             let late = start + MATCH_DEADLINE + Duration::from_millis(12);
@@ -10849,7 +10967,7 @@ mod tests {
             assert_eq!(makes(&r.backend_mut().take()), "-+X");
             let lines = journal(&mut r);
             let line = format!(
-                "virtual pad ruya-input/pad1: no DualSense ({said} from udev in 412 ms): an Xbox pad instead"
+                "virtual pad ruya-input/pad1: no {kind} ({said} from udev in 412 ms): an Xbox pad instead"
             );
             assert_eq!(lines.iter().filter(|&l| *l == line).count(), 1, "{lines:?}");
             let sysname = sysname_of(r.pads[&a].virt.as_ref().unwrap());
@@ -10858,26 +10976,29 @@ mod tests {
             assert_eq!(phys_of(&r, a).as_deref(), Some("ruya-input/pad1"));
             // It stays so for this game: no second try, also when the pad comes back.
             r.tick(late + MATCH_DEADLINE);
-            assert!(!journal(&mut r).iter().any(|l| l.contains("no DualSense")));
+            assert!(!journal(&mut r)
+                .iter()
+                .any(|l| l.contains("an Xbox pad instead")));
             matched(&mut r, "i1");
             r.remove_pad_at(a, late);
-            r.add_pad(pad("a"), late);
+            r.add_pad(info("a"), late);
             assert_eq!(makes(&r.backend_mut().take()), "");
         }
     }
 
     #[test]
     fn a_uhid_that_does_not_open_gives_the_xbox_pad_at_once() {
-        let mut r = router();
-        r.backend_mut().no_uhid = true;
-        let a = r.add_pad(pad("a"), t0());
-        sign_in(&mut r, a, "p1");
-        matched(&mut r, "i1");
-        assert_eq!(makes(&r.backend_mut().take()), "+X");
-        assert!(journal(&mut r)
-            .iter()
-            .any(|l| l.contains("no DualSense (Permission denied): an Xbox pad instead")));
-        assert!(!r.settling());
+        for (info, kind) in [(pad("a"), "DualSense"), (switch_pad("a"), "Switch Pro")] {
+            let mut r = router();
+            r.backend_mut().no_uhid = true;
+            let a = r.add_pad(info, t0());
+            sign_in(&mut r, a, "p1");
+            matched(&mut r, "i1");
+            assert_eq!(makes(&r.backend_mut().take()), "+X");
+            let line = format!("no {kind} (Permission denied): an Xbox pad instead");
+            assert!(journal(&mut r).iter().any(|l| l.contains(&line)));
+            assert!(!r.settling());
+        }
     }
 
     #[test]
@@ -11009,6 +11130,16 @@ mod tests {
         let d = r.add_pad(pad("d"), t0());
         assert_eq!(join(&mut r, d, "p2"), 2);
         assert_eq!(makes(&r.backend_mut().take()), "-+D");
+        // Two kinds that match are two kinds; a like pad keeps the device.
+        for (id, info, made) in [
+            ("e", switch_pad("e"), "-+S"),
+            ("f", switch_pad("f"), ""),
+            ("g", pad("g"), "-+D"),
+        ] {
+            let key = r.add_pad(info, t0());
+            assert_eq!(join(&mut r, key, "p2"), 2);
+            assert_eq!(makes(&r.backend_mut().take()), made, "{id}");
+        }
     }
 
     #[test]
@@ -11100,7 +11231,7 @@ mod tests {
 
     const TURNING: Sensors = Sensors {
         gyro: [1600, -3, 0],
-        accel: [100, 8000, -100],
+        accel: Some([100, 8000, -100]),
         touch: Touch {
             fingers: [Some(Contact { id: 3, at: [9, 8] }), None],
             click: true,

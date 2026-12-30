@@ -90,8 +90,9 @@
     adaptive_triggers lightbar player_leds speaker microphone battery
   GetCapabilities lists every name, in this order, as found when the device connected; only output
   follows the virtual pad the device has now (RUY-2339): a DualSense a game can open carries gyro,
-  accelerometer and touchpad too, an Xbox pad and no pad at all do not (DeviceChanged says when that
-  changes, with the record's routed). hardware false means the model does not have it. Nothing is inferred (rumble never implies
+  accelerometer and touchpad too, a Switch Pro gyro and accelerometer but no analog_triggers, an Xbox
+  pad and no pad at all none of the three (DeviceChanged says when that changes, with the record's
+  routed). hardware false means the model does not have it. Nothing is inferred (rumble never implies
   adaptive_triggers); a missing node is neither driver nor available (services/ruya-inputd/src/caps.rs).
 
   Routes: "shell" | "app" | "overlay" | "locked" (06 §5.1). Ownership modes: "managed" |
@@ -230,8 +231,9 @@
            profile   the active console profile id ("p1"), "" only for "shell" before a sign-in
                      and always for "locked"
            pads      what the app's virtual pads are (RUY-2339): "match" (each pad is the kind of
-                     controller the player holds, where the service can make it: today a DualSense
-                     for a "playstation" pad, an Xbox pad for the rest) or "xbox" (an Xbox pad for
+                     controller the player holds, where the service can make it: a DualSense for a
+                     "playstation" pad, a Switch Pro for a "nintendo" one without analog
+                     triggers (RUY-2304), an Xbox pad for the rest) or "xbox" (an Xbox pad for
                      every player), "" exactly when instance is "". Decided once per run: it counts
                      when this call makes the instance the pads' owner, and is checked but has no
                      effect while the instance owns them already, or takes prepared pads

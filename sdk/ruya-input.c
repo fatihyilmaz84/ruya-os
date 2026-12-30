@@ -19,7 +19,7 @@
 
 /* What the console writes on the controllers it makes for a game. ruya-inputd holds the same words:
  * sdk/tests/seats.txt is what both are tested against. */
-#define PHYS "ruya-input/pad"      /* then the seat: the Xbox 360 controller */
+#define PHYS "ruya-input/pad"      /* then the seat: the Xbox 360 controller, the Switch Pro */
 #define UNIQ "02:52:0"             /* then the seat and ":xx:xx:xx": the DualSense, which has no phys */
 #define UNIQ_LENGTH 17
 #define SONY 0x054c
