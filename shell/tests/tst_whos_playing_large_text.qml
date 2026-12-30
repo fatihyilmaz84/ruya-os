@@ -17,7 +17,8 @@ Item {
 
     Component {
         id: shellComponent
-        Shell { anchors.fill: parent; version: "test"; focus: true }
+        // No anchors: each case gives the size (a 720p Shell is 1280 x 720).
+        Shell { version: "test"; focus: true }
     }
 
     Component {
@@ -134,11 +135,12 @@ Item {
             const card = () => list.currentItem
             const disc = () => findChild(card(), "profileCardDisc")
             const name = () => findChild(card(), "profileCardName")
-            tryVerify(() => outside(disc()) === "" && outside(name()) === "", 2000, outside(disc()) + outside(name()))
+            // The row scrolls with the highlight, which takes its time over several cards.
+            tryVerify(() => outside(disc()) === "" && outside(name()) === "", 5000, outside(disc()) + outside(name()))
             const badge = findChild(card(), "profileCardPlayer")
             if (badge.visible)
                 shown(badge)
-            compare(card().opacity, 1, "the focused card is not dimmed")
+            tryVerify(() => card().opacity === 1, 5000, "the focused card is not dimmed")
         }
 
         function test_everything_is_on_screen_data() {
@@ -300,8 +302,8 @@ Item {
             compare(list.itemAtIndex(0).opacity, 1)
             for (let i = 0; i < last; ++i)
                 keyClick(Qt.Key_Right)
-            tryVerify(() => list.itemAtIndex(last).opacity === 1, 2000, "the focused card is whole")
-            tryVerify(() => list.itemAtIndex(0) !== null && list.itemAtIndex(0).opacity === Theme.peekOpacity, 2000,
+            tryVerify(() => list.itemAtIndex(last).opacity === 1, 5000, "the focused card is whole")
+            tryVerify(() => list.itemAtIndex(0) !== null && list.itemAtIndex(0).opacity === Theme.peekOpacity, 5000,
                       "and the first is cut now")
         }
 

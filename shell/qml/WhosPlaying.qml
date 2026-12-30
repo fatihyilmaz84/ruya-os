@@ -1155,15 +1155,14 @@ FocusScope {
                 objectName: "whosPlayingDetail"
                 anchors.horizontalCenter: parent.horizontalCenter
                 // Tight: two lines at most, centred in the line's room; else one line, its room reserved when empty.
-                // (A unit over two line boxes, so that the second is never elided by a rounding.)
-                y: prompt.tight ? -prompt.u / 2 : 0
-                height: foot.detailHeight + (prompt.tight ? prompt.u : 0)
+                height: foot.detailHeight
                 width: prompt.width - 2 * prompt.marginX
                 verticalAlignment: Text.AlignVCenter
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: prompt.tight ? Text.Wrap : Text.NoWrap
                 maximumLineCount: prompt.tight ? 2 : 1
-                lineHeight: prompt.tight ? prompt.lineBox(Theme.typeCaption) * prompt.u : 1
+                // Whole pixels, so that two lines never exceed the two line boxes by a rounding (and elide).
+                lineHeight: prompt.tight ? Math.floor(prompt.lineBox(Theme.typeCaption) * prompt.u) : 1
                 lineHeightMode: prompt.tight ? Text.FixedHeight : Text.ProportionalHeight
                 elide: Text.ElideRight
                 textFormat: Text.PlainText

@@ -19,7 +19,7 @@ Item {
 
     Component {
         id: shellComponent
-        Shell { anchors.fill: parent; version: "test"; focus: true }
+        Shell { width: host.width; height: host.height; version: "test"; focus: true }
     }
 
     SignalSpy { id: joinSpy; target: Input; signalName: "joinFinished" }

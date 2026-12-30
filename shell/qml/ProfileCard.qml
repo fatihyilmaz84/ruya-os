@@ -59,7 +59,8 @@ Item {
         anchors { horizontalCenter: parent.horizontalCenter; top: avatar.bottom; topMargin: (card.tight ? Theme.spaceXs : Theme.spaceM) * card.u }
         // Tight: a line box of its own, and 16 u narrower than the card, so the focus scale stays in the safe area.
         width: card.width - (card.tight ? Theme.spaceS * card.u : 0)
-        height: card.tight ? Math.round(Theme.typeBody * Theme.lineFactor) * card.u : implicitHeight
+        lineHeight: card.tight ? Math.round(Theme.typeBody * Theme.lineFactor) * card.u : 1
+        lineHeightMode: card.tight ? Text.FixedHeight : Text.ProportionalHeight
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
         textFormat: Text.PlainText
