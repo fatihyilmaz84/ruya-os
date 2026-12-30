@@ -221,7 +221,7 @@ PersonPage {
         objectName: "editProfileRefused_" + row
         visible: page.refusedRow === row
         text: page.refusedText
-        color: Theme.errorText
+        alert: true
     }
 
     SettingsPane {

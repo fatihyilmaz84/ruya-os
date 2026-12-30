@@ -132,7 +132,7 @@ FocusScope {
     readonly property Item viewport: view
     readonly property real scrollY: flick.contentY
     // Scroll cue (T-185): while rows exist beyond the first / last visible row, that row (the peek
-    // row) is drawn at Theme.peekOpacity. Never the focused row. Set by updatePeek().
+    // row) is drawn at Theme.peekOpacity. Never the focused row or an alert note. Set by updatePeek().
     property Item peekAbove: null
     property Item peekBelow: null
     // The one row that stands out (picked up to be moved, HomePane): every other one is drawn at Theme.peekOpacity, and
@@ -235,8 +235,9 @@ FocusScope {
     }
 
     function setPeek(above, below) {
-        peekAbove = above && !above.activeFocus ? above : null
-        peekBelow = below && !below.activeFocus ? below : null
+        const dims = r => r && !r.activeFocus && !(r as SettingNote)?.alert
+        peekAbove = dims(above) ? above : null
+        peekBelow = dims(below) ? below : null
         for (let i = 0; i < column.children.length; ++i) {
             const c = column.children[i]
             if (c && c.opacity !== undefined)

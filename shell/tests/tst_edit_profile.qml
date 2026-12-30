@@ -267,6 +267,21 @@ Item {
             tryCompare(find(data.item), "value", "Kim")
         }
 
+        // The sentence is read at every size: never dimmed as the scroll cue, and whole.
+        function test_a_refusal_is_readable_at_every_size_data() { return sizes() }
+        function test_a_refusal_is_readable_at_every_size(data) {
+            resize(data.h, data.size, data.edge)
+            openOwn()
+            for (const row of [["rowEditName", "name"], ["rowEditPlayerName", "player_name"]]) {
+                Profiles.mockFailGuests("updateProfile", "failed", 1)
+                retype(row[0], "Zoe")
+                const line = refusal(row[1])
+                tryVerify(() => line.visible, 2000)
+                tryVerify(() => isWhole(line, find("editProfileRows").viewport), 1000, row[0] + ": whole")
+                tryVerify(() => line.opacity === 1, 1000, row[0] + ": at full strength, not " + line.opacity)
+            }
+        }
+
         function test_a_refused_look_leaves_the_old_one_data() {
             return [{ tag: "100 %", size: 100 }, { tag: "150 %, no preview", size: 150 }, { tag: "200 %, no preview", size: 200 }]
         }
