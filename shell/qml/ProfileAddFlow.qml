@@ -2,7 +2,7 @@ import QtQuick
 import RuyaShell
 
 // Steps behind "Create profile": [new PIN, entered twice] -> [the signed-in admin's PIN] -> createProfile.
-// Non-visual; ProfileAddSheet owns the form (name, PIN yes/no) and the PinPad.
+// Non-visual; ProfileAddSheet owns the form (name, look, PIN yes/no) and the PinPad.
 //
 //   idle -> newPin (with a PIN only) -> adminPin -> creating -> idle
 //                                          ^            |
@@ -25,6 +25,7 @@ QtObject {
     property string adminId
     property string adminName
     property string name
+    property var look: ({})             // { avatar, color }, as CreateProfile takes them
     property string newPin
     property int request: 0             // the CreateProfile whose answer is awaited; 0: none
     // The one given up under the screen saver, while its answer may still come, and its name.
@@ -36,12 +37,13 @@ QtObject {
     signal madeLate(string name)        // the profile that was given up was made after all
 
     // `admin`: the signed-in admin's profile.
-    function start(admin, name, usePin) {
+    function start(admin, name, usePin, look) {
         if (active)
             return
         adminId = admin.id
         adminName = admin.name
         flow.name = name
+        flow.look = look
         if (usePin) {
             step = "newPin"
             pad.collect(qsTr("Choose a PIN for %1"), true, name)
@@ -83,7 +85,8 @@ QtObject {
                 flow.askLockout()
             } else if (flow.step === "adminPin") {
                 flow.step = "creating"
-                flow.request = Profiles.createProfile(admin, pin, { name: flow.name, role: "standard" }, flow.newPin)
+                flow.request = Profiles.createProfile(admin, pin,
+                                                      Object.assign({ name: flow.name, role: "standard" }, flow.look), flow.newPin)
             }
         }
         function onCancelled() { flow.abandon() }

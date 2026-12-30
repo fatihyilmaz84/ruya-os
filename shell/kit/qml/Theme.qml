@@ -230,6 +230,7 @@ QtObject {
     function cardCoverCaption(lines) { return lines > 1 ? cardCaptionHeight : spaceXs + 30 }
     readonly property real glyphSize: 40    // controller button glyph (hint bar)
     readonly property real focusRingWidth: 4
+    readonly property real personRingWidth: 6       // the focus ring of a person's disc (04 §5.19)
     readonly property real focusRingEdgeWidth: 2    // the line inside a ring that lies on a picture (ArtRing, 04 §4)
     readonly property real focusRingOffset: 7
     readonly property real hairline: 1      // outline of unfocused glass and neutral badges

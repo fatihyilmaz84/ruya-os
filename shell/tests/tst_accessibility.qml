@@ -538,6 +538,10 @@ Item {
             compare(focused().Accessible.name, "Name, Not set")
             keyClick(Qt.Key_Down)
             verify(find("rowNewRole") === null, "RUY-716: the add form has no role choice")
+            tryVerify(() => find("rowNewLook").activeFocus)
+            checkFocused("add form look")
+            compare(focused().Accessible.name, "Avatar and colour, Fox, Orange", "a random look is there from the start (the mock: the first)")
+            keyClick(Qt.Key_Down)
             tryVerify(() => find("rowNewPin").activeFocus)
             checkFocused("add form PIN toggle")
             keyClick(Qt.Key_Down)
@@ -559,7 +563,7 @@ Item {
 
             // The admin PIN pad, reached through Create (a name is set so Create goes ahead).
             entry.accepted("Kit")
-            tryVerify(() => find("rowNewPin").activeFocus, 2000, "the next row after the name")
+            tryVerify(() => find("rowNewLook").activeFocus, 2000, "the next row after the name")
             goToRow("formAccept")
             compare(focused().Accessible.name, "Create profile")
             keyClick(Qt.Key_Return)
@@ -571,8 +575,8 @@ Item {
             compare(Profiles.profiles.length, 3, "nothing was created")
         }
 
-        // Settings -> Profiles as an admin: open a profile's page (RUY-715), Rename (keyboard) and Delete
-        // (confirmation, PIN pad).
+        // Settings -> Profiles as an admin: open a profile's page (RUY-715), Edit profile (its rows, the look sheet and the
+        // keyboard) and Delete (confirmation, PIN pad).
         function test_profiles_manage_flow() {
             signInAsAdmin()
             openProfilesPane()
@@ -583,27 +587,51 @@ Item {
             tryVerify(() => row.activeFocus, 2000, "the Ada row has focus")
             checkFocused("profile row")
             compare(focused().Accessible.name.indexOf("Ada"), 0, "the row starts with the profile name")
-            keyClick(Qt.Key_Return)                      // open the profile's page: Rename and Delete
+            keyClick(Qt.Key_Return)                      // open the profile's page: Edit profile and Delete
             tryCompare(tc.shell, "currentPage", "managedProfile")
-            tryVerify(() => find("rowRename").activeFocus, 2000, "Rename takes focus")
-            checkFocused("managed profile rename")
-            checkFocused("manage rename")
-            compare(focused().Accessible.name, "Rename Ada")
+            tryVerify(() => find("rowManagedEdit").activeFocus, 2000, "Edit profile takes focus")
+            checkFocused("managed profile edit")
+            compare(focused().Accessible.name, "Edit profile")
             keyClick(Qt.Key_Down)
             tryVerify(() => find("rowDelete").activeFocus)
             checkFocused("manage delete")
             compare(focused().Accessible.name, "Delete Ada")
 
-            // Rename: the keyboard.
+            // Edit profile: its rows, the look sheet, the keyboard.
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)
-            const entry = find("managedProfileRenameEntry")
-            tryVerify(() => entry.shown && entry.activeFocus, 2000, "the rename keyboard opens")
-            verifyNamesChange(namesAlong(Qt.Key_Right, 4, "rename keyboard"), "rename keyboard")
-            // Back deletes a letter of "Ada" first and cancels once the field is empty.
-            for (let i = 0; i < 4 && entry.shown; ++i)
-                keyClick(Qt.Key_Escape)
-            tryVerify(() => find("rowRename").activeFocus, 2000, "Cancel gives focus back: " + describe(focused()))
+            tryVerify(() => find("rowEditLook") !== null && find("rowEditLook").activeFocus, 2000, "Edit profile opens")
+            compare(focused().Accessible.name, "Avatar and colour, Your letter, Red")
+            keyClick(Qt.Key_Return)
+            const look = find("editProfileLook")
+            tryVerify(() => look.shown && find("lookAvatar_").activeFocus, 2000, "on the avatar Ada has")
+            compare(look.Accessible.name, "Avatar and colour")
+            compare(focused().Accessible.name, "Your letter, chosen")
+            compare(focused().Accessible.checked, true)
+            keyClick(Qt.Key_Right)
+            checkFocused("look sheet avatar")
+            compare(focused().Accessible.name, "Fox")
+            compare(focused().Accessible.checked, false)
+            for (let i = 0; i < 8 && !look.onColors; ++i)
+                keyClick(Qt.Key_Down)
+            compare(focused().Accessible.name, "Colour: Red, chosen")
+            keyClick(Qt.Key_Right)
+            compare(focused().Accessible.name, "Colour: Orange")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowEditLook").activeFocus, 2000)
+            keyClick(Qt.Key_Down)
+            compare(focused().Accessible.name, "Name, Ada")
+            keyClick(Qt.Key_Down)
+            compare(focused().Accessible.name, "Player name, Not set")
+            keyClick(Qt.Key_Return)
+            const entry = find("editProfileEntry")
+            tryVerify(() => entry.shown && entry.activeFocus, 2000, "the keyboard opens")
+            verify(entry.Accessible.description.startsWith("Games see this name."), entry.Accessible.description)
+            verifyNamesChange(namesAlong(Qt.Key_Right, 4, "edit keyboard"), "edit keyboard")
+            keyClick(Qt.Key_Escape)                      // the field is empty: Back cancels
+            tryVerify(() => find("rowEditPlayerName").activeFocus, 2000, "Cancel gives focus back: " + describe(focused()))
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowManagedEdit").activeFocus, 2000, "Back on Ada's page: " + describe(focused()))
 
             // Delete: the confirmation names its action, then the admin PIN pad.
             keyClick(Qt.Key_Down)

@@ -104,7 +104,7 @@ Item {
         }
 
         function test_dpad_typing() {
-            openEntry("Profile name", "")
+            openEntry("Name", "")
             pressKey("shift")
             pressKey("a")                              // "A"
             pressKey("d")
@@ -408,6 +408,27 @@ Item {
         }
 
         // A held A that opened the keyboard (or is held on a key) acts once: the auto-repeats type nothing.
+        // One sentence under the field (04 §5.19): it takes room of its own, a screen reader hears it, and the next opening
+        // without one has neither.
+        function test_a_note_stands_under_the_field() {
+            openEntry("Player name", "", { allowEmpty: true })
+            const plain = entry.naturalHeight
+            const note = findChild(entry, "entryNote")
+            verify(!note.visible)
+            entry.close()
+            openEntry("Player name", "", { allowEmpty: true, note: "Games see this <b>name</b>." })
+            verify(note.visible)
+            compare(note.text, "Games see this <b>name</b>.")
+            compare(note.textFormat, Text.PlainText)
+            verify(entry.naturalHeight >= plain + note.height / entry.u, "counted in the height: " + entry.naturalHeight + " after " + plain)
+            verify(!note.truncated)
+            verify(entry.Accessible.description.startsWith("Games see this"), entry.Accessible.description)
+            entry.close()
+            openEntry("Name", "")
+            verify(!note.visible)
+            compare(entry.naturalHeight, plain)
+        }
+
         function test_a_held_accept_types_one_key() {
             openEntry("Name", "", {})
             keySender.hold(host.Window.window, Qt.Key_Return, 6)
@@ -514,7 +535,7 @@ Item {
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            openEntry("Profile name", "Ada")
+            openEntry("Name", "Ada")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Right)
             wait(600)

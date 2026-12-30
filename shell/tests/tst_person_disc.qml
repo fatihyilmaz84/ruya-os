@@ -161,6 +161,21 @@ Item {
             tryCompare(picture, "status", Image.Ready)
         }
 
+        // No name yet (Add profile, RUY-2360): the person glyph on the person's own colour, not an empty disc and not the guest.
+        function test_no_name_and_no_picture_draw_the_glyph() {
+            const disc = createTemporaryObject(discComponent, host, { name: "" })
+            const glyph = part(disc, "personGlyph")
+            for (const name of ["", "  "]) {
+                disc.name = name
+                verify(glyph.visible && !part(disc, "personInitial").visible)
+                verify(Qt.colorEqual(disc.color, "#c8372b"))
+                verify(!Qt.colorEqual(disc.color, Theme.guestGrey))
+            }
+            disc.name = " Ada"
+            verify(!glyph.visible && part(disc, "personInitial").visible)
+            compare(part(disc, "personInitial").text, "A")
+        }
+
         function test_no_picture_and_a_broken_one_draw_the_letter() {
             const disc = createTemporaryObject(discComponent, host)
             const letter = part(disc, "personInitial")

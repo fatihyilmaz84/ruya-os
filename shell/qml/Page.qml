@@ -25,6 +25,10 @@ FocusScope {
     property real topBarFoot: 0
     readonly property real headRoom: Math.max(0, contentArea.y - topBarFoot)
     property real headOpacity: 1
+    // What stands before the title, `spaceM` from it and centred on its line (the person of Edit profile, 04 §5.19); null
+    // for none.
+    property Component titleLead: null
+    readonly property real leadRoom: titleLeadSlot.item ? titleLeadSlot.width + Theme.spaceM * u : 0
     // The full name of the focused cover card, for the line over the hint bar (04 §5.13): CoverGrid's `focusedName`.
     property string focusedName: ""
     property string focusedLead: ""         // what stands before it, and the end of that which is never cut (FocusedName)
@@ -146,17 +150,26 @@ FocusScope {
         font: heading.font
         text: page.title
         elide: Text.ElideRight
-        elideWidth: Math.max(0, page.width - 2 * page.marginX)
+        elideWidth: Math.max(0, page.width - 2 * page.marginX - page.leadRoom)
     }
 
     PageTitle {
         id: heading
         objectName: "pageTitle"
-        marginX: page.marginX
+        marginX: page.marginX + page.leadRoom
         marginY: page.marginY
         u: page.u
         visible: !page.ownScreen
         text: page.width > 0 ? titleFit.elidedText : page.title
+        opacity: page.headOpacity
+    }
+
+    Loader {
+        id: titleLeadSlot
+        x: page.marginX
+        anchors.verticalCenter: heading.verticalCenter
+        active: page.titleLead !== null && !page.ownScreen
+        sourceComponent: page.titleLead
         opacity: page.headOpacity
     }
 
