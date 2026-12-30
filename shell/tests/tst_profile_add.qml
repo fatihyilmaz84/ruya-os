@@ -719,6 +719,62 @@ Item {
             compare(find("rowNewLook").value, "Dog", "the next person gets another one")
         }
 
+        // One look is left, then none: the last free one, then any (the mock: the first). Avatars and colours apart.
+        function test_the_last_free_look_and_none_left() {
+            const colors = Profiles.colors.map(c => c.id)
+            const avatars = Profiles.avatars.map(a => a.id)
+            const own = Profiles.profiles.map(p => p.color)
+            const free = colors.filter(c => !own.includes(c))
+            compare(own.length + free.length, 10)
+            for (let i = 0; i < avatars.length; ++i) {
+                if (i === free.length - 1)
+                    compare(Profiles.freshLook().color, free[free.length - 1], "one colour is left")
+                if (i === avatars.length - 1)
+                    compare(Profiles.freshLook().avatar, avatars[i], "one avatar is left")
+                Profiles.createProfile("p1", "1234", { name: "Person " + i, role: "standard", avatar: avatars[i],
+                                                       color: free[Math.min(i, free.length - 1)] }, "")
+                tryVerify(() => Profiles.profiles.length === 4 + i, 2000)
+                if (i === free.length - 1)
+                    compare(Profiles.freshLook().color, colors[0], "every colour is taken")
+            }
+            compare(Profiles.freshLook(), { avatar: avatars[0], color: colors[0] })
+        }
+
+        // Before a name is typed "Your letter" has no letter: the person glyph on the chosen colour stands for it, in the row,
+        // the grid and the preview; never an empty disc, and never the guest's grey. The preview has no name line then.
+        function test_your_letter_before_there_is_a_name_data() {
+            return [{ tag: "no name", name: "" }, { tag: "blanks", name: "  " }, { tag: "a name", name: "Mira" }]
+        }
+        function test_your_letter_before_there_is_a_name(data) {
+            host.width = 1920
+            host.height = 1080
+            openSheet()
+            sheet().newName = data.name
+            sheet().newAvatar = ""
+            const named = data.name.trim() !== ""
+            const mark = named ? "letter M" : "glyph"
+            const inRow = findChild(find("rowNewLook"), "lookRowDisc")
+            tryVerify(() => discShows(inRow) === mark, 1000, "in the row: " + discShows(inRow))
+            verify(Qt.colorEqual(inRow.color, "#b5500a"), "on the chosen colour")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            verify(look().shown && find("lookAvatar_").activeFocus)
+            for (const disc of [find("lookAvatar_"), find("lookPreviewDisc")]) {
+                compare(discShows(disc), mark)
+                verify(Qt.colorEqual(disc.fill, "#b5500a"), "on the chosen colour")
+            }
+            compare(find("lookPreviewName").visible, named)
+            compare(find("lookWord").text, "Your letter")
+            compare(discShows(find("lookAvatar_fox")), "")
+            const red = find("lookColor_red")
+            verify(findChild(red, "lookPlain").visible && discShows(red) === "", "a colour has nobody on it")
+        }
+        function discShows(item) {
+            const letter = findChild(item, "personInitial")
+            const glyph = findChild(item, "personGlyph")
+            return [letter.visible ? "letter " + letter.text : "", glyph.visible ? "glyph" : ""].filter(s => s !== "").join(" and ")
+        }
+
         // What is chosen in the sheet is the new profile's; the focus is on the row again. Closed and opened, the form keeps it.
         function test_the_look_is_chosen_in_its_sheet() {
             openSheet()
@@ -860,6 +916,13 @@ Item {
             openSheet()
             clearToasts()
             shoot("1-empty-" + tag)
+            sheet().newAvatar = ""
+            shoot("1b-letter-no-name-" + tag)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            shoot("1c-look-no-name-" + tag)
+            keyClick(Qt.Key_Escape)
+            sheet().newAvatar = "fox"
             toAccept()
             keyClick(Qt.Key_Return)
             shoot("2-no-name-" + tag)

@@ -13,6 +13,7 @@ SettingRow {
     kind: "page"
     label: qsTr("Avatar and colour")
     value: ProfileLooks.avatar(avatar).name
+    accessibleValue: value + ", " + ProfileLooks.color(colorId).name
     innerRoom: Theme.statusAvatarSize + Theme.spaceS
 
     PersonDisc {

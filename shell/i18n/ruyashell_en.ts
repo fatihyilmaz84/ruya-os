@@ -2969,18 +2969,18 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+32"/>
-        <location line="+191"/>
+        <location line="+194"/>
         <source>Name</source>
         <translation>Name</translation>
     </message>
     <message>
-        <location line="-186"/>
-        <location line="+195"/>
+        <location line="-189"/>
+        <location line="+198"/>
         <source>Player name</source>
         <translation>Player name</translation>
     </message>
     <message>
-        <location line="-193"/>
+        <location line="-196"/>
         <source>Games see this name. Leave it empty to stay “Player 1”.</source>
         <translation>Games see this name. Leave it empty to stay “Player 1”.</translation>
     </message>
@@ -2995,7 +2995,7 @@ This can&apos;t be undone.</translation>
         <translation>In games, if allowed</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+75"/>
         <source>Not set</source>
         <translation>Not set</translation>
     </message>
@@ -6462,18 +6462,18 @@ This can&apos;t be undone.</translation>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+162"/>
+        <location line="+164"/>
         <source>%1, chosen</source>
         <comment>Read aloud: an avatar or a colour</comment>
         <translation>%1, chosen</translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+75"/>
         <source>Avatar and colour</source>
         <translation>Avatar and colour</translation>
     </message>
     <message>
-        <location line="+103"/>
+        <location line="+104"/>
         <source>Colour</source>
         <translation>Colour</translation>
     </message>
@@ -8874,7 +8874,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfileAddSheet</name>
     <message>
-        <location filename="../qml/ProfileAddSheet.qml" line="+25"/>
+        <location filename="../qml/ProfileAddSheet.qml" line="+26"/>
         <source>Add profile</source>
         <translation>Add profile</translation>
     </message>
@@ -9127,7 +9127,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+230"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+231"/>
         <source>Guest</source>
         <translation>Guest</translation>
     </message>

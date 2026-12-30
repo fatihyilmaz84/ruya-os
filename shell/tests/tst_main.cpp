@@ -1,3 +1,4 @@
+#include "Announcements.h"
 #include "Audio.h"
 #include "CueMixer.h"
 #include "CueWav.h"
@@ -1192,6 +1193,7 @@ public slots:
             QVariantMap{{QStringLiteral("store"), jobPhasesOf(QStringLiteral("org.ruyaos.Store1.xml"))},
                         {QStringLiteral("play"), jobPhasesOf(QStringLiteral("org.ruyaos.Play1.xml"))}});
         engine->rootContext()->setContextProperty(QStringLiteral("artServer"), new ArtServer(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("announcements"), new Announcements(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("keySender"), new KeySender(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("shotsDir"),

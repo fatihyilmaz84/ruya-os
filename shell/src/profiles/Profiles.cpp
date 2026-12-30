@@ -5,6 +5,7 @@
 #include "DeviceSettings.h"
 #include "Input.h"
 #include "MockProfilesBackend.h"
+#include "FreeLooks.h"
 #include "ProfileAvatars.h"
 #include "ProfileColors.h"
 
@@ -259,16 +260,13 @@ QVariantList Profiles::avatars()
 QVariantMap Profiles::freshLook() const
 {
     const auto pick = [this](const QVariantList &all, const QString &key) {
-        QStringList ids;
-        QStringList free;
-        for (const QVariant &v : all) {
-            const QString id = v.toMap().value(QStringLiteral("id")).toString();
-            ids.append(id);
-            if (std::none_of(m_profiles.cbegin(), m_profiles.cend(),
-                             [&](const QVariant &p) { return p.toMap().value(key).toString() == id; }))
-                free.append(id);
-        }
-        const QStringList &from = free.isEmpty() ? ids : free;
+        const auto valuesOf = [](const QVariantList &records, const QString &name) {
+            QStringList out;
+            for (const QVariant &r : records)
+                out.append(r.toMap().value(name).toString());
+            return out;
+        };
+        const QStringList from = ruya::freeLooks(valuesOf(all, QStringLiteral("id")), valuesOf(m_profiles, key));
         return from.at(isMock() ? 0 : QRandomGenerator::global()->bounded(int(from.size())));
     };
     return {{QStringLiteral("avatar"), pick(avatars(), QStringLiteral("avatar"))},

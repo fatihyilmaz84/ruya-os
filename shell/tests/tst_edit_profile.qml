@@ -54,6 +54,7 @@ Item {
         }
 
         function cleanup() {
+            announcements.stop()
             Profiles.mockHoldTries(false)
             Display.setUiScale(0)
             DeviceSettings.language = "en"
@@ -165,6 +166,14 @@ Item {
         function test_an_admin_edits_somebody_else_without_a_pin(data) {
             openOther(data.id)
             compare(page().title, "Edit " + data.name)
+            goTo("rowEditName")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => entry().activeFocus, 2000)
+            compare(entry().title, "Name")
+            compare(entry().text, data.name, "it opens with the present name")
+            keyClick(Qt.Key_X)
+            keyClick(Qt.Key_Enter)
+            tryVerify(() => person(data.id).name === data.name + "x", 2000, "and what is typed comes after it")
             retype("rowEditName", "Zoe")
             tryVerify(() => person(data.id).name === "Zoe", 2000)
             tryCompare(page(), "title", "Edit Zoe")
@@ -172,6 +181,15 @@ Item {
             compare(tc.shell.currentPage, "editProfile", "no PIN pad, no toast, the page stays")
             compare(Notifications.model.count + Notifications.pending.length, 0)
             compare(person("p1").name, "Player One")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "managedProfile")
+            tryVerify(() => find("rowManagedEdit").activeFocus, 2000)
+            compare(find("page_managedProfile").title, "Zoe", "the person's page has the new name")
+            compare(findChild(find("rowDelete"), "label").text, "Delete Zoe")
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "settings")
+            tryVerify(() => find("profileRow_" + data.id).activeFocus, 2000)
+            compare(find("profileRow_" + data.id).label, "Zoe", "and so has the row in Manage profiles")
         }
 
         // Who may not edit: the page goes again at once, and only that page.
@@ -532,6 +550,65 @@ Item {
             compare(page().refusedRow, "")
         }
 
+        // The avatar is on its way and the colour waits: a refused avatar is said, although the row's next answer is good. A
+        // newer avatar takes the refused one's place, so nothing is said then, also when the colour waits with it.
+        function test_a_refusal_is_said_beside_a_wish_for_something_else_data() {
+            return [{ tag: "a colour waits", wishes: [{ color: "pink" }], said: true, avatar: "" },
+                    { tag: "a newer avatar waits", wishes: [{ avatar: "cat" }], said: false, avatar: "cat" },
+                    { tag: "both wait", wishes: [{ avatar: "cat" }, { color: "pink" }], said: false, avatar: "cat" }]
+        }
+        function test_a_refusal_is_said_beside_a_wish_for_something_else(data) {
+            openOwn()
+            openLook()
+            Profiles.mockHoldTries(true)
+            Profiles.mockFailGuests("updateProfile", "failed", 1)
+            page().change("look", { avatar: "fox" })
+            const first = page().changes.request
+            for (const wish of data.wishes)
+                page().change("look", wish)
+            Profiles.mockHoldTries(false)
+            Profiles.mockAnswerTry(first)
+            tryCompare(updateSpy, "count", 2)
+            compare([updateSpy.signalArguments[0][1], updateSpy.signalArguments[1][1]], ["failed", "ok"])
+            wait(20)
+            compare(person("p1").avatar, data.avatar)
+            compare(page().refusedRow, data.said ? "look" : "")
+            compare(look().refusal, data.said ? "Could not save the change. Try again." : "")
+        }
+
+        // A screen reader hears a refusal when it comes, once, and again when the next try is refused.
+        function test_a_refusal_is_announced() {
+            openOwn()
+            announcements.start()
+            Profiles.mockFailGuests("updateProfile", "failed", 1)
+            retype("rowEditName", "Zoe")
+            tryCompare(page(), "refusedRow", "name")
+            compare(announcements.heard(), ["Could not save the change. Try again."])
+            retype("rowEditName", "Ada")
+            tryCompare(page(), "refusedRow", "name")
+            compare(announcements.heard(), ["Could not save the change. Try again.", "Someone here is already called Ada."])
+            retype("rowEditName", "Kim")
+            tryCompare(find("rowEditName"), "value", "Kim")
+            compare(announcements.heard().length, 2, "a saved name says nothing")
+        }
+
+        // The disc and the player name stand centred on the card and the name is whole, whatever it changes to in place.
+        function test_the_player_name_on_the_card_is_whole_and_centred() {
+            openOwn()
+            const text = find("editProfileCardPlayer")
+            const row = text.parent
+            const room = text.width
+            for (const name of ["", "Al", "Nova", "WWWWWWWWWWWWWWWW", "Al", ""]) {
+                page().change("player_name", { player_name: name })
+                tryCompare(text, "text", name || "Player 1")
+                compare(text.width, room, "the room is the card's, not the text's")
+                const disc = row.children[0]
+                const right = row.width - text.x - text.contentWidth
+                verify(Math.abs(disc.x - right) <= 1.5, text.text + ": " + disc.x + " left, " + right + " right")
+                verify(disc.x >= 0 && (name.length > 10 || !text.truncated), text.text)
+            }
+        }
+
         // Back right after the last press loses nothing.
         function test_leaving_sends_what_waits() {
             openOwn()
@@ -846,6 +923,12 @@ Item {
             openLook()
             keyClick(Qt.Key_Right)
             shoot("Look-" + data.tag)
+            keyClick(Qt.Key_Left)
+            keyClick(Qt.Key_Left)
+            Profiles.mockFailGuests("updateProfile", "failed", 1)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => look().refusal !== "", 2000)
+            shoot("Look-refused-" + data.tag)
             for (let i = 0; i < 12 && !look().onColors; ++i)
                 keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Right)

@@ -2957,18 +2957,18 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+32"/>
-        <location line="+191"/>
+        <location line="+194"/>
         <source>Name</source>
         <translation>Ad</translation>
     </message>
     <message>
-        <location line="-186"/>
-        <location line="+195"/>
+        <location line="-189"/>
+        <location line="+198"/>
         <source>Player name</source>
         <translation>Oyuncu adı</translation>
     </message>
     <message>
-        <location line="-193"/>
+        <location line="-196"/>
         <source>Games see this name. Leave it empty to stay “Player 1”.</source>
         <translation>Oyunlar bu adı görür. Boş bırakırsanız “1. oyuncu” olur.</translation>
     </message>
@@ -2983,7 +2983,7 @@ Bu geri alınamaz.</translation>
         <translation>Oyunlarda, izin verilirse</translation>
     </message>
     <message>
-        <location line="+72"/>
+        <location line="+75"/>
         <source>Not set</source>
         <translation>Ayarlanmadı</translation>
     </message>
@@ -6407,18 +6407,18 @@ Bu geri alınamaz.</translation>
         <translation>Kapat</translation>
     </message>
     <message>
-        <location line="+162"/>
+        <location line="+164"/>
         <source>%1, chosen</source>
         <comment>Read aloud: an avatar or a colour</comment>
         <translation>%1, seçili</translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+75"/>
         <source>Avatar and colour</source>
         <translation>Avatar ve renk</translation>
     </message>
     <message>
-        <location line="+103"/>
+        <location line="+104"/>
         <source>Colour</source>
         <translation>Renk</translation>
     </message>
@@ -8801,7 +8801,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileAddSheet</name>
     <message>
-        <location filename="../qml/ProfileAddSheet.qml" line="+25"/>
+        <location filename="../qml/ProfileAddSheet.qml" line="+26"/>
         <source>Add profile</source>
         <translation>Profil ekle</translation>
     </message>
@@ -9053,7 +9053,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+230"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+231"/>
         <source>Guest</source>
         <translation>Misafir</translation>
     </message>

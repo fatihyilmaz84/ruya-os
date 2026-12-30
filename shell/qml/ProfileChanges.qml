@@ -77,8 +77,10 @@ QtObject {
             const values = changes.sent
             changes.request = 0
             changes.sent = ({})
-            // A newer wish of the row takes the refused one's place: its own answer counts.
-            if (status !== "ok" && changes.waiting[row] === undefined)
+            // A newer wish for the same thing takes the refused one's place: its own answer counts. A wish for something else
+            // of the row (the colour, after a refused avatar) does not.
+            const newer = changes.waiting[row] ?? {}
+            if (status !== "ok" && Object.keys(values).some(key => newer[key] === undefined))
                 changes.refused(row, status, values)
             changes.sendNext()
         }

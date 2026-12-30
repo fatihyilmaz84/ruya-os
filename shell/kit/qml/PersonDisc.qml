@@ -2,8 +2,8 @@ import QtQuick
 import RuyaKit
 
 // A person (04 §5.19): the one disc of every place and size. The person's colour with the avatar's picture
-// filling it, or the first letter of the name; a temporary guest is the grey disc with the person glyph. The
-// host gives the picture as a URL, so the kit knows no catalogue. The width is the size (px); the letter
+// filling it, or the first letter of the name, or, before there is a name, the person glyph; a temporary guest is
+// the grey disc with that glyph. The host gives the picture as a URL, so the kit knows no catalogue. The width is the size (px); the letter
 // and the glyph follow it.
 Rectangle {
     id: disc
@@ -19,6 +19,8 @@ Rectangle {
     // the theme's text ink, so they read on light and dark themes.
     property bool dimmed: false
     readonly property real strength: dimmed ? 0.5 : 1 // token-ok: 04 §5.19, a held seat
+    readonly property bool bare: !guest && (picture.toString() === "" || image.status === Image.Error)     // no picture to draw
+    readonly property string initial: CapsText.initial(name.trim())
     readonly property color ink: dimmed ? Theme.text : Theme.inkLight
 
     height: width
@@ -60,9 +62,9 @@ Rectangle {
     Text {
         objectName: "personInitial"
         anchors { centerIn: parent; horizontalCenterOffset: -disc.contentShift; verticalCenterOffset: -disc.contentShift }
-        visible: !disc.guest && (disc.picture.toString() === "" || image.status === Image.Error)
+        visible: disc.bare && disc.initial !== ""
         textFormat: Text.PlainText
-        text: disc.name.length > 0 ? CapsText.initial(disc.name) : ""
+        text: disc.initial
         color: disc.ink
         font.pixelSize: Math.max(1, Math.round(disc.width * 0.48)) // token-ok: 04 §5.19, a share of the disc
         font.weight: Theme.weightLight
@@ -71,7 +73,7 @@ Rectangle {
     Icon {
         objectName: "personGlyph"
         anchors { centerIn: parent; horizontalCenterOffset: -disc.contentShift; verticalCenterOffset: -disc.contentShift }
-        visible: disc.guest
+        visible: disc.guest || (disc.bare && disc.initial === "")
         name: "person"
         filled: true
         size: disc.width * 0.6 // token-ok: 04 §5.19, a share of the disc

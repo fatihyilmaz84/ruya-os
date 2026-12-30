@@ -175,12 +175,14 @@ FocusScope {
         color: Theme.scrim
     }
 
-    // One disc to choose: the 6 u ring and the scale of a focused person, and the dot of the chosen one.
+    // One disc to choose: a person's focus ring and scale, and the dot of the chosen one. `plain`: a colour, without anybody
+    // on it.
     component Choice: Item {
         id: choice
 
         property string word
         property bool chosen: false
+        property bool plain: false
         property alias letterOf: disc.name
         property alias fill: disc.fill
         property alias picture: disc.picture
@@ -199,13 +201,21 @@ FocusScope {
         PersonDisc {
             id: disc
             anchors.fill: parent
+            visible: !choice.plain
+        }
+        Rectangle {
+            objectName: "lookPlain"
+            anchors.fill: parent
+            visible: choice.plain
+            radius: width / 2
+            color: disc.fill
         }
         ArtRing {
             objectName: "lookRing"
             anchors.fill: parent
             radius: width / 2
             u: sheet.u
-            ringWidth: 6 // token-ok: the focus ring of a person, 04 §5.19
+            ringWidth: Theme.personRingWidth
             shown: choice.activeFocus
             edge: disc.picture.toString() !== ""
         }
@@ -297,6 +307,7 @@ FocusScope {
             }
             Text {
                 objectName: "lookPreviewName"
+                visible: sheet.personName.trim() !== ""     // a new profile before its name is typed
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
@@ -381,6 +392,7 @@ FocusScope {
                         opacity: sheet.strengthOf(sheet.colorsTop, sheet.colorDisc)
                         word: qsTr("Colour: %1", "Read aloud").arg(modelData.name)
                         chosen: index === sheet.chosenColor
+                        plain: true
                         fill: modelData.value
                     }
                 }

@@ -39,8 +39,8 @@ PersonPage {
         profile: page.last
         onRefused: (row, status, values) => {
             Sfx.error()
-            page.refusedRow = row
             page.refusedText = ProfileStatus.describeUpdate(status, values.name)
+            page.refusedRow = row
             if (row === "look" && page.look?.shown)
                 page.look.refusal = page.refusedText
         }
@@ -188,21 +188,25 @@ PersonPage {
                 }
             }
             CardText { text: qsTr("In games, if allowed") }
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: Theme.spaceS * page.u
+            // The disc and the name stand centred together, by what the name draws; the text itself has all the room there is.
+            Item {
+                width: parent.width
+                height: smallDisc.height
 
                 PersonDisc {
                     id: smallDisc
+                    x: (parent.width - width - playerText.anchors.leftMargin - Math.ceil(playerText.contentWidth)) / 2
                     width: Theme.statusAvatarSize * page.u
                     name: page.last.name
                     fill: page.last.tint
                     picture: page.last.picture
                 }
                 CardText {
+                    id: playerText
                     objectName: "editProfileCardPlayer"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, cardColumn.width - smallDisc.width - parent.spacing)
+                    anchors { left: smallDisc.right; leftMargin: Theme.spaceS * page.u; verticalCenter: parent.verticalCenter }
+                    width: cardColumn.width - smallDisc.width - anchors.leftMargin
+                    horizontalAlignment: Text.AlignLeft
                     text: page.playerName
                     font.pixelSize: Theme.typeBody * page.u
                 }
