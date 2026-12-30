@@ -4263,6 +4263,15 @@ function Test-AdrRefs {
     Record "ADR reference lint self-test" ($LASTEXITCODE -eq 0)
 }
 
+# The rules live in scripts\lint-stream-rules.ps1 (shared with CI): the two lists of ADR-074 point 2 are equal (RUY-2535).
+function Test-StreamRules {
+    Step "stream rules lint (the console and the profile's sound server drop the same properties from an app's stream)"
+    & (Join-Path $PSScriptRoot "lint-stream-rules.ps1")
+    Record "stream rules lint" ($LASTEXITCODE -eq 0)
+    & (Join-Path $PSScriptRoot "lint-stream-rules.ps1") -SelfTest
+    Record "stream rules lint self-test (a missing key, an extra key, a value that is not null, a list that is not found)" ($LASTEXITCODE -eq 0)
+}
+
 function Test-Duplicates {
     Step "duplicate-code lint (new copied blocks fail; old ones are on the baseline)"
     & (Join-Path $PSScriptRoot "lint-duplicates.ps1")
@@ -4378,6 +4387,7 @@ function Test-SourceLints {
     Test-FlatpakGlobal
     Test-BusPolicies
     Test-AdrRefs
+    Test-StreamRules
 }
 
 # RUY-2293: scripts\wait-for.sh, the agents' one way to wait, in Git's bash. No case depends on a time: the step
