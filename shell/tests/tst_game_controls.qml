@@ -216,7 +216,7 @@ Item {
             compare(target(ds, racer, "south"), "south")
             GameControls.setLayout("")
             settled()
-            verify(saves()[1].inherits === undefined, "Same as all games takes it out")
+            compare(stored(racer), [], "Same as all games takes it out, and nothing else was stored")
             compare(target(ds, racer, "south"), "east")
         }
 
@@ -457,6 +457,37 @@ Item {
             settled()
             compare(stored(racer), [])
             compare(toastTexts(), [])
+        }
+
+        // The same rule for the layout and for a stick (RUY-2500): no empty profile stays behind.
+        function test_no_profile_stays_after_the_last_value_is_taken_out_data() {
+            return [{ tag: "a button", put: () => GameControls.setTarget("l1", "west"), take: () => GameControls.unsetTarget("l1") },
+                    { tag: "the layout", put: () => GameControls.setLayout("nintendo"), take: () => GameControls.setLayout("") },
+                    { tag: "a stick", put: () => GameControls.setStick("left", "inner_deadzone", 0.2, false),
+                      take: () => GameControls.resetStick("left") }]
+        }
+        function test_no_profile_stays_after_the_last_value_is_taken_out(row) {
+            enter(ds, racer)
+            row.put()
+            settled()
+            compare(stored(racer).length, 1)
+            row.take()
+            settled()
+            compare(stored(racer), [])
+            verify(!GameControls.hasProfile, "Reset has nothing to do")
+        }
+
+        // What a slot holds cannot be read: it may differ, so it asks.
+        function test_applies_to_asks_when_what_it_replaces_cannot_be_read() {
+            given(racer, "wide", "", { mappings: [to("l1", "west")] })
+            given(racer, "own", "device:" + ds, { mappings: [to("l1", "west")] })
+            enter(ds, racer)
+            tryVerify(() => GameControls.appliesValue === "device:" + ds && GameControls.stored !== null, 2000)
+            askedSpy.clear()
+            Input.mockSetProfileStatusOnce("GetProfile", "failed")
+            GameControls.setAppliesTo("all")
+            tryCompare(askedSpy, "count", 1)
+            compare(askedSpy.signalArguments[0][1], [""])
         }
 
         // ---- refusals ----------------------------------------------------------------------------------

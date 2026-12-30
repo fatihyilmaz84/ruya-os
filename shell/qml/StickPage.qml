@@ -78,10 +78,19 @@ PadControlsPage {
         return v.toFixed(2).replace(".", Qt.locale(DeviceSettings.language).decimalPoint)
     }
 
-    // The big preview also needs the height of what it holds.
-    readonly property bool bigPreview: keepsColumn(760, body) && contentHeight >= 556 * u - 0.5      // token-ok: component-local, 04 §5.20
+    // The big preview also needs the height of what it holds: a long caption wraps and makes it taller. From the parts'
+    // own heights, which a hidden preview has too.
+    readonly property real previewWanted: 2 * Theme.spaceXl * u + responseName.implicitHeight + responsePlot.height + axes.height
+                                          + 2 * Theme.spaceXs * u + readout.implicitHeight + Math.max(20 * u, legendMetrics.height)
+                                          + 2 * Theme.spaceM * u
+    readonly property real roomHeight: contentHeight - whoseHeight
+    readonly property bool bigPreview: keepsColumn(760, body) && roomHeight >= previewWanted - 0.5
+    FontMetrics {
+        id: legendMetrics
+        font.pixelSize: Theme.typeCaption * page.u
+    }
     // The small square's side, and its panel's width, in u: the readout is 64 wide, `spaceS` right of the plot.
-    readonly property real squareSide: Math.min(240, contentHeight / u)                              // token-ok: component-local, 04 §5.20
+    readonly property real squareSide: Math.min(240, roomHeight / u)                                 // token-ok: component-local, 04 §5.20
     readonly property real squareWidth: pad ? squareSide + 72 : squareSide                           // token-ok: component-local, 04 §5.20
     readonly property bool smallPreview: !unread && !bigPreview && keepsColumn(squareWidth, body)
     readonly property bool readoutAbove: !unread && !bigPreview && !smallPreview && pad !== null
@@ -93,8 +102,9 @@ PadControlsPage {
         id: preview
         objectName: "stickPreview"
         visible: !page.unread && page.bigPreview     // a curve that was not read is not drawn; "can't be read" takes the page
+        y: page.whoseHeight
         width: 760 * page.u
-        height: Math.min(684 * page.u, parent.height)
+        height: Math.min(684 * page.u, page.roomHeight)
         radius: Theme.radiusL * page.u
         color: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
         GlassLayers {
@@ -134,6 +144,7 @@ PadControlsPage {
                 Column {
                     spacing: Theme.spaceXs * page.u
                     Text {
+                        id: responseName
                         text: qsTr("Response")
                         color: Theme.text
                         font.pixelSize: Theme.typeCaption * page.u
@@ -150,6 +161,7 @@ PadControlsPage {
                     }
                     // The axes' captions: a long one ("↑ Oyunun gördüğü") wraps rather than meet the other.
                     Item {
+                        id: axes
                         width: responsePlot.width
                         height: Math.max(axisLeft.height, axisRight.height)
                         Text {
@@ -175,6 +187,7 @@ PadControlsPage {
             }
 
             Text {
+                id: readout
                 objectName: "stickReadout"
                 text: qsTr("In %1 · Out %2").arg(page.decimal(responsePlot.r)).arg(page.decimal(responsePlot.out))
                 color: Theme.text
@@ -243,6 +256,7 @@ PadControlsPage {
         id: square
         objectName: "stickSquare"
         visible: page.smallPreview
+        y: page.whoseHeight
         width: page.squareWidth * page.u
         height: page.squareSide * page.u
         radius: Theme.radiusL * page.u
@@ -292,6 +306,7 @@ PadControlsPage {
         objectName: "stickReadoutLine"
         visible: page.readoutAbove
         x: Theme.spaceL * page.u
+        y: page.whoseHeight
         text: qsTr("In %1 · Out %2").arg(page.decimal(lineInput.r)).arg(page.decimal(lineInput.out))
         color: Theme.text
         font.pixelSize: Theme.typeBody * page.u
@@ -314,20 +329,18 @@ PadControlsPage {
         anchors { left: parent.left; right: parent.right
                   leftMargin: page.unread ? 0 : page.bigPreview ? page.besideColumn(760) : page.smallPreview ? page.besideColumn(page.squareWidth) : 0
                   rightMargin: page.unread ? Math.max(0, parent.width - 1100 * page.u) : 0; top: parent.top; bottom: parent.bottom
-                  topMargin: page.readoutAbove ? readoutLine.height + Theme.spaceS * page.u : 0 }
+                  topMargin: (page.readoutAbove ? readoutLine.height + Theme.spaceS * page.u : 0) + page.whoseHeight }
         u: page.u
         focus: true
         twoLineRows: true
         rowsHeld: !GameControls.ready
         onExitRequested: page.backRequested()
 
-        // One note over the rows: whose controls these are, and that there is no pad where no preview says it.
         SettingNote {
-            objectName: "stickNote"
-            readonly property string noPad: page.pad === null && !page.bigPreview ? qsTr("Connect a controller to see the stick move.") : ""
+            objectName: "noPadNote"
             u: page.u
-            visible: text !== ""
-            text: [GameControls.whoseLine, noPad].filter(line => line !== "").join("\n")
+            visible: page.pad === null && !page.bigPreview
+            text: qsTr("Connect a controller to see the stick move.")
         }
         SliderRow {
             id: innerRow

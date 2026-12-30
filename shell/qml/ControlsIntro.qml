@@ -18,18 +18,23 @@ Column {
     property real room: 0
 
     readonly property string profileName: Profiles.active.name ?? ""
-    readonly property string reach: itemTitle === "" ? qsTr("Changes here reach games only · Profile: %1").arg(profileName)
-        : runsGames ? qsTr("Changes here count for %1 and the games it runs · Profile: %2").arg(itemTitle).arg(profileName)
-        : qsTr("Changes here count for %1 only · Profile: %2").arg(itemTitle).arg(profileName)
-    readonly property string note: [GameControls.whoseLine, reach].filter(line => line !== "").join("\n")
+    // Where the line about whose controls these are shows (GameControls.whoseLine), the profile is not named again.
+    readonly property bool named: GameControls.whoseLine === ""
+    readonly property string note: itemTitle === ""
+            ? (named ? qsTr("Changes here reach games only · Profile: %1").arg(profileName) : qsTr("Changes here reach games only"))
+        : runsGames
+            ? (named ? qsTr("Changes here count for %1 and the games it runs · Profile: %2").arg(itemTitle).arg(profileName)
+                     : qsTr("Changes here count for %1 and the games it runs").arg(itemTitle))
+            : (named ? qsTr("Changes here count for %1 only · Profile: %2").arg(itemTitle).arg(profileName)
+                     : qsTr("Changes here count for %1 only").arg(itemTitle))
 
     width: 470 * u
     spacing: Theme.spaceM * u
 
     Icon {
         objectName: "controlsGlyph"
-        visible: height + intro.spacing + sentence.height + intro.spacing + profile.height
-                 + (whose.visible ? whose.height + intro.spacing : 0) <= intro.room + 0.5
+        visible: height + intro.spacing + sentence.height + intro.spacing + (intro.named ? profile.height : whose.height)
+                 <= intro.room + 0.5
         u: intro.u
         size: Theme.cardIconSize
         name: DeviceIcons.iconFor("controller", intro.family, intro.model)
@@ -61,6 +66,7 @@ Column {
         id: profile
         objectName: "controlsProfileName"
         width: parent.width
+        visible: intro.named
         textFormat: Text.PlainText          // a profile's own name
         text: qsTr("Profile: %1").arg(intro.profileName)
         color: Theme.text

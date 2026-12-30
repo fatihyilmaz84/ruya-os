@@ -33,13 +33,15 @@ import RuyaShell
 //  - the profile that applies in this level is the one an edit changes, whatever its slot; none: a new one for
 //    This <pad>, empty. Ids mean nothing ("game-" and 16 random hex digits).
 //  - `below` is what applies without this level (GetEffectiveProfile of `app`, or of all games), asked once per
-//    page; the profile's own values lie on top. A value the player sets is always stored, also one equal to it.
+//    page; the profile's own values lie on top. A layout or stick value the player sets is always stored, also one
+//    equal to it; a button set to what lies below is not (next).
 //  - "changed" means stored here. Layout "" is the one below, no `inherits`.
 //  - Applies to a wider slot saves under the id that slot has, empties the pad's narrower ones; a profile
 //    of this item left in no slot is deleted after each save (`sweepNext`; a refusal is tried again with the next).
 //  - Reset is ForgetItemControls: every pad's profiles of this item, after the save on its way.
-//  - A button set back to what lies below (`unsetTarget`, or pressing that button) takes its mapping out; a profile
-//    left with nothing goes, unless it hides a wider one that says something.
+//  - A button set back to what lies below (`unsetTarget`, or pressing that button) takes its mapping out. So do
+//    "Same as ..." for the layout and a stick's reset take out theirs. A profile left with nothing goes, unless it
+//    hides a wider one that says something (`changeTakenOut`).
 // Applies to asks first (`replaceAsked`) when the slots it replaces or empties hold something else (RUY-2500).
 // Also the words the pages share: button names by family (the glyphs: Glyphs.qml), the short pad name.
 QtObject {
@@ -388,12 +390,16 @@ QtObject {
     // What an input is before the profile's own mappings: what the layout makes of it (the built-in
     // preset), and for a game what lies below, under the layout the game names (it places the face buttons only).
     function presetTarget(source) {
-        if (item !== "" && (layout === "" || !["south", "east", "west", "north"].includes(source)))
+        if (item !== "" && !layoutPlaces(source))
             return mappedTarget((below?.mappings ?? []).find(m => m.from === source)) || source
         if (layout !== "nintendo")
             return source
         const swap = { south: "east", east: "south", west: "north", north: "west" }
         return swap[source] ?? source
+    }
+    // Whether the game's own layout says what lies below the source: it places the face buttons.
+    function layoutPlaces(source) {
+        return item !== "" && layout !== "" && ["south", "east", "west", "north"].includes(source)
     }
     function ownMapping(source) {
         return (doc?.mappings ?? []).find(m => m.from === source) ?? null
@@ -557,7 +563,10 @@ QtObject {
             d.inherits = "default"
         else
             delete d.inherits
-        change(d, "layout", false)
+        if (item !== "" && value === "")
+            changeTakenOut(d, "layout")
+        else
+            change(d, "layout", false)
     }
 
     // The layout in the pad's own device slot only (RUY-503, the pairing step): a profile of
@@ -696,10 +705,16 @@ QtObject {
         d.mappings = d.mappings.filter(m => m.from !== source)
         if (d.mappings.length === 0)
             delete d.mappings
+        changeTakenOut(d, "remap:" + source)
+        return true
+    }
+
+    // Saves a game's profile that a value was taken out of. One left with nothing is deleted, but not where it hides
+    // a wider one with something in it.
+    function changeTakenOut(d, tag) {
         const empty = d.mappings === undefined && d.settings === undefined && d.inherits === undefined
         const wider = empty ? applyingFor(pad, item, slotRank(slotOf(d.match))) : null
-        change(d, "remap:" + source, false, [], empty && !holds(wider, ""))
-        return true
+        change(d, tag, false, [], empty && !holds(wider, ""))
     }
 
     function setStick(side, key, value, debounce) {
@@ -738,7 +753,10 @@ QtObject {
             if (Object.keys(d.settings).length === 0)
                 delete d.settings
         }
-        change(d, "resetStick:" + side, false)
+        if (item !== "")
+            changeTakenOut(d, "resetStick:" + side)
+        else
+            change(d, "resetStick:" + side, false)
     }
 
     // `clears`: the slots to empty once `d` is saved and assigned (Applies to). `remove`: `d` says nothing any
@@ -1212,7 +1230,7 @@ QtObject {
     readonly property string whoseLine: {
         const holder = Input.navigator === "" ? "" : holderOf(Input.navigator)
         return holder === "" || holder === owner ? ""
-            : qsTr("These are the controls of %1. Yours don't change here.").arg(ControllerPads.playerName(owner))
+            : qsTr("These are %1's controls. Yours don't change here.").arg(ControllerPads.playerName(owner))
     }
     // The pad the pages are about: the one asked for (exactly: null once it is gone), "" the first connected
     // one (null without one); on a game's level (`level`) "" is none: the first one can be a guest's.

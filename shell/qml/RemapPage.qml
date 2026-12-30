@@ -8,7 +8,8 @@ import RuyaShell
 // what it acts as now (a glyph and a name, DemiBold when it differs from the layout, for a game when it is set there). Accept opens
 // RemapCapture; the first press on the pad becomes the target, the row updates in place and keeps
 // the focus, and once the change is saved a toast says "<name> now acts as <target>". Pressing the
-// button it already acts as changes nothing. No pad: the rows are dimmed and Accept says "Connect a
+// button it already acts as changes nothing. On a game's row of a button the game stores, Options takes that out
+// (GameControls.unsetTarget; the hint bar names it only there). No pad: the rows are dimmed and Accept says "Connect a
 // controller first.". Back (or Left) closes the page.
 PadControlsPage {
     id: page
@@ -30,18 +31,34 @@ PadControlsPage {
         if (!GameControls.ready)
             return                  // the profile is still being read: no dialog whose press would be dropped
         captureSlot.active = true
-        // A game that stores a mapping for this button offers to take it out (RUY-2500).
-        const below = page.ofGame && GameControls.ownMapping(source) !== null
-                      ? GameControls.belowText(page.pad, page.runBy, page.runByName, "remap") : ""
-        page.capture.open(source, page.pad.id, GameControls.shortName(page.pad.nameBase, page.pad.nameTail), page.family, below)
+        page.capture.open(source, page.pad.id, GameControls.shortName(page.pad.nameBase, page.pad.nameTail), page.family)
     }
 
-    // `input`: the pressed button, "" for what lies below the game.
     function applyCapture(source, input) {
-        if (input === "" ? !GameControls.unsetTarget(source) : !GameControls.setTarget(source, input))
-            return                              // the same button: no change
         const title = qsTr("%1 now acts as %2").arg(GameControls.buttonName(source, page.family))
-                                              .arg(GameControls.buttonName(GameControls.targetOf(source), page.family))
+                                              .arg(GameControls.buttonName(input, page.family))
+        if (!GameControls.setTarget(source, input))
+            return                              // the same button: no change
+        sayWhenSaved(source, title)
+    }
+
+    // What a game stores for a button can be taken out with Options on its row (RUY-2500): what it acts as then, "" when
+    // nothing is stored. A face button of a game with its own layout goes back to that layout.
+    function belowOf(source) {
+        if (!page.ofGame || GameControls.ownMapping(source) === null)
+            return ""
+        return GameControls.layoutPlaces(source) ? qsTr("Same as the button layout")
+                                                : GameControls.belowText(page.pad, page.runBy, page.runByName, "remap")
+    }
+    function takeBack(source) {
+        const name = GameControls.buttonName(source, page.family)
+        const title = GameControls.layoutPlaces(source) ? qsTr("%1: same as the button layout").arg(name)
+                    : GameControls.appHolds(page.pad, page.runBy, "remap") ? qsTr("%1: same as %2").arg(name).arg(page.runByName)
+                    : qsTr("%1: same as all games").arg(name)
+        if (GameControls.unsetTarget(source))
+            sayWhenSaved(source, title)
+    }
+    function sayWhenSaved(source, title) {
         const next = Object.assign({}, pendingToasts)
         next["remap:" + source] = { title: title, detail: page.pad ? page.pad.name : "" }
         pendingToasts = next
@@ -71,7 +88,9 @@ PadControlsPage {
         property string targetPosition
         property string targetName
         property bool changed: false
+        property string belowName: ""   // what Options puts it back to, "" without that
         signal activated()
+        signal takenBack()
 
         // Every name a button could act as, so that a capture never changes the row's form.
         property var targetNames: []
@@ -84,7 +103,9 @@ PadControlsPage {
             font.weight: Theme.weightDemiBold
         }
         // Back only while the pad is gone (the row is dimmed, ControlState.resolveHints).
-        hints: [{ action: "accept", text: qsTr("Change") }, { action: "back", text: qsTr("Back") }]
+        hints: [{ action: "accept", text: qsTr("Change") },
+                ...(belowName !== "" && !dimmed ? [{ action: "options", text: belowName }] : []),
+                { action: "back", text: qsTr("Back") }]
         trailingWidth: wraps ? 0 : valueRow.width + Theme.spaceS * u
 
         Row {
@@ -116,9 +137,20 @@ PadControlsPage {
         }
         Keys.onReturnPressed: event => ControlState.once(event, () => accept())
         Keys.onEnterPressed: event => ControlState.once(event, () => accept())
+        Keys.onMenuPressed: event => {
+            if (belowName === "" || dimmed) {
+                event.accepted = false
+                return
+            }
+            ControlState.once(event, () => {
+                Sfx.select()
+                takenBack()
+            })
+        }
     }
 
     readonly property bool columnShown: keepsColumn(470, body)
+    whoseInColumn: columnShown
 
     ControlsIntro {
         id: intro
@@ -135,7 +167,8 @@ PadControlsPage {
     SettingsPane {
         id: body
         objectName: "remapBody"
-        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom
+                  topMargin: page.whoseHeight }
         u: page.u
         focus: true
         twoLineRows: true
@@ -161,7 +194,9 @@ PadControlsPage {
                 changed: GameControls.isChanged(modelData)
                 targetNames: page.sourceNames
                 dimmed: page.pad === null
+                belowName: page.belowOf(modelData)
                 onActivated: page.startCapture(modelData)
+                onTakenBack: page.takeBack(modelData)
             }
         }
     }
@@ -179,7 +214,6 @@ PadControlsPage {
                 objectName: "remapCapture"
                 u: page.u
                 onCapturedInput: input => page.applyCapture(captureDialog.source, input)
-                onBelowChosen: page.applyCapture(captureDialog.source, "")
             }
         }
     }

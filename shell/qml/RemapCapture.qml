@@ -5,8 +5,7 @@ import RuyaShell
 // Remap buttons -> the capture dialog (RUY-465, 06 §7): "Press the new button for <name>". A dialog
 // card (04 §5) with the source's glyph at 80 u (`glyphSize` × 2, a literal of this dialog), an
 // arrow and an 80 u empty slot ringed in `focusRing` with "?", a 480 u ProgressBar draining over
-// 5 s, and "Any button on the <pad>.". Opened with `below` ("Same as all games"), a last line offers it: every
-// button is a target, so a stick pushed far is the choice (belowChosen(); RUY-2500).
+// 5 s, and "Any button on the <pad>.".
 //
 // It reads the pad's live test stream (PadTest, while it is open and `covered` is false; covered, the
 // 5 s wait and start again on return), not the navigation keys: the first press of a remappable input (a trigger past a quarter) is the new
@@ -24,7 +23,6 @@ DialogCard {
     property string padName: ""         // the short name: "DualSense"
     property string family: ""
     property string source: ""          // the input being remapped
-    property string below: ""           // what a stick offers instead of a button; "" offers nothing
     property Item returnTo: null
     // Something else has the keys: the Hub or a system dialog lies over this one. (Page.covered is true under this dialog too.)
     readonly property bool covered: !activeFocus
@@ -33,11 +31,6 @@ DialogCard {
     readonly property int escGraceMs: 150
     readonly property int guardMs: 250
     readonly property int guardMaxMs: 1500
-    readonly property int stickChoice: 24000    // how far a stick is pushed to choose `below` (of 32767)
-    readonly property int stickRest: 8000
-    // The stick axes already pushed when the wait began: they count once they have rested.
-    property var heldAxes: []
-    property double waitingSince: 0
 
     // The capture is over (captured or cancelled), the dialog fades out but may still hold the keys.
     property bool closing: false
@@ -54,15 +47,13 @@ DialogCard {
         : [{ actions: [], text: qsTr("Any button counts. Wait 5 seconds to cancel.") }]
 
     signal capturedInput(string input)
-    signal belowChosen()
     signal cancelled()
     signal closed()
 
     fitToScreen: true
 
-    function open(source, padId, padName, family, below) {
+    function open(source, padId, padName, family) {
         returnTo = Window.activeFocusItem
-        dialog.below = below ?? ""
         dialog.source = source
         dialog.padId = padId
         dialog.padName = padName
@@ -78,8 +69,6 @@ DialogCard {
     // The whole 5 s window, from now.
     function wait() {
         remaining = 1
-        heldAxes = []
-        waitingSince = Date.now()
         drain.restart()
         timeout.restart()
     }
@@ -102,25 +91,6 @@ DialogCard {
         return GameControls.isAxis(input) ? value >= 8192 : value !== 0
     }
 
-    function isStick(input) {
-        return ["left_x", "left_y", "right_x", "right_y"].includes(input)
-    }
-    // Whether this event is the choice of `below`.
-    function choosesBelow(input, value) {
-        if (below === "" || !isStick(input))
-            return false
-        const far = Math.abs(value)
-        if (far <= stickRest) {
-            heldAxes = heldAxes.filter(a => a !== input)
-            return false
-        }
-        if (far < stickChoice)
-            return false
-        if (Date.now() - waitingSince < guardMs && !heldAxes.includes(input))
-            heldAxes = heldAxes.concat([input])
-        return !heldAxes.includes(input)
-    }
-
     function capture(input) {
         if (closing)
             return
@@ -133,10 +103,7 @@ DialogCard {
         drain.stop()
         shown = false
         guard.start()
-        if (isStick(input))
-            dialog.belowChosen()
-        else
-            dialog.capturedInput(input)
+        dialog.capturedInput(input)
     }
 
     function cancel() {
@@ -194,15 +161,13 @@ DialogCard {
     PadTest {
         padId: dialog.shown || dialog.closing ? dialog.padId : ""
         covered: dialog.covered
-        holdLeftStick: dialog.below !== ""   // a stick pushed for `below` sends no navigation keys
         onInput: (input, value, source) => {
             if (dialog.closing) {
-                if (dialog.captured === input && (dialog.isStick(input) ? Math.abs(value) <= dialog.stickRest
-                                                                         : !dialog.pressOf(input, value)))
+                if (dialog.captured === input && !dialog.pressOf(input, value))
                     dialog.capturedReleased = true
                 return
             }
-            if (dialog.shown && (dialog.pressOf(input, value) || dialog.choosesBelow(input, value)))
+            if (dialog.shown && dialog.pressOf(input, value))
                 dialog.capture(input)
         }
         onRefused: {
@@ -292,19 +257,6 @@ DialogCard {
         textFormat: Text.PlainText          // a pad's own name
         text: qsTr("Any button on the %1.").arg(dialog.padName)
         color: Theme.textDim
-        font.pixelSize: Theme.typeBody * dialog.u
-        wrapMode: Text.Wrap
-        horizontalAlignment: Text.AlignHCenter
-    }
-
-    Text {
-        objectName: "remapCaptureBelow"
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: dialog.textMax
-        visible: dialog.below !== ""
-        textFormat: Text.PlainText          // an app's own name
-        text: qsTr("Move a stick for “%1”.").arg(dialog.below)
-        color: Theme.text
         font.pixelSize: Theme.typeBody * dialog.u
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter

@@ -82,8 +82,8 @@ PadControlsPage {
         resetSlot.active = true
         const dialog = resetConfirm
         const names = slots.map(slotLabel)
-        dialog.customTitle = qsTr("Replace these controls?")
-        dialog.detail = qsTr("What is set for %1 is replaced.").arg(names.join(", "))
+        dialog.customTitle = qsTr("Replace the settings for %1?").arg(names.join(", "))
+        dialog.detail = qsTr("What you see here takes their place. This can't be undone.")
         dialog.customConfirmName = qsTr("Replace")
         dialog.asked = value
         dialog.open("custom")
@@ -91,13 +91,17 @@ PadControlsPage {
 
     Connections {
         target: GameControls
-        enabled: !page.covered
+        // Something laid over the page meanwhile (the Hub): no question there, and the row goes back to what is so.
         function onReplaceAsked(value, slots) {
-            page.askReplace(value, slots)
+            if (page.covered)
+                appliesRow.value = GameControls.appliesValue
+            else
+                page.askReplace(value, slots)
         }
     }
 
     readonly property bool columnShown: keepsColumn(470, body)
+    whoseInColumn: columnShown
 
     ControlsIntro {
         id: intro
@@ -114,7 +118,8 @@ PadControlsPage {
     SettingsPane {
         id: body
         objectName: "controlsBody"
-        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom
+                  topMargin: page.whoseHeight }
         u: page.u
         focus: true
         twoLineRows: true
@@ -139,8 +144,12 @@ PadControlsPage {
         SettingNote {
             objectName: "otherPadNote"
             u: page.u
+            readonly property string names: GameControls.otherPads.join(", ")
             visible: GameControls.otherPads.length > 0
-            text: qsTr("Changes here don't reach %1.").arg(GameControls.otherPads.join(", "))
+            // Under "All controllers" the reason is theirs: they have settings of their own.
+            text: GameControls.appliesValue !== "all" ? qsTr("Changes here don't reach %1.").arg(names)
+                : GameControls.otherPads.length === 1 ? qsTr("%1 has its own settings; changes here don't reach it.").arg(names)
+                : qsTr("%1 have their own settings; changes here don't reach them.").arg(names)
         }
 
         ChoiceRow {

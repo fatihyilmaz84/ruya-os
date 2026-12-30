@@ -159,9 +159,9 @@ Item {
                 seen.add(item)
             }
             const first = shown[0]
-            // A note under a row is never on top without it (the first note of the column has its row under it).
+            // A note under a row is never on top without it (the column's first notes have their row under them).
             if (isNote(first) && !first.activeFocus)
-                compare(items.indexOf(first), 0, where + ": " + first.objectName + " is on top without its row")
+                verify(items.slice(0, items.indexOf(first)).every(i => isNote(i)), where + ": " + first.objectName + " is on top without its row")
         }
 
         // Every text the pane holds by itself has been whole in view (04 §5.20). A heading is read with what stands
@@ -299,10 +299,17 @@ Item {
             for (const [key, body, extra] of [["controls", "controlsBody", {}], ["controlsStick", "stickBody", { side: "left" }],
                                               ["controlsRemap", "remapBody", {}]]) {
                 const page = open(key, Object.assign({ id: ds, item: racer, title: "Turbo Racer" }, extra), body)
-                const whose = findChild(page, key === "controlsStick" ? "stickNote" : data.scale === 200 ? "columnNote" : "controlsWhose")
-                tryVerify(() => whose.visible && whose.text.startsWith(GameControls.whoseLine), 2000, key)
+                const whose = findChild(page, key !== "controlsStick" && data.scale !== 200 ? "controlsWhose" : "whoseLine")
+                tryVerify(() => whose.visible && whose.text === GameControls.whoseLine, 2000, key)
                 verify(GameControls.whoseLine !== "", key)
-                wait(50)
+                wait(Theme.focusMs + 100)
+                // One whole line over the rows, on screen from the start, the focus on a row.
+                if (whose.objectName === "whoseLine") {
+                    const pane = findChild(page, body)
+                    verify(!whose.truncated && whose.lineCount === 1, data.tag + " " + key + ": the line is whole")
+                    verify(rect(whose, page).y + whose.height <= rect(pane, page).y + 0.5, data.tag + " " + key + ": over the rows")
+                    verify(column(pane).find(c => c.activeFocus) !== undefined, key + ": the focus is on a row")
+                }
                 walk(page, findChild(page, body), data.tag + " " + key)
                 if (key === "controlsStick") {
                     // A long second line would push the bar out: every slider keeps one to see and use.
@@ -316,19 +323,28 @@ Item {
                     tryVerify(() => find("page_" + key) === null, 3000, "the page has gone")
                 }
             }
-            for (let i = 0; i < 20 && !find("remap_south").activeFocus; ++i)
-                keyClick(Qt.Key_Up)
-            if (!find("remap_south").activeFocus)
-                keyClick(Qt.Key_Down)         // a note that is a stop of its own stands over the first row
-            tryVerify(() => find("remap_south").activeFocus)
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("remapCaptureBelow") !== null && find("remapCaptureBelow").visible, 2000, "the dialog offers it")
-            wait(Theme.pageMs + 100)
-            verifyInSafeArea(find("remapCapturePanel"), data.edge, "the card")
-            verifyInSafeArea(find("remapCaptureBelow"), data.edge, "the line")
-            verify(!find("remapCaptureBelow").truncated)
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => find("remapBody").activeFocus, 3000)
+        }
+
+        // The big preview goes where what it holds is taller than the page: in Turkish at a wide screen edge a caption
+        // wraps.
+        function test_the_big_preview_holds_what_it_shows_data() {
+            return [{ tag: "en-100", lang: "en", scale: 100, w: 1920, h: 1080, big: true },
+                    { tag: "tr-100", lang: "tr", scale: 100, w: 1920, h: 1080, big: true },
+                    { tag: "tr-edge-100", lang: "tr", scale: 100, w: 1920, h: 1080, edge: 0.1, big: false }]
+        }
+        function test_the_big_preview_holds_what_it_shows(data) {
+            start(data)
+            const page = open("controlsStick", { id: ds, side: "left" }, "stickBody")
+            const preview = findChild(page, "stickPreview")
+            compare(preview.visible, data.big, data.tag + ": the big preview, " + page.contentHeight + " for " + page.previewWanted)
+            compare(findChild(page, "stickSquare").visible, !data.big)
+            if (data.big) {
+                const live = findChild(page, "stickPreviewLive")
+                tryVerify(() => live.y + live.height <= preview.height - Theme.spaceXl * page.u + 0.5, 2000,
+                          data.tag + ": it ends inside its panel: " + live.height + " in " + preview.height)
+                verify(Math.abs(live.height + 2 * Theme.spaceXl * page.u - page.previewWanted) <= 2 * page.u,
+                       "what was counted is what is there: " + live.height + " for " + page.previewWanted)
+            }
         }
 
         // 04 §5.20 "Which game": the game first, recognisable also where its name is very long, and the page's name after

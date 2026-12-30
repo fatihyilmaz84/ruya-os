@@ -472,8 +472,17 @@ Item {
             given(racer, "all", "", { mappings: [to("l1", "west")] })
             tryVerify(() => GameControls.hasProfile)
             verify(!line(), "the same one for every controller")
+            given(racer, "theirs", "device:" + xbox, { mappings: [to("l1", "north")] })
+            tryVerify(line, 2000)
+            compare(GameControls.appliesValue, "all")
+            compare(find("otherPadNote").text, ControllerPads.controllers().find(p => p.id === xbox).name
+                                               + " has its own settings; changes here don't reach it.")
+            given(racer, "theirs", "device:" + xbox, {})
+            Input.assignProfile("p2", racer, "device:" + xbox, "")
+            tryVerify(() => !line(), 2000)
             given(racer, "empty", "device:" + ds, {})
             tryVerify(line, 2000, "the others have another")
+            tryVerify(() => GameControls.appliesValue === "device:" + ds, 2000)
             compare(find("otherPadNote").text, "Changes here don't reach " + [ds, xbox, pro].filter(id => id !== GameControls.pad.id).map(id => ControllerPads.controllers().find(p => p.id === id)).sort((a, b) => ControllerPads.controllers().findIndex(p => p.id === a.id) - ControllerPads.controllers().findIndex(p => p.id === b.id)).map(p => p.name).join(", ") + ".")
             Input.joinPlayer(xbox, "p1")
             Input.joinPlayer(pro, "p3")
@@ -517,12 +526,27 @@ Item {
             return pad
         }
 
-        function test_a_stick_in_the_capture_takes_one_button_back_data() {
-            return [{ tag: "a game en", item: racer, lang: "en", text: "Move a stick for “Same as all games”.", value: "Same as all games" },
-                    { tag: "a game tr", item: racer, lang: "tr", text: "“Tüm oyunlarla aynı” için bir çubuğu oynatın.", value: "Tüm oyunlarla aynı" },
-                    { tag: "a ROM", item: rom, lang: "en", text: "Move a stick for “Same as DuckStation”.", value: "Same as DuckStation" }]
+        // A button the game stores, made through the capture: L1 as Square.
+        function storeL1(pad) {
+            Input.mockTestInput(pad, "west", 1, "raw:pad:1:308")
+            Input.mockTestInput(pad, "west", 0, "raw:pad:1:308")
+            tryVerify(() => find("remap_l1").activeFocus, 3000)
+            settled()
+            verify(find("remap_l1").changed)
         }
-        function test_a_stick_in_the_capture_takes_one_button_back(data) {
+        function hintTexts() {
+            return find("page_controlsRemap").hints.map(h => h.text)
+        }
+
+        function test_options_takes_one_button_back_data() {
+            return [{ tag: "a game en", item: racer, lang: "en", hint: "Same as all games", toast: "L1: same as all games",
+                      value: "Same as all games" },
+                    { tag: "a game tr", item: racer, lang: "tr", hint: "Tüm oyunlarla aynı", toast: "L1: tüm oyunlarla aynı",
+                      value: "Tüm oyunlarla aynı" },
+                    { tag: "a ROM", item: rom, lang: "en", hint: "Same as DuckStation", toast: "L1: same as DuckStation",
+                      value: "Same as DuckStation" }]
+        }
+        function test_options_takes_one_button_back(data) {
             DeviceSettings.language = data.lang
             start()
             if (data.item === rom) {
@@ -533,30 +557,20 @@ Item {
             openControls()
             openRemap()
             focusRow("remap_l1")
-            let pad = openCapture()
-            compare(find("remapCapture").below, "", "nothing is stored for the button yet")
-            Input.mockTestInput(pad, "left_x", 32000, "raw:pad:3:0")
-            wait(350)
-            verify(find("remapCapture").shown, "a stick does nothing then")
-            Input.mockTestInput(pad, "left_x", 0, "raw:pad:3:0")
-            Input.mockTestInput(pad, "west", 1, "raw:pad:1:308")
-            Input.mockTestInput(pad, "west", 0, "raw:pad:1:308")
-            tryVerify(() => find("remap_l1").activeFocus, 3000)
+            verify(!hintTexts().includes(data.hint), "nothing is stored for the button yet")
+            keyClick(Qt.Key_Menu)
+            verify(find("remap_l1").activeFocus && !GameControls.busy, "Options does nothing then")
+            storeL1(openCapture())
+            compare(hintTexts().length, 3)
+            compare(hintTexts()[1], data.hint)
+            clearToasts()
+            keyClick(Qt.Key_Menu)
             settled()
-            verify(find("remap_l1").changed)
-            pad = openCapture()
-            const line = find("remapCaptureBelow")
-            tryVerify(() => line.visible)
-            compare(line.text, data.text)
-            wait(350)
-            Input.mockTestInput(pad, "right_y", 12000, "raw:pad:3:4")
-            compare(find("remapCapture").shown, true, "a small move is not the choice")
-            Input.mockTestInput(pad, "right_y", -32000, "raw:pad:3:4")
-            tryVerify(() => !find("remapCapture").shown, 2000)
-            Input.mockTestInput(pad, "right_y", 0, "raw:pad:3:4")
-            tryVerify(() => find("remap_l1").activeFocus, 3000, "the focus is back on the button")
-            settled()
+            verify(find("remap_l1").activeFocus, "the focus stays on the row")
             verify(!find("remap_l1").changed)
+            compare(hintTexts().length, 2)
+            tryVerify(() => Notifications.model.count > 0, 2000)
+            compare(Notifications.model.get(0).text, data.toast)
             compare(GameControls.profiles.filter(r => GameControls.isOf(r, data.item)).length, 0, "nothing stays stored")
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "controls")
@@ -564,31 +578,28 @@ Item {
             compare(tc.shell.focusRepairs, 0)
         }
 
-        // A stick held from before the dialog opened is not a choice until it has rested.
-        function test_a_stick_already_held_is_no_choice() {
+        // A face button of a game with its own layout goes back to that layout, not to all games.
+        function test_a_face_button_goes_back_to_the_games_own_layout() {
             start()
-            given(racer, "own", "", { mappings: [to("l1", "west")] })
+            given(racer, "own", "", { inherits: "nintendo", mappings: [to("south", "west")] })
             openOptions(racer)
             openControls()
             openRemap()
-            focusRow("remap_l1")
-            const pad = openCapture()
-            Input.mockTestInput(pad, "left_y", 30000, "raw:pad:3:1")
-            wait(350)
-            Input.mockTestInput(pad, "left_y", 31000, "raw:pad:3:1")
-            verify(find("remapCapture").shown)
-            Input.mockTestInput(pad, "left_y", 0, "raw:pad:3:1")
-            Input.mockTestInput(pad, "left_y", 30000, "raw:pad:3:1")
-            tryVerify(() => !find("remapCapture").shown, 2000)
-            Input.mockTestInput(pad, "left_y", 0, "raw:pad:3:1")
-            tryVerify(() => find("remap_l1").activeFocus, 3000)
+            verify(find("remap_south").activeFocus)
+            compare(hintTexts()[1], "Same as the button layout")
+            keyClick(Qt.Key_Menu)
+            settled()
+            compare(find("remap_south").targetPosition, "east", "the game's Nintendo labels")
+            tryVerify(() => Notifications.model.count > 0, 2000)
+            compare(Notifications.model.get(0).text, GameControls.buttonName("south", GameControls.pad.family)
+                                                     + ": same as the button layout")
         }
 
         // ---- whose controls (RUY-2500) -----------------------------------------------------------------
 
         function test_the_pages_say_whose_controls_these_are_data() {
-            return [{ tag: "en a game", item: racer, lang: "en", text: "These are the controls of Ada. Yours don't change here." },
-                    { tag: "tr all games", item: "", lang: "tr", text: "Bunlar Ada adlı oyuncunun kontrolleri. Sizinkiler burada değişmez." }]
+            return [{ tag: "en a game", item: racer, lang: "en", text: "These are Ada's controls. Yours don't change here." },
+                    { tag: "tr all games", item: "", lang: "tr", text: "Kontroller: Ada. Sizinkiler burada değişmez." }]
         }
         function test_the_pages_say_whose_controls_these_are(data) {
             DeviceSettings.language = data.lang
@@ -602,11 +613,14 @@ Item {
                 tc.shell.openPage(key, { id: ds, item: data.item, side: "left", title: data.item === "" ? "" : "Turbo Racer" })
                 tryCompare(tc.shell, "currentPage", key)
                 tryVerify(() => find(first) && find(first).activeFocus, 3000, "the focus is on the first row")
-                const note = () => findChild(find("page_" + key), key === "controlsStick" ? "stickNote" : "controlsWhose")
+                const note = () => findChild(find("page_" + key), key === "controlsStick" ? "whoseLine" : "controlsWhose")
+                const profile = () => key === "controlsStick" ? null : findChild(find("page_" + key), "controlsProfileName")
                 verify(!note().visible, key + ": player 1 navigates")
+                verify(profile() === null || profile().visible)
                 Input.setNavigator(pro)
                 tryVerify(() => note().visible, 2000, key)
                 compare(note().text, data.text)
+                verify(profile() === null || !profile().visible, "no Profile line beside it")
                 verify(find(first).activeFocus, "the focus stays")
                 Input.setNavigator("")
                 tryVerify(() => !note().visible, 2000, key)
@@ -643,10 +657,10 @@ Item {
         // ---- Applies to asks (RUY-2500) ----------------------------------------------------------------
 
         function test_applies_to_asks_with_the_focus_on_cancel_data() {
-            return [{ tag: "a game en", item: racer, lang: "en", title: "Replace these controls?",
-                      detail: "What is set for All controllers is replaced.", button: "Replace" },
-                    { tag: "all games tr", item: "", lang: "tr", title: "Bu kontroller değiştirilsin mi?",
-                      detail: "Tüm kontrolcüler için ayarlananlar değiştirilir.", button: "Değiştir" }]
+            return [{ tag: "a game en", item: racer, lang: "en", title: "Replace the settings for All controllers?",
+                      detail: "What you see here takes their place. This can't be undone.", button: "Replace" },
+                    { tag: "all games tr", item: "", lang: "tr", title: "Tüm kontrolcüler için ayarların üzerine yazılsın mı?",
+                      detail: "Burada gördükleriniz onların yerini alır. Bu geri alınamaz.", button: "Üzerine yaz" }]
         }
         function test_applies_to_asks_with_the_focus_on_cancel(data) {
             DeviceSettings.language = data.lang
@@ -679,6 +693,28 @@ Item {
             settled()
             tryVerify(() => find("rowAppliesTo").activeFocus, 2000)
             compare(find("rowAppliesTo").value, "all")
+        }
+
+        // A Hub opened before the answer: no question under it, and the row shows what is so.
+        function test_a_hub_over_the_page_leaves_no_value_that_was_not_applied() {
+            start()
+            given(racer, "wide", "", { mappings: [to("l1", "south")] })
+            given(racer, "own", "device:" + ds, { mappings: [to("l1", "west")] })
+            tc.shell.openPage("controls", { id: ds, item: racer, title: "Turbo Racer" })
+            tryCompare(tc.shell, "currentPage", "controls")
+            tryVerify(() => find("rowAppliesTo") && find("rowAppliesTo").activeFocus, 3000)
+            tryVerify(() => GameControls.ready && GameControls.appliesValue === "device:" + ds, 3000)
+            Input.mockHoldGets(true)
+            keyClick(Qt.Key_Right)
+            compare(find("rowAppliesTo").value, "all", "the step, while the other profile is read")
+            keyClick(Qt.Key_HomePage)
+            tryVerify(() => find("page_controls").covered, 2000)
+            Input.mockHoldGets(false)
+            tryCompare(find("rowAppliesTo"), "value", "device:" + ds, 2000)
+            verify(find("controlsResetConfirm") === null || !find("controlsResetConfirm").shown)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowAppliesTo").activeFocus, 3000)
+            compare(GameControls.appliesValue, "device:" + ds)
         }
 
         // ---- Reset -------------------------------------------------------------------------------------
@@ -804,11 +840,7 @@ Item {
             tryCompare(tc.shell, "currentPage", "controlsRemap")
             tryVerify(() => find("remap_south") && find("remap_south").activeFocus && GameControls.ready, 3000)
             focusRow("remap_l1")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("remapCapture") && find("remapCapture").shown, 2000)
-            shot("capture-below")
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => find("remap_l1").activeFocus, 3000)
+            shot("remap-back")
             keyClick(Qt.Key_Escape)
             tryCompare(tc.shell, "currentPage", "controls")
             tryVerify(() => find("rowRemap").activeFocus, 2000)
