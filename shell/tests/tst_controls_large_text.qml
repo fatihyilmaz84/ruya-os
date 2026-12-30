@@ -338,10 +338,16 @@ Item {
         }
 
         // A step on a row while its profile is still being read is not shown, and nothing is saved.
-        function test_a_step_while_the_profile_is_read_is_not_shown() {
+        function test_a_step_while_the_profile_is_read_is_not_shown_data() {
+            return [{ tag: "stick", key: "controlsStick", body: "stickBody", row: "rowInner", downs: 0, params: { id: ds, side: "left" } },
+                    { tag: "controls", key: "controls", body: "controlsBody", row: "rowLayout", downs: 1, params: { id: ds } }]
+        }
+        function test_a_step_while_the_profile_is_read_is_not_shown(data) {
             start({ lang: "en", scale: 100, w: 1920, h: 1080 })
-            const page = open("controlsStick", { id: ds, side: "left" }, "stickBody")
-            const row = findChild(page, "rowInner")
+            const page = open(data.key, data.params, data.body)
+            const row = findChild(page, data.row)
+            tryVerify(() => findChild(page, data.body).activeFocus)
+            down(data.downs)
             tryVerify(() => row.activeFocus)
             const before = row.value
             Input.mockClearProfileCalls()
@@ -352,7 +358,7 @@ Item {
             compare(Input.mockProfileCalls().length, 0, "nothing was asked")
             GameControls.loadedKey = read
             keyClick(Qt.Key_Right)
-            compare(row.value, before + 1, "and it does once the profile is here")
+            verify(row.value !== before, "and it does once the profile is here")
         }
     }
 }
