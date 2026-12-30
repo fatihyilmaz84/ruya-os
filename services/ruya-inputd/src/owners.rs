@@ -1,10 +1,11 @@
 //! A pad remembers its player (RUY-124, ADR-017 point 3): per stable pad id, the last
 //! non-guest profile seated on it. The shell starts "Who's playing?" on that profile's card;
 //! nothing signs in by it. Kept in `<StateDirectory>/owners.json` (0600), written whole and
-//! atomically, at most `MAX_PADS` pads (the oldest dropped).
+//! atomically, at most `MAX_PADS` pads (the oldest dropped). The router asks under its lock, so the
+//! write is handed out (`take_write`) and made elsewhere.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::PathBuf;
 
 pub const MAX_PADS: usize = 64;
@@ -19,6 +20,25 @@ pub struct Owners {
     /// The file exists but could not be read: it is never overwritten (services/CLAUDE.md).
     unreadable: bool,
     journal: Vec<String>,
+    /// The list changed since the last `take_write`.
+    unsaved: bool,
+}
+
+/// The file as it must be written now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnersWrite {
+    dir: PathBuf,
+    text: String,
+}
+
+impl OwnersWrite {
+    /// Writes the file whole and flushes it; the journal line when that fails.
+    pub fn write(&self) -> Result<(), String> {
+        let path = self.dir.join(FILE);
+        fs::create_dir_all(&self.dir)
+            .and_then(|()| ruya_fs::write_atomic(&path, self.text.as_bytes()))
+            .map_err(|e| format!("{}: could not be written: {e}", path.display()))
+    }
 }
 
 impl Owners {
@@ -82,23 +102,20 @@ impl Owners {
         while self.list.len() > MAX_PADS {
             self.list.remove(0);
         }
-        self.write();
+        self.unsaved = true;
         before.as_deref() != Some(profile)
     }
 
-    fn write(&mut self) {
-        let Some(dir) = self.dir.clone() else {
-            return;
-        };
-        if self.unreadable {
-            return; // never overwritten while unreadable; the owners live in memory this run
+    /// The write that is due; `None` when nothing changed, when the owners are kept in memory
+    /// alone, and while the file is unreadable: it is never overwritten.
+    pub fn take_write(&mut self) -> Option<OwnersWrite> {
+        if !std::mem::take(&mut self.unsaved) || self.unreadable {
+            return None;
         }
-        if let Err(e) = write_atomic(&dir, &self.list) {
-            self.journal.push(format!(
-                "{}: could not be written: {e}",
-                dir.join(FILE).display()
-            ));
-        }
+        Some(OwnersWrite {
+            dir: self.dir.clone()?,
+            text: text(&self.list),
+        })
     }
 }
 
@@ -116,32 +133,12 @@ fn parse(text: &str) -> Option<Vec<(String, String)>> {
     Some(out)
 }
 
-fn write_atomic(dir: &std::path::Path, list: &[(String, String)]) -> io::Result<()> {
+fn text(list: &[(String, String)]) -> String {
     let entries: Vec<serde_json::Value> = list
         .iter()
         .map(|(pad, profile)| serde_json::json!({ "pad": pad, "profile": profile }))
         .collect();
-    let text = serde_json::to_string(&entries).map_err(io::Error::other)?;
-    fs::create_dir_all(dir)?;
-    let tmp = dir.join("owners.json.tmp");
-    let _ = fs::remove_file(&tmp);
-    let result = (|| {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&tmp, dir.join(FILE))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    serde_json::Value::from(entries).to_string()
 }
 
 #[cfg(test)]
@@ -152,11 +149,19 @@ mod tests {
         true
     }
 
+    /// Makes the write that is due.
+    fn save(o: &mut Owners) {
+        if let Some(write) = o.take_write() {
+            write.write().expect("written");
+        }
+    }
+
     #[test]
     fn the_owner_survives_a_restart_and_the_file_is_private() {
         let dir = tempfile::tempdir().expect("dir");
         let mut o = Owners::load(dir.path().to_path_buf());
         assert!(o.record("usb-1", "p2", &all));
+        save(&mut o);
         let again = Owners::load(dir.path().to_path_buf());
         assert_eq!(again.get("usb-1"), Some("p2"));
         #[cfg(unix)]
@@ -186,6 +191,7 @@ mod tests {
         let mut o = Owners::load(dir.path().to_path_buf());
         o.record("a", "gone", &all);
         o.record("b", "p1", &|who| who != "gone");
+        save(&mut o);
         assert_eq!(o.get("a"), None);
         let again = Owners::load(dir.path().to_path_buf());
         assert_eq!(again.get("a"), None);
@@ -213,6 +219,7 @@ mod tests {
         assert_eq!(o.get("a"), None);
         o.record("a", "p1", &all);
         assert_eq!(o.get("a"), Some("p1"), "known for this run");
+        assert_eq!(o.take_write(), None);
         assert_eq!(
             fs::read(dir.path().join(FILE)).expect("kept"),
             b"{ not json"
