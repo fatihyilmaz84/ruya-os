@@ -586,7 +586,7 @@
 <context>
     <name>TextEntry</name>
     <message>
-        <location filename="../qml/TextEntry.qml" line="+69"/>
+        <location filename="../qml/TextEntry.qml" line="+71"/>
         <location line="+3"/>
         <source>Delete</source>
         <translation>Sil</translation>
@@ -603,7 +603,7 @@
         <translation>Yaz</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>Press Back to delete, Back on an empty field to cancel</source>
         <translation>Silmek için Geri&apos;ye basın; boş alanda Geri iptal eder</translation>
     </message>
@@ -613,14 +613,14 @@
         <translation>İptal etmek için Geri&apos;ye basın</translation>
     </message>
     <message>
-        <location line="+92"/>
+        <location line="+94"/>
         <source>Space</source>
         <translation>Boşluk</translation>
     </message>
     <message>
-        <location line="-97"/>
+        <location line="-100"/>
         <location line="+3"/>
-        <location line="+95"/>
+        <location line="+98"/>
         <source>Done</source>
         <translation>Bitti</translation>
     </message>

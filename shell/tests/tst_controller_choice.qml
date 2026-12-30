@@ -398,7 +398,9 @@ Item {
                                 }
                                 rows.push({ tag: [lang, app.name, by, pads, running ? "running" : "idle"].join("-"), lang: lang,
                                             id: app.id, scenario: app.scenario, by: by, pads: pads, running: running,
-                                            note: said.join(" ") })
+                                            note: said.join(" "),
+                                            // The one note too long for the pane with its row.
+                                            stop: lang === "tr" && app.name === "windows" && by === "package" && pads === "match" && !running })
                             }
                         }
                     }
@@ -428,8 +430,19 @@ Item {
                 reach()
             tryVerify(() => row().activeFocus, 2000)
             tryVerify(() => note() === data.note, 2000, note())
-            tryVerify(() => noteWhole(), 2000)
             tryCompare(row(), "opacity", 1)
+            // A note that does not fit into the pane with its row is a stop of its own under it (04 §5.20).
+            const text = find("gameControllerNote")
+            compare(text.stop, data.stop)
+            if (data.stop) {
+                keyClick(Qt.Key_Down)
+                tryVerify(() => text.activeFocus, 2000, "the note has the focus")
+                const view = find("gameOptionsBody").viewport
+                tryVerify(() => text.mapToItem(view, 0, 0).y >= -0.5 && text.mapToItem(view, 0, text.height).y <= view.height + 0.5,
+                          2000, "the whole note is in the pane")
+            } else {
+                tryVerify(() => noteWhole(), 2000)
+            }
         }
 
         // The longest note left: matching pads, a Windows game and who chose (the package asks for them).

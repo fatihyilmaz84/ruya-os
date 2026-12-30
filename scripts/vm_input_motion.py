@@ -67,7 +67,7 @@ def putting_back():
             try:
                 if step() is False:
                     failed.append("a step says no")
-            except Exception as err:  # noqa: BLE001 - the other steps still have to run
+            except (Exception, SystemExit) as err:  # noqa: BLE001 - the other steps still have to run
                 failed.append(repr(err))
         for s, handler in before:
             signal.signal(s, handler)
@@ -78,10 +78,10 @@ def putting_back():
 class Console:
     """The machine: a stand-in as the physical pad, ruya-inputd's route, and both pads' nodes."""
 
-    def __init__(self, probe, profile, period=0.01, each=None):
+    def __init__(self, probe, profile, period=0.01, each=None, family="dualsense"):
         self.probe, self.profile = probe, profile
         self.bus = probe.Bus()
-        self.make = lambda: probe.uhid_stand_in(PHYS, MAC, name=NAME, period=period, each=each)
+        self.make = lambda: probe.uhid_stand_in(PHYS, MAC, name=NAME, family=family, period=period, each=each)
         self.plug()
 
     def plug(self):

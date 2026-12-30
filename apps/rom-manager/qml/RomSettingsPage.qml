@@ -120,23 +120,17 @@ RomPage {
         SettingNote {
             objectName: "artworkNote"
             u: page.u
-            leftPadding: Theme.spaceL * page.u
-            rightPadding: Theme.spaceL * page.u
             text: qsTr("Artwork is looked up online by game name. Your files never leave the console.")
         }
         SettingNote {
             objectName: "artworkOffNote"
             u: page.u
-            leftPadding: Theme.spaceL * page.u
-            rightPadding: Theme.spaceL * page.u
             visible: !page.settings.artwork
             text: qsTr("With this off, games are not matched to names, regions or art.")
         }
         SettingNote {
             objectName: "artworkProblem"
             u: page.u
-            leftPadding: Theme.spaceL * page.u
-            rightPadding: Theme.spaceL * page.u
             visible: page.problemText !== ""
             color: Theme.errorText
             text: page.problemText
@@ -185,8 +179,6 @@ RomPage {
         SettingNote {
             objectName: "creditsNote"
             u: page.u
-            leftPadding: Theme.spaceL * page.u
-            rightPadding: Theme.spaceL * page.u
             text: qsTr("Game names and regions come from the libretro database (CC BY-SA 4.0).")
         }
     }

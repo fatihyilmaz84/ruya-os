@@ -1396,8 +1396,9 @@ Item {
             tryVerify(() => find("aboutVersion").activeFocus)
             for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Down)
-            verify(find("aboutWindowsRunner").activeFocus)
+            // It and the row it is under do not fit into the pane together: a stop of its own (04 §5.20).
             const note = find("aboutAvatarCredit")
+            tryVerify(() => note.activeFocus, 2000, "the credit has the focus")
             compare(note.text, data.credit)
             verify(note.visible)
             verify(note.y > find("aboutLicenceNote").y && note.y < find("aboutWindowsRunner").y, "under the licence")
@@ -1405,6 +1406,53 @@ Item {
             tryVerify(() => note.mapToItem(view, 0, 0).y >= -0.5 && note.mapToItem(view, 0, note.height).y <= view.height + 0.5,
                       2000, "the whole note is in the pane: " + note.mapToItem(view, 0, 0).y + " + " + note.height + " in " + view.height)
             verify(note.contentWidth <= note.width + 0.5 && note.contentHeight <= note.height + 0.5, "nothing of it sticks out")
+        }
+
+        // RUY-2499, 04 §5.20: About has rows with several notes under them; each note the pane holds is seen whole on the
+        // way down and on the way up.
+        function test_about_shows_every_note_whole_data() {
+            const rows = []
+            for (const scale of [125, 150]) {
+                for (const edge of [0, 0.08]) {
+                    for (const lang of ["en", "tr"])
+                        rows.push({ tag: lang + " " + scale + " edge " + Math.round(edge * 100), scale: scale, edge: edge, lang: lang })
+                }
+            }
+            return rows
+        }
+        function notesInView(pane, seen) {
+            for (const item of pane.laidOutRows()) {
+                const top = item.mapToItem(pane.viewport, 0, 0).y
+                if (pane.isNote(item) && top >= -0.5 && top + item.height <= pane.viewport.height + 0.5)
+                    seen[item.objectName] = true
+            }
+        }
+        function test_about_shows_every_note_whole(data) {
+            DeviceSettings.language = data.lang
+            DeviceSettings.overscan = data.edge
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            openSettings()
+            selectCategory("about")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("aboutVersion").activeFocus)
+            const pane = find("paneAbout")
+            wait(Theme.pageMs)
+            for (const [key, end] of [[Qt.Key_Down, "aboutSystemInfo"], [Qt.Key_Up, "aboutVersion"]]) {
+                const seen = ({})
+                for (let step = 0; step < 20 && !find(end).activeFocus; ++step) {
+                    notesInView(pane, seen)
+                    keyClick(key)
+                }
+                verify(find(end).activeFocus, "the walk reached " + end)
+                notesInView(pane, seen)
+                const notes = pane.laidOutRows().filter(item => pane.isNote(item))
+                verify(notes.length >= 4, "the licence's and the runners' notes")
+                for (const note of notes) {
+                    if (note.naturalHeight + 2 * Theme.spaceXs * pane.u <= pane.height)
+                        verify(seen[note.objectName], note.objectName + " was whole on the way " + (key === Qt.Key_Down ? "down" : "up"))
+                }
+            }
         }
 
         // RUY-34: About in Turkish names the Windows runner and its notice in Turkish; Back leaves to the list.

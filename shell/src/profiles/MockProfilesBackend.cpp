@@ -2,6 +2,7 @@
 
 #include "ProfileRecords.h"
 
+#include "FreeLooks.h"
 #include "ProfileAvatars.h"
 #include "ProfileColors.h"
 
@@ -69,14 +70,6 @@ QString caseless(const QString &name)
     QString seen = name;
     seen.removeIf([](QChar c) { return isJoiner(c.unicode()); });
     return seen.trimmed().toUpper().replace(QChar(0x0130), QLatin1Char('I')).toLower();
-}
-
-// The first of `all` nobody has, else the first: the service takes one at random, and a mock that did would
-// change every picture of a test.
-QString firstFree(const QStringList &all, const QStringList &used)
-{
-    const auto free = std::find_if(all.cbegin(), all.cend(), [&](const QString &id) { return !used.contains(id); });
-    return free == all.cend() ? all.constFirst() : *free;
 }
 
 QStringList avatarIds()
@@ -369,10 +362,11 @@ void MockProfilesBackend::createProfile(int requestId, const QString &adminId, c
         avatars.append(e.info.avatar);
         colors.append(e.info.color);
     }
+    // The first free one: the service takes one at random, and a mock that did would change every picture of a test.
     if (!fields.contains(QStringLiteral("avatar")))
-        created.info.avatar = firstFree(avatarIds(), avatars);
+        created.info.avatar = ruya::freeLooks(avatarIds(), avatars).constFirst();
     if (!fields.contains(QStringLiteral("color")))
-        created.info.color = firstFree(colorIds(), colors);
+        created.info.color = ruya::freeLooks(colorIds(), colors).constFirst();
     created.info.id = QStringLiteral("p%1").arg(m_nextId++);
     created.info.hasPin = !pin.isEmpty();
     created.pin = pin;
@@ -446,6 +440,9 @@ void MockProfilesBackend::updateProfile(int requestId, const QString &id, const 
         });
     };
 
+    // Tests: a service that could not write the change; nothing changes.
+    if (guestCallFails(QStringLiteral("updateProfile")))
+        return reply(m_guestFailStatus);
     // The active profile asks, whoever calls (service.rs::update_profile).
     const Entry *actor = find(m_active);
     const bool admin = actor && actor->info.role == QLatin1String("admin");

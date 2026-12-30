@@ -20,6 +20,11 @@ Page {
     readonly property string runByName: String((params ?? {}).appName ?? "")
     readonly property string itemTitle: String((params ?? {}).title ?? "")
     readonly property bool runsGames: (params ?? {}).runsGames === true
+    // `name` after the game whose controls these are, the title of every page of them (all games: `name` alone).
+    titleSubject: itemTitle
+    function titleOf(name) {
+        return itemTitle !== "" ? itemTitle + " · " + name : name
+    }
     readonly property var pad: GameControls.padFor(padId, itemKey)
     readonly property string family: pad ? pad.family : ""
     glyphFamily: family

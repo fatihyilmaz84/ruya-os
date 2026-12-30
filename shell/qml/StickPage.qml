@@ -10,6 +10,9 @@ import RuyaShell
 // Right, a pane: Inner, Outer and Anti dead zone, Response curve, Sensitivity, Invert up and down,
 // Reset this stick. Every change saves at once (a held slider 300 ms after its last step) and the
 // plots follow every step; a refused save puts the stored value back (GameControls).
+// Where the pane beside the preview would get too little (04 §5.20), one small square stands beside the rows and
+// follows the focused row (position for the dead zones, invert and reset; response for the others), with the readout
+// at its right; without room for that either, the readout is a line over the rows.
 PadControlsPage {
     id: page
 
@@ -19,8 +22,8 @@ PadControlsPage {
     // the focus; the right stick sends none.
     readonly property bool holdsStick: side === "left"
 
-    // No room for ControlsIntro beside the preview: the title names the game. A long name is cut at its end.
-    title: (side === "right" ? qsTr("Right stick") : qsTr("Left stick")) + (itemTitle !== "" ? " · " + itemTitle : "")
+    // The title names the game first (PadControlsPage); a long name is cut at its own end (Page).
+    title: titleOf(side === "right" ? qsTr("Right stick") : qsTr("Left stick"))
     pane: body
 
     // The stick's position from the stream, -1..1 (y down, as the pad sends it).
@@ -65,11 +68,21 @@ PadControlsPage {
         return v.toFixed(2).replace(".", Qt.locale(DeviceSettings.language).decimalPoint)
     }
 
+    // The big preview also needs the height of what it holds.
+    readonly property bool bigPreview: keepsColumn(760, body) && contentHeight >= 556 * u - 0.5      // token-ok: component-local, 04 §5.20
+    // The small square's side, and its panel's width, in u: the readout is 64 wide, `spaceS` right of the plot.
+    readonly property real squareSide: Math.min(240, contentHeight / u)                              // token-ok: component-local, 04 §5.20
+    readonly property real squareWidth: pad ? squareSide + 72 : squareSide                           // token-ok: component-local, 04 §5.20
+    readonly property bool smallPreview: !unread && !bigPreview && keepsColumn(squareWidth, body)
+    readonly property bool readoutAbove: !unread && !bigPreview && !smallPreview && pad !== null
+    // The plot the focused row is about.
+    readonly property string rowPlot: antiRow.focus || curveRow.focus || sensitivityRow.focus ? "response" : "position"
+
     // ---- the preview -------------------------------------------------------------------------------
     Rectangle {
         id: preview
         objectName: "stickPreview"
-        visible: !page.unread       // a curve that was not read is not drawn; "can't be read" takes the page
+        visible: !page.unread && page.bigPreview     // a curve that was not read is not drawn; "can't be read" takes the page
         width: 760 * page.u
         height: Math.min(684 * page.u, parent.height)
         radius: Theme.radiusL * page.u
@@ -215,17 +228,95 @@ PadControlsPage {
         }
     }
 
+    // ---- the small preview -------------------------------------------------------------------------
+    Rectangle {
+        id: square
+        objectName: "stickSquare"
+        visible: page.smallPreview
+        width: page.squareWidth * page.u
+        height: page.squareSide * page.u
+        radius: Theme.radiusL * page.u
+        color: Theme.blurMax > 0 ? Theme.glass : Theme.glassOpaque
+        Accessible.role: Accessible.Graphic
+        Accessible.name: page.rowPlot === "response" ? qsTr("Response") : qsTr("Position")
+        GlassLayers {
+            anchors.fill: parent
+            u: page.u
+            radius: square.radius
+            grain: false
+        }
+
+        StickPlot {
+            id: smallPlot
+            objectName: "plotSmall"
+            x: Theme.spaceS * page.u
+            y: Theme.spaceS * page.u
+            u: page.u * (page.squareSide - 32) / 320     // the whole plot, scaled to side - 32 (04 §5.20)
+            kind: page.rowPlot
+            live: page.pad !== null
+            settings: page.settings
+            stickX: page.stickX
+            stickY: page.stickY
+        }
+        Column {
+            objectName: "stickSquareReadout"
+            visible: page.pad !== null
+            anchors { left: smallPlot.right; leftMargin: Theme.spaceS * page.u; verticalCenter: parent.verticalCenter }
+            ReadoutText { u: page.u; text: qsTr("In") }
+            ReadoutText { u: page.u; objectName: "readoutIn"; text: page.decimal(smallPlot.r); font.weight: Theme.weightDemiBold }
+            Item { width: 1; height: Theme.spaceXs * page.u }
+            ReadoutText { u: page.u; text: qsTr("Out") }
+            ReadoutText { u: page.u; objectName: "readoutOut"; text: page.decimal(smallPlot.out); font.weight: Theme.weightDemiBold }
+        }
+    }
+    component ReadoutText: Text {
+        property real u: 1
+        width: 64 * u               // token-ok: component-local, 04 §5.20
+        color: Theme.text
+        font.pixelSize: Theme.typeCaption * u
+        font.features: { "tnum": 1 }
+    }
+
+    Text {
+        id: readoutLine
+        objectName: "stickReadoutLine"
+        visible: page.readoutAbove
+        x: Theme.spaceL * page.u
+        text: qsTr("In %1 · Out %2").arg(page.decimal(lineInput.r)).arg(page.decimal(lineInput.out))
+        color: Theme.text
+        font.pixelSize: Theme.typeBody * page.u
+        font.features: { "tnum": 1 }
+    }
+    // The line's numbers: what a plot would show, not drawn.
+    StickPlot {
+        id: lineInput
+        visible: false
+        settings: page.settings
+        stickX: page.stickX
+        stickY: page.stickY
+    }
+
     // ---- the settings ------------------------------------------------------------------------------
     SettingsPane {
         id: body
         objectName: "stickBody"
         // Without the preview "can't be read" stands at the left, as wide as an options page's rows.
-        anchors { left: parent.left; leftMargin: page.unread ? 0 : (760 + Theme.spaceXxl) * page.u; right: parent.right
-                  rightMargin: page.unread ? Math.max(0, parent.width - 1100 * page.u) : 0; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right
+                  leftMargin: page.unread ? 0 : page.bigPreview ? page.besideColumn(760) : page.smallPreview ? page.besideColumn(page.squareWidth) : 0
+                  rightMargin: page.unread ? Math.max(0, parent.width - 1100 * page.u) : 0; top: parent.top; bottom: parent.bottom
+                  topMargin: page.readoutAbove ? readoutLine.height + Theme.spaceS * page.u : 0 }
         u: page.u
         focus: true
+        twoLineRows: true
+        rowsHeld: !GameControls.ready
         onExitRequested: page.backRequested()
 
+        SettingNote {
+            objectName: "noPadNote"
+            u: page.u
+            visible: page.pad === null && !page.bigPreview
+            text: qsTr("Connect a controller to see the stick move.")
+        }
         SliderRow {
             id: innerRow
             objectName: "rowInner"
@@ -273,8 +364,10 @@ PadControlsPage {
             objectName: "rowCurve"
             u: page.u
             label: qsTr("Response curve")
-            detail: curveRow.value === "precise" ? qsTr("Slow near the centre")
-                  : curveRow.value === "aggressive" ? qsTr("Quick near the centre") : qsTr("Same all the way")
+            readonly property var curveDetails: ({ precise: qsTr("Slow near the centre"), aggressive: qsTr("Quick near the centre"),
+                                                   linear: qsTr("Same all the way") })
+            detail: curveDetails[curveRow.value] ?? curveDetails.linear
+            otherDetails: Object.values(curveDetails)
             options: [{ value: "linear", label: qsTr("Linear") }, { value: "precise", label: qsTr("Precise") },
                       { value: "aggressive", label: qsTr("Aggressive") }]
             onEdited: v => GameControls.setStick(page.side, "curve", v, false)

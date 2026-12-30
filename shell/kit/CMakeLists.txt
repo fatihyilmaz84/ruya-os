@@ -157,6 +157,8 @@ qt_add_qml_module(ruyakit
         qml/FilterEmpty.qml
         qml/controls/GroupLabel.qml
         qml/controls/SettingNote.qml
+        qml/controls/NoteStop.qml
+        qml/controls/RowColumn.qml
         qml/controls/GlyphNote.qml
         qml/controls/SettingRow.qml
         qml/controls/SettingControl.qml

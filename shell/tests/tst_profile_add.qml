@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import RuyaShell
 import "SettingsNav.js" as SettingsNav
+import "Discs.js" as Discs
 
 // Settings -> Manage profiles -> Add profile (04 §5.15, RUY-2128): the popup, its focus, and above all the lifetime of the new
 // PIN. The walk with the controller's keys over every key of the pad and the keyboard is in tst_profile_admin.qml; here
@@ -101,7 +102,19 @@ Item {
                 keyClick(ch)
             keyClick(Qt.Key_Return)             // typed on a keyboard: Return is Done
             verify(!entry().shown)
-            verify(find("rowNewPin").activeFocus, "Done goes on to the next row")
+            verify(find("rowNewLook").activeFocus, "Done goes on to the next row")
+        }
+        // The same, and on to the switch.
+        function typeNameToPin(name) {
+            typeName(name)
+            keyClick(Qt.Key_Down)
+            verify(find("rowNewPin").activeFocus)
+        }
+
+        function toAccept() {
+            for (let i = 0; i < 5 && !accept().activeFocus; ++i)
+                keyClick(Qt.Key_Down)
+            verify(accept().activeFocus)
         }
 
         function digits(pin) {
@@ -118,7 +131,7 @@ Item {
         readonly property var steps: ["first", "repeat", "admin", "creating"]
         function goTo(step) {
             openSheet()
-            typeName("Mira")
+            typeNameToPin("Mira")
             keyClick(Qt.Key_Return)
             verify(find("rowNewPin").checked)
             keyClick(Qt.Key_Down)
@@ -213,8 +226,9 @@ Item {
             IdleClock.saverStarted()
             backOnSheet("the saver")
             if (data.name !== "Mira") {
-                keyClick(Qt.Key_Up)
-                keyClick(Qt.Key_Up)
+                for (let i = 0; i < 3; ++i)
+                    keyClick(Qt.Key_Up)
+                verify(find("rowNewName").activeFocus)
                 keyClick(Qt.Key_Return)
                 keyClick("l")
                 keyClick(Qt.Key_Return)
@@ -338,7 +352,8 @@ Item {
             verify(find("formLineGlyph").visible)
             compare(toasts(), [])
             // The line stays until something is done about it.
-            keyClick(data.status === "name-taken" ? Qt.Key_Down : Qt.Key_Up)
+            for (let i = 0; i < 3 && !find("rowNewPin").activeFocus; ++i)
+                keyClick(data.status === "name-taken" ? Qt.Key_Down : Qt.Key_Up)
             compare(line(), data.line)
             keyClick(Qt.Key_Return)             // the switch
             compare(line(), "")
@@ -347,7 +362,7 @@ Item {
         // The service looks at the name only after a right PIN.
         function test_a_name_somebody_has() {
             openSheet()
-            typeName("ada")
+            typeNameToPin("ada")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             typePin("1234")
@@ -420,7 +435,7 @@ Item {
             for (let i = 0; i < 5; ++i)
                 Profiles.switchTo("p1", "0000")
             openSheet()
-            typeName("Mira")
+            typeNameToPin("Mira")
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             verify(pad().shown)
@@ -432,7 +447,7 @@ Item {
             for (let i = 0; i < 5; ++i)
                 Profiles.switchTo("p1", "0000")
             openSheet()
-            typeName("Mira")
+            typeNameToPin("Mira")
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
@@ -500,8 +515,7 @@ Item {
             verify(!sheet().shown)
             keyClick(Qt.Key_Return)
             verify(sheet().shown)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
+            toAccept()
             keyClick(Qt.Key_Return)
             typePin("1111")
             typePin("1111")
@@ -544,6 +558,8 @@ Item {
             keyClick(Qt.Key_Left)
             verify(find("rowNewName").activeFocus && sheet().shown)
             keyClick(Qt.Key_Down)
+            verify(find("rowNewLook").activeFocus)
+            keyClick(Qt.Key_Down)
             verify(find("rowNewPin").activeFocus)
             keyClick(Qt.Key_Down)
             verify(accept().activeFocus)
@@ -568,7 +584,7 @@ Item {
 
         function test_what_was_typed_is_kept_until_it_is_somebody_elses() {
             openSheet()
-            typeName("Mira")
+            typeNameToPin("Mira")
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Escape)
             verify(!sheet().shown)
@@ -609,8 +625,7 @@ Item {
 
         function test_create_without_a_name_says_so() {
             openSheet()
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
+            toAccept()
             verify(accept().dimmed)
             const verbs = () => tc.shell.hintList.map(h => h.action)
             compare(verbs(), ["accept", "back"], "only A tells why")
@@ -658,6 +673,13 @@ Item {
                 keyClick(ch)
             keyClick(Qt.Key_Return)
             verify(find("formCard").visible)
+            keyClick(Qt.Key_Return)                 // the look sheet, on the next row
+            tryCompare(find("profileAddLook"), "opacity", 1)
+            compare(visibleScrims(), ["formScrim"])
+            verify(!find("lookScrim").visible && !find("formCard").visible, "the look sheet stands in the sheet's place")
+            keyClick(Qt.Key_Escape)
+            verify(find("formCard").visible && find("rowNewLook").activeFocus)
+            keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
@@ -670,6 +692,140 @@ Item {
             }
             verify(find("formCard").visible)
             compare(visibleScrims(), ["formScrim"])
+        }
+
+        // ---- the avatar and the colour (RUY-2360, 04 §5.19) ----
+
+        function look() { return find("profileAddLook") }
+
+        // A new form shows a look nobody here has yet, and the profile gets that one; the next form another.
+        function test_a_new_profile_starts_with_a_free_look() {
+            Profiles.mockSetAvatar("p2", "fox")                     // the colours blue, red and teal are taken too
+            tryVerify(() => Profiles.profiles[1].avatar === "fox")
+            compare(Profiles.freshLook(), { avatar: "cat", color: "orange" })
+            openSheet()
+            compare(find("rowNewLook").value, "Cat")
+            const disc = findChild(find("rowNewLook"), "lookRowDisc")
+            verify(String(disc.picture).endsWith("/cat.png"), disc.picture)
+            compare(String(disc.color), "#b5500a")
+            typeName("Mira")
+            toAccept()
+            keyClick(Qt.Key_Return)
+            typePin("1234")
+            tryVerify(() => Profiles.profiles.length === 4, 2000)
+            compare([Profiles.profiles[3].avatar, Profiles.profiles[3].color], ["cat", "orange"])
+            tryVerify(() => find("rowAdd").activeFocus, 2000)
+            keyClick(Qt.Key_Return)
+            compare(find("rowNewLook").value, "Dog", "the next person gets another one")
+        }
+
+        // One look is left, then none: the last free one, then any (the mock: the first). Avatars and colours apart.
+        function test_the_last_free_look_and_none_left() {
+            const colors = Profiles.colors.map(c => c.id)
+            const avatars = Profiles.avatars.map(a => a.id)
+            const own = Profiles.profiles.map(p => p.color)
+            const free = colors.filter(c => !own.includes(c))
+            compare(own.length + free.length, 10)
+            for (let i = 0; i < avatars.length; ++i) {
+                if (i === free.length - 1)
+                    compare(Profiles.freshLook().color, free[free.length - 1], "one colour is left")
+                if (i === avatars.length - 1)
+                    compare(Profiles.freshLook().avatar, avatars[i], "one avatar is left")
+                Profiles.createProfile("p1", "1234", { name: "Person " + i, role: "standard", avatar: avatars[i],
+                                                       color: free[Math.min(i, free.length - 1)] }, "")
+                tryVerify(() => Profiles.profiles.length === 4 + i, 2000)
+                if (i === free.length - 1)
+                    compare(Profiles.freshLook().color, colors[0], "every colour is taken")
+            }
+            compare(Profiles.freshLook(), { avatar: avatars[0], color: colors[0] })
+        }
+
+        // Before a name is typed "Your letter" has no letter: the person glyph on the chosen colour stands for it, in the row,
+        // the grid and the preview; never an empty disc, and never the guest's grey. The preview has no name line then.
+        function test_your_letter_before_there_is_a_name_data() {
+            return [{ tag: "no name", name: "" }, { tag: "blanks", name: "  " }, { tag: "a name", name: "Mira" }]
+        }
+        function test_your_letter_before_there_is_a_name(data) {
+            host.width = 1920
+            host.height = 1080
+            openSheet()
+            sheet().newName = data.name
+            sheet().newAvatar = ""
+            const named = data.name.trim() !== ""
+            const mark = named ? "letter M" : "glyph"
+            const inRow = findChild(find("rowNewLook"), "lookRowDisc")
+            tryVerify(() => discShows(inRow) === mark, 1000, "in the row: " + discShows(inRow))
+            verify(Qt.colorEqual(inRow.color, "#b5500a"), "on the chosen colour")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            verify(look().shown && find("lookAvatar_").activeFocus)
+            for (const disc of [find("lookAvatar_"), find("lookPreviewDisc")]) {
+                compare(discShows(disc), mark)
+                verify(Qt.colorEqual(disc.fill, "#b5500a"), "on the chosen colour")
+            }
+            compare(find("lookPreviewName").visible, named)
+            compare(find("lookWord").text, "Your letter")
+            compare(discShows(find("lookAvatar_fox")), "")
+            const red = find("lookColor_red")
+            verify(findChild(red, "lookPlain").visible && discShows(red) === "", "a colour has nobody on it")
+        }
+        function discShows(item) {
+            const letter = findChild(item, "personInitial")
+            const glyph = findChild(item, "personGlyph")
+            return [letter.visible ? "letter " + letter.text : "", glyph.visible ? "glyph" : ""].filter(s => s !== "").join(" and ")
+        }
+
+        // What is chosen in the sheet is the new profile's; the focus is on the row again. Closed and opened, the form keeps it.
+        function test_the_look_is_chosen_in_its_sheet() {
+            openSheet()
+            typeName("Mira")
+            keyClick(Qt.Key_Return)
+            verify(look().shown)
+            compare(look().personName, "Mira")
+            verify(find("lookAvatar_fox").activeFocus, "on the avatar it has")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            verify(look().shown && find("lookAvatar_cat").activeFocus && find("lookAvatar_cat").chosen, "chosen at once, and it stays open")
+            for (let i = 0; i < 6 && !look().onColors; ++i)
+                keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            const color = look().seenColor.id
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Escape)
+            verify(!look().shown && sheet().shown)
+            verify(find("rowNewLook").activeFocus, "the focus is on its row")
+            compare(find("rowNewLook").value, "Cat")
+            compare(sheet().newColor, color)
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Return)
+            compare([sheet().newAvatar, sheet().newColor], ["cat", color], "the draft keeps it")
+            toAccept()
+            keyClick(Qt.Key_Return)
+            typePin("1234")
+            tryVerify(() => Profiles.profiles.length === 4, 2000)
+            compare([Profiles.profiles[3].avatar, Profiles.profiles[3].color], ["cat", color])
+        }
+
+        // A lock, a switch and a lost role close the look sheet with the popup.
+        function test_another_person_closes_the_look_sheet_data() {
+            return [{ tag: "a switch", go: () => Profiles.switchTo("p2", "") },
+                    { tag: "a lost role", go: () => Profiles.mockSetRole("p1", "standard") },
+                    { tag: "a lock", go: () => Profiles.lock(), locked: true }]
+        }
+        function test_another_person_closes_the_look_sheet(data) {
+            openSheet()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            const popup = sheet()
+            const over = look()
+            verify(over.shown)
+            data.go()
+            if (data.locked) {
+                tryVerify(() => find("profileList").activeFocus, 2000, "the picker has the focus")
+            } else {
+                tryVerify(() => !popup.shown && !over.shown, 2000)
+                tryVerify(() => find("categoryList").activeFocus, 2000, "the focus is on the categories")
+            }
         }
 
         // ---- every size ----
@@ -710,15 +866,15 @@ Item {
             const top = Theme.bandTop(tc.shell.height)
             const bottom = Theme.bandBottom(tc.shell.height, u)
             if (data.size === 100) {
-                tryVerify(() => Math.abs(card.height - 516 * u) < 1, 1000, "516 high: " + card.height / u)
+                tryVerify(() => Math.abs(card.height - 616 * u) < 1, 1000, "616 high: " + card.height / u)
                 fuzzyCompare(card.width, 996 * u, 0.5)
                 compare(sheet().du, u)
             }
             const rowsPane = find("formRows")
             checkSheet("Name", top, bottom)
-            for (const name of ["rowNewName", "rowNewPin"])
+            for (const name of ["rowNewName", "rowNewLook"])
                 tryVerify(() => isWhole(find(name), rowsPane.viewport), 1000, name + " is in view from the start")
-            for (const name of ["rowNewName", "rowNewPin"]) {
+            for (const name of ["rowNewName", "rowNewLook", "rowNewPin"]) {
                 const row = find(name)
                 verify(row.activeFocus)
                 tryVerify(() => isWhole(row, rowsPane.viewport), 1000, name + " is whole")
@@ -752,6 +908,7 @@ Item {
 
         function shoot(name) {
             wait(600)
+            Discs.settle(tc, tc.shell, "add-profile-" + name)
             grabImage(tc.shell).save(shotsDir + "/40-add-profile-" + name + ".png")
         }
         // Every step at one size; `few`: the sheet without and with the reason, the keyboard, filled in and a pad only.
@@ -759,17 +916,30 @@ Item {
             openSheet()
             clearToasts()
             shoot("1-empty-" + tag)
-            keyClick(Qt.Key_Down)
+            sheet().newAvatar = ""
+            shoot("1b-letter-no-name-" + tag)
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
+            shoot("1c-look-no-name-" + tag)
+            keyClick(Qt.Key_Escape)
+            sheet().newAvatar = "fox"
+            toAccept()
+            keyClick(Qt.Key_Return)
             shoot("2-no-name-" + tag)
-            keyClick(Qt.Key_Up)
-            keyClick(Qt.Key_Up)
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)
             for (const ch of "Mira")
                 keyClick(ch)
             shoot("3-keyboard-" + tag)
             keyClick(Qt.Key_Return)
+            shoot("3b-look-row-" + tag)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            shoot("3c-look-" + tag)
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Down)
             shoot("4-ready-" + tag)
@@ -799,8 +969,7 @@ Item {
             typePin("1234")
             tryVerify(() => find("rowNewName").activeFocus, 2000)
             shoot("13-taken-" + tag)
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
+            toAccept()
             keyClick(Qt.Key_Return)
             typePin("2580")
             typePin("2580")
@@ -817,7 +986,7 @@ Item {
             for (const ch of "Deniz")
                 keyClick(ch)
             keyClick(Qt.Key_Return)
-            keyClick(Qt.Key_Down)
+            toAccept()
             keyClick(Qt.Key_Return)
             tryVerify(() => pad().locked, 2000)
             clearToasts()

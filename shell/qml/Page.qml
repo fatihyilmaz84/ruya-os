@@ -12,6 +12,10 @@ FocusScope {
     // fading out above it (04 §2 "Hint shade"). false: pictures run under it.
     property bool shadeOnBand: false
     property string title
+    // The name of something from outside that `title` starts with (`name · page`, "" for none): the name may take half of
+    // the title's width, more where the words after it need less, and is cut at its own end past that; the words get the
+    // rest and are cut at theirs (04 §5.20).
+    property string titleSubject: ""
     property string version      // image version, set by the shell
     property Item overlay        // full-screen layer above pages, for modals (PIN pad, keyboard)
     property var params: ({})    // plain object given to Shell.openPage(key, params)
@@ -25,6 +29,10 @@ FocusScope {
     property real topBarFoot: 0
     readonly property real headRoom: Math.max(0, contentArea.y - topBarFoot)
     property real headOpacity: 1
+    // What stands before the title, `spaceM` from it and centred on its line (the person of Edit profile, 04 §5.19); null
+    // for none.
+    property Component titleLead: null
+    readonly property real leadRoom: titleLeadSlot.item ? titleLeadSlot.width + Theme.spaceM * u : 0
     // The full name of the focused cover card, for the line over the hint bar (04 §5.13): CoverGrid's `focusedName`.
     property string focusedName: ""
     property string focusedLead: ""         // what stands before it, and the end of that which is never cut (FocusedName)
@@ -62,6 +70,19 @@ FocusScope {
     property var hints: selectHints
 
     default property alias content: contentArea.data
+
+    // A page with a fixed column at the left of its pane (04 §5.20): the column, `columnWidth` u wide, is kept while
+    // the pane beside it gets `pane.minWidth`; else it is not drawn and the pane has the whole content width.
+    function besideColumn(columnWidth) {
+        return (columnWidth + Theme.spaceXxl) * u
+    }
+    function keepsColumn(columnWidth, pane) {
+        return width - 2 * marginX - besideColumn(columnWidth) >= pane.minWidth - 0.5
+    }
+    // The height between the title and the hint bar.
+    readonly property real contentHeight: contentArea.height
+    // The title is wider than the page: it is drawn cut.
+    readonly property bool titleCut: titleFit.elidedText !== title
 
     // The Options menu (02 §1.7). A page with items that have one asks the Shell to open it:
     // optionsRequested(surface, itemId, anchor, kind) with kind "card" | "pill" | "row" | "listRow". The Shell hands
@@ -141,22 +162,47 @@ FocusScope {
     // A title too long for the safe area elides at its right edge (RUY-1706: "Apps that play <a long system name>").
     // Measured here, not by `elide` on the Text: an eliding Text lays out on its first polish, so for a moment it has
     // no height and the content area (and the Store's rows on screen) start higher than they stay (T-377).
+    // The width the drawn title is cut for, with room to spare: what FontMetrics measures is not always what is drawn.
+    readonly property real titleRoom: Math.max(0, page.width - 2 * page.marginX - page.leadRoom - Theme.spaceXs * page.u)
+    TextMetrics {
+        id: wordsWidth
+        font: heading.font
+        text: page.title.slice(page.titleSubject.length)
+    }
+    TextMetrics {
+        id: subjectFit
+        font: heading.font
+        text: page.titleSubject
+        elide: Text.ElideRight
+        elideWidth: Math.max(page.titleRoom / 2, page.titleRoom - wordsWidth.advanceWidth)
+    }
     TextMetrics {
         id: titleFit
         font: heading.font
-        text: page.title
+        text: page.titleSubject === "" ? page.title : subjectFit.elidedText.replace(/\s+…$/, "…") + wordsWidth.text
         elide: Text.ElideRight
-        elideWidth: Math.max(0, page.width - 2 * page.marginX)
+        elideWidth: page.titleRoom
     }
 
     PageTitle {
         id: heading
         objectName: "pageTitle"
-        marginX: page.marginX
+        marginX: page.marginX + page.leadRoom
         marginY: page.marginY
         u: page.u
         visible: !page.ownScreen
         text: page.width > 0 ? titleFit.elidedText : page.title
+        Accessible.role: Accessible.Heading
+        Accessible.name: page.title            // whole, also where the words drawn are cut
+        opacity: page.headOpacity
+    }
+
+    Loader {
+        id: titleLeadSlot
+        x: page.marginX
+        anchors.verticalCenter: heading.verticalCenter
+        active: page.titleLead !== null && !page.ownScreen
+        sourceComponent: page.titleLead
         opacity: page.headOpacity
     }
 
