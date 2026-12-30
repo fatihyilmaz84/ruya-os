@@ -1112,6 +1112,7 @@ Item {
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/12f-setup-admin-tr.png")
             DeviceSettings.theme = "daylight"
+            tryCompare(Theme, "mix", 1, 5000)     // the themes cross-fade
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/12g-setup-admin-daylight-tr.png")
             DeviceSettings.language = "en"
@@ -1123,6 +1124,7 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/12i-setup-look-daylight.png")
             keyClick(Qt.Key_Escape)
             DeviceSettings.theme = "dreamglass"
+            tryCompare(Theme, "mix", 1, 5000)     // the themes cross-fade
             // 04 section 5.19 at large text, the widest safe edge.
             for (const size of [150, 200]) {
                 Display.setUiScale(size)
