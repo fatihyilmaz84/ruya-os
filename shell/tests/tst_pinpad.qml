@@ -239,7 +239,7 @@ Item {
                 else
                     screen.pad.message = ProfileStatus.describe("wrong-pin", 4, 0)
                 const message = part("pinMessage")
-                tryVerify(() => part("pinMessagePlate").visible && message.width > 1)
+                tryVerify(() => part("pinMessagePlate").visible && message.contentWidth > 1)
                 fuzzyCompare(message.font.pixelSize, Theme.typeCaption * u, 1, "the window's unit, not the fitted one")
                 if (data.size === 200) {
                     verify(screen.pad.du < u, "the keys are fitted smaller")
@@ -256,8 +256,10 @@ Item {
                 const plate = part("pinMessagePlate")
                 verify(Qt.colorEqual(plate.color, Theme.panel))
                 compare(plate.color.a, 1, "nothing shines through")
+                fuzzyCompare(plate.width, message.x + message.contentWidth + plate.inset, 1.5, "the plate ends with the sentence")
                 const at = plate.mapToItem(screen, 0, 0, plate.width, plate.height)
                 verify(at.x >= 0 && at.x + at.width <= screen.width, "on the screen")
+                fuzzyCompare(at.x + at.width / 2, screen.width / 2, 1, "in the middle")
                 verify(at.y + at.height <= keys.mapToItem(screen, 0, 0).y, "above the keys")
                 compare(keysAt(), before, "no key moved")
             }

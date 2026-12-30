@@ -115,7 +115,7 @@ FocusScope {
         const sentences = ["wrong-pin", "pin-required", "unknown-profile", "not-allowed", "failed"]     // all a PIN try answers
             .map(status => ProfileStatus.describe(status, 9, 0))
         sentences.push(lockoutText(999), qsTr("PINs don't match"), qsTr("Could not sign in (%1).").arg("failed"))
-        return sentences.some(s => messageWidth(s) > titleCap - messageChrome) ? 2 : 1
+        return sentences.some(s => messageWidth(s) > titleCap - messageChrome - Theme.spaceS * u) ? 2 : 1   // a drawn line can be a little wider than measured
     }
     readonly property real messageRoom: messageLines * messageLine
     // The size is read so that a binding is evaluated again with the font: advanceWidth() alone does not do that.
@@ -658,16 +658,19 @@ FocusScope {
             objectName: "pinMessageLine"
             visible: !pad.choosing
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.max(1, messagePlate.width)   // a Column leaves out a zero-width row
+            width: pad.titleCap
             height: pad.messageRoom
 
             Rectangle {
                 id: messagePlate
                 objectName: "pinMessagePlate"
                 readonly property real inset: Theme.spaceS * pad.u
-                anchors.centerIn: parent
+                // Around what is drawn: the text's box is the whole room, its words stand in the middle of it.
+                x: (pinMessage.width - words) / 2
+                anchors.verticalCenter: parent.verticalCenter
+                readonly property real words: Math.ceil(pinMessage.contentWidth)
                 visible: pinMessage.text !== ""
-                width: visible ? pinMessage.x + pinMessage.width + inset : 0
+                width: visible ? pinMessage.x + words + inset : 0
                 height: pinMessage.lineCount * pad.messageLine + 2 * Theme.spaceXxs * pad.u
                 radius: Theme.radiusS * pad.u
                 color: Theme.panel
@@ -681,27 +684,28 @@ FocusScope {
                     size: pad.messageGlyph
                     color: Theme.errorText
                 }
-                Text {
-                    id: pinMessage
-                    objectName: "pinMessage"
-                    readonly property real room: pad.titleCap - x - messagePlate.inset
-                    x: messagePlate.inset + (pad.messageGlyph + Theme.spaceS) * pad.u
-                    anchors.verticalCenter: parent.verticalCenter
-                    // Not its own implicitWidth: with Fedora's Qt that stays the width of a sentence cut to the last one's.
-                    width: Math.min(Math.ceil(pad.messageWidth(text)) + 1, room)
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    maximumLineCount: pad.messageLines
-                    elide: Text.ElideRight
-                    lineHeight: pad.messageLine
-                    lineHeightMode: Text.FixedHeight
-                    verticalAlignment: Text.AlignVCenter
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                    text: pad.locked ? pad.lockoutText(pad.lockSecs) : pad.message
-                    color: Theme.text
-                    font.pixelSize: Theme.typeCaption * pad.u
-                }
+            }
+            Text {
+                id: pinMessage
+                objectName: "pinMessage"
+                x: messagePlate.inset + (pad.messageGlyph + Theme.spaceS) * pad.u
+                anchors.verticalCenter: parent.verticalCenter
+                // Never from its own text: a width from implicitWidth stays the last sentence's with Fedora's Qt, and one
+                // from FontMetrics cuts the sentence with Windows' Qt.
+                width: Math.max(1, parent.width - x - messagePlate.inset)
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: pad.messageLines
+                elide: Text.ElideRight
+                lineHeight: pad.messageLine
+                lineHeightMode: Text.FixedHeight
+                verticalAlignment: Text.AlignVCenter
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                text: pad.locked ? pad.lockoutText(pad.lockSecs) : pad.message
+                color: Theme.text
+                font.pixelSize: Theme.typeCaption * pad.u
             }
         }
 
