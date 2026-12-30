@@ -80,11 +80,40 @@ finally:
     vm_uhid_pad.Uhid, vm_uhid_pad.select = real
 
 
-for name, want in (("Pro Controller", "pad"), ("Nintendo Switch Pro Controller", "pad"), ("Pro Controller (IMU)", "motion"),
-                   ("Nintendo Switch Pro Controller IMU", "motion"), ("DualSense Wireless Controller Touchpad", "touchpad")):
-    base = "DualSense Wireless Controller" if "DualSense" in name else "Pro Controller"
-    check(f"the node {name!r} is the {want}", matched.role(name, base) == want, matched.role(name, base))
-check("a node of another pad is none of its parts", matched.role("Ruya Xbox 360 Pad", "Pro Controller") == "Ruya Xbox 360 Pad")
+for what, bitmaps in (("pad", ("7fdb000000000000 0 0 0 0", "3003f", "0")), ("motion", ("0", "3f", "40")),
+                      ("touchpad", ("2420 10000 0 0 0 0", "260800000000003", "5")), ("jack", ("0", "0", "0"))):
+    check(f"the {what} is told by what it can do, as matched.rs tells it", matched.part_of(*bitmaps) == what, matched.part_of(*bitmaps))
+
+
+# --- the real Console: what it passes on from the machine ---------------------------------------------------------
+def real_console(**probe):
+    c = object.__new__(matched.Console)
+    c.probe = types.SimpleNamespace(**probe)
+    return c
+
+
+c = real_console(opens_as=lambda user, node, mode: (node == "/dev/null", "open ok" if node == "/dev/null" else f"open refused ENOENT {user} {mode}"),
+                 REFUSED="open refused EACCES")
+check("opens says what the open said, for the user, the node and the mode",
+      (c.opens("u", "/dev/null", "r"), c.opens("u", "/x", "w"), c.refusal()) == ("open ok", "open refused ENOENT u w", "open refused EACCES"),
+      (c.opens("u", "/dev/null", "r"), c.opens("u", "/x", "w")))
+c = real_console(devices=lambda: [{"name": "one"}, {"name": "two"}])
+check("listed has the names of ListDevices", c.listed() == ["one", "two"], c.listed())
+c = real_console(devices=lambda: None)
+check("and None when it did not answer", c.listed() is None, c.listed())
+c = real_console(match_state=lambda node: {"of": node})
+check("state is that node's", (c.state("a"), c.state("b")) == ({"of": "a"}, {"of": "b"}), (c.state("a"), c.state("b")))
+sysfs = tempfile.mkdtemp()
+try:
+    os.makedirs(f"{sysfs}/class/input/event5/device/capabilities")
+    for path, text in (("capabilities/key", "0\n"), ("capabilities/abs", "3f\n"), ("properties", "40\n")):
+        with open(f"{sysfs}/class/input/event5/device/{path}", "w") as f:
+            f.write(text)
+    c = real_console()
+    c.sys = sysfs
+    check("part reads the node's bitmaps in sysfs", c.part("/dev/input/event5") == "motion", c.part("/dev/input/event5"))
+finally:
+    shutil.rmtree(sysfs)
 
 # --- the step on a fake console ----------------------------------------------------------------------------------
 class Held:
@@ -103,11 +132,11 @@ class Held:
         if "south is east" in self.c.broken:
             code = matched.BTN_EAST if code == matched.BTN_SOUTH else matched.BTN_SOUTH
         if "buttons never arrive" not in self.c.broken:
-            self.c.deliver("pad", [matched.EV_KEY, code, int(down)], "a held button leaks")
+            self.c.deliver("pad", (matched.EV_KEY, code, int(down)), "a held button leaks")
 
     def set_axis(self, _axis, _value):
         if "the stick never arrives" not in self.c.broken:
-            self.c.deliver("pad", [matched.EV_ABS, 0, 32767], "a held stick leaks")
+            self.c.deliver("pad", (matched.EV_ABS, 0, 32767), "a held stick leaks")
 
     @property
     def gyro(self):
@@ -116,17 +145,23 @@ class Held:
     @gyro.setter
     def gyro(self, _value):
         if "the turn never arrives" not in self.c.broken:
-            self.c.deliver("motion", [matched.EV_ABS, 3, 102400], "a held turn leaks")
+            self.c.deliver("motion", (matched.EV_ABS, 3, 102400), "a held turn leaks")
 
 
 class Game:
     def __init__(self, console, node_role):
-        self.c, self.role, self.made, self.queue = console, node_role, console.generation, []
+        self.c, self.role, self.made, self.queue, self.watching = console, node_role, console.generation, [], False
         info = {"id": "0003:" + console.kind["ids"] + ":8111", "abs": {str(a): [-32767, 32767, 0, 0] for a in matched.STICKS}}
         if "wrong ids" in console.broken:
             info["id"] = "0003:045e:028e:0114"
         self.hello = "OPEN refused EACCES" if "the game cannot open" in console.broken else "OPEN ok " + json.dumps(info)
         console.games.append(self)
+
+    def push(self, event):
+        """As the kernel's queue of an evdev client: unread, it keeps only the newest and says that it lost the rest."""
+        self.queue.append(event)
+        if not self.watching and len(self.queue) > 16:
+            self.queue = [(0, 3, 0)] + self.queue[-15:]
 
     def ask(self, _line):
         if "no rumble" not in self.c.broken:
@@ -143,6 +178,14 @@ class Game:
     def events_until(self, _want, _timeout_ms=0):
         return self.events()
 
+    def watch(self):
+        self.watching = True
+
+    def stop(self):
+        self.watching = False
+        out = self.events()
+        return [(0, 3, 0), *out] if "the reader is too slow" in self.c.broken else out
+
     def close(self):
         self.c.games.remove(self)
 
@@ -154,23 +197,32 @@ class Fake:
         self.broken, self.family, self.kind = set(broken), family, matched.KINDS[family]
         self.user, self.other = "ruya-p1", "ruya-p2"
         self.at, self.made, self.generation, self.killed, self.games, self.sent, self.routes = "shell", False, 0, False, [], [], []
-        self.pad = Held(self)
+        self.pad, self.pending, self.ticks = Held(self), [], 0
         name, self.all = self.kind["name"], []
         names = {"pad": name, "motion": name + (" Motion Sensors" if family == "dualsense" else " (IMU)"),
                  "touchpad": name + " Touchpad", "jack": name + " Headset Jack"}
+        self.roles = {}
         for n, what in enumerate(self.kind["parts"] + self.kind["closed"]):
-            self.all.append((f"/dev/input/event{20 + n}", names[what]))
+            node = f"/dev/input/event{20 + n}"
+            self.roles[node] = what
+            self.all.append((node, f"Some {what}" if "renamed" in self.broken else names[what]))
         self.all.append(("/dev/hidraw3", "hidraw"))
         if "an extra node" in self.broken:
             self.all.append(("/dev/input/event30", name + " Keyboard"))
+            self.roles["/dev/input/event30"] = "jack"
         if "no hidraw node" in self.broken:
             self.all.remove(("/dev/hidraw3", "hidraw"))
 
+    def push(self, to, event):
+        for g in self.games:
+            if g.role == to and g.made == self.generation:
+                g.push(event)
+
     def deliver(self, to, event, leak):
         if self.at == "app" or leak in self.broken:
-            for g in self.games:
-                if g.role == to and g.made == self.generation:
-                    g.queue.append(event)
+            self.push(to, event)
+        elif leak.replace("leaks", "comes at the return") in self.broken:
+            self.pending.append((to, event))
 
     def seat(self):
         return "no-such-pad" if "not seated" in self.broken else "ok"
@@ -182,6 +234,10 @@ class Fake:
         self.at = route
         if route == "app" and not self.made:
             self.generation, self.made = self.generation + 1, True
+        if route == "app":
+            for to, event in self.pending:
+                self.push(to, event)
+            self.pending = []
         return "ok"
 
     def home(self):
@@ -197,33 +253,48 @@ class Fake:
     def locked(self):
         return {"owner": "ruya-input", "acl": ["group::---", "other::---", "user::rw-"], "origin": "own"}
 
+    def part(self, node):
+        return self.roles[node]
+
     def state(self, node):
-        what = matched.role(dict(self.all).get(node, ""), self.kind["name"])
+        what = self.roles.get(node)
         have = self.locked()
-        given = what in self.kind["parts"] and "/event" in node
+        given = what in self.kind["parts"]
         if "a part without the entry" in self.broken and what == "motion":
             given = False
-        if "the jack has the entry" in self.broken and what == "jack" or "hidraw has the entry" in self.broken and what == "hidraw":
+        if "the jack has the entry" in self.broken and what == "jack" or "hidraw has the entry" in self.broken and node == "/dev/hidraw3":
             given = True
         if given:
             have["acl"] = sorted(have["acl"] + ["user:ruya-p1:rw-", "mask::rw-"])
         return have
 
-    def opens(self, user, node, write):
+    def opens(self, user, node, mode):
+        if node == "/dev/null":
+            return "" if f"{user} opens nothing" in self.broken else "open ok"
+        if "an open fails otherwise" in self.broken:
+            return "open refused ENOENT"
         if user == "ruya-p1" and node == "/dev/hidraw3":
-            return f"the player {'writes' if write else 'reads'} hidraw" in self.broken
-        if user == "ruya-p2":
-            return "another profile opens" in self.broken and node == "/dev/input/event20"
-        return False
+            if "the player reads hidraw" in self.broken and mode == "r" or "the player writes hidraw" in self.broken and mode == "w":
+                return "open ok"
+        if user == "ruya-p2" and "another profile opens" in self.broken and node == "/dev/input/event20":
+            return "open ok"
+        return "open refused EACCES"
+
+    def refusal(self):
+        return "open refused EACCES"
 
     def reads(self, node):
         return "the service holds a node" in self.broken and node == "/dev/input/event20"
 
     def listed(self):
+        if "ListDevices does not answer" in self.broken:
+            return None
+        if "ListDevices is empty" in self.broken:
+            return []
         return ["RuyaOS Check Motion Pad"] + ([self.kind["name"]] if "the service lists it" in self.broken else [])
 
     def game(self, node):
-        return Game(self, matched.role(dict(self.all)[node], self.kind["name"]))
+        return Game(self, self.roles[node])
 
     def forget_outputs(self):
         self.sent = []
@@ -246,8 +317,11 @@ class Fake:
     def within(self, _seconds, fn):
         return fn()
 
-    def sleep(self, _seconds):
-        pass
+    def sleep(self, seconds):
+        # The motion node streams: a Switch Pro's always, a DualSense's while it leaks or plays.
+        for _ in range(int(seconds * 40)):
+            self.ticks += 1
+            self.push("motion", (matched.EV_ABS, 0, self.ticks))
 
 
 def stepped(broken=(), family="dualsense"):
@@ -273,11 +347,16 @@ for broken, needle, family in (
         ("a part without the entry", "event20 (DualSense Wireless Controller Motion Sensors)", "dualsense"),
         ("the jack has the entry", "Headset Jack): ", "dualsense"),
         ("hidraw has the entry", "/dev/hidraw3 (hidraw): ", "switchpro"),
-        ("the player reads hidraw", "ruya-p1 opens ['/dev/hidraw3'] for reading", "switchpro"),
-        ("the player writes hidraw", "ruya-p1 opens ['/dev/hidraw3'] for writing", "dualsense"),
-        ("another profile opens", "ruya-p2 opens ['/dev/input/event20']", "switchpro"),
+        ("the player reads hidraw", "ruya-p1 is not refused for reading: {'/dev/hidraw3': 'open ok'}", "switchpro"),
+        ("the player writes hidraw", "ruya-p1 is not refused for writing: {'/dev/hidraw3': 'open ok'}", "dualsense"),
+        ("another profile opens", "ruya-p2 is not refused for reading: {'/dev/input/event20': 'open ok'}", "switchpro"),
+        ("an open fails otherwise", "open refused ENOENT", "dualsense"),
+        ("ruya-p1 opens nothing", "ruya-p1 cannot even open /dev/null", "switchpro"),
+        ("ruya-p2 opens nothing", "ruya-p2 cannot even open /dev/null", "dualsense"),
+        ("ListDevices does not answer", "ListDevices did not answer", "switchpro"),
+        ("ListDevices is empty", "ruya-inputd lists [], want", "dualsense"),
         ("the service holds a node", "ruya-inputd holds ['/dev/input/event20'] open", "dualsense"),
-        ("the service lists it", "ruya-inputd lists its own pad", "switchpro"),
+        ("the service lists it", "and no pad of its own", "switchpro"),
         ("the game cannot open", "the player's game: 'OPEN refused", "dualsense"),
         ("wrong ids", "the game reads the ids 0003:045e", "switchpro"),
         ("no rumble", "did not reach the player's pad", "dualsense"),
@@ -285,6 +364,11 @@ for broken, needle, family in (
         ("a held button leaks", ": held (ok", "dualsense"),
         ("a held stick leaks", ": held (ok", "switchpro"),
         ("a held turn leaks", ": held (ok", "switchpro"),
+        ("a held turn leaks", ": held (ok", "dualsense"),
+        ("a held button comes at the return", ": held (ok", "switchpro"),
+        ("a held turn comes at the return", ": held (ok", "dualsense"),
+        ("the reader is too slow", "the hold is not proven: the kernel dropped events", "switchpro"),
+        ("the reader is too slow", "a stick and a turn arrive is not proven", "dualsense"),
         ("south is east", "the player's south button gives", "switchpro"),
         ("buttons never arrive", "the player's east button gives", "dualsense"),
         ("the stick never arrives", "in the game a stick gave", "dualsense"),
@@ -298,6 +382,19 @@ for broken, needle, family in (
     check(f"{family}, {broken}: FAIL, and all is put back", any(needle in w for w in wrong) and not c.games and c.routes[-1:] in ([], ["shell"]),
           (needle, wrong))
 
+
+wrong, c = stepped(["renamed"], "switchpro")
+check("renamed nodes: FAIL with their names, and the rest of the family is still checked",
+      len(wrong) == 3 and all("named differently: ['Some motion', 'Some pad']" in w for w in wrong) and c.killed, wrong)
+
+# the fault the fake has: a motion node read only afterwards has forgotten a turn
+c = Fake(family="switchpro")
+c.route("app")
+unread = Game(c, "motion")
+c.push("motion", (matched.EV_ABS, 3, 102400))
+c.sleep(1)
+late = unread.events()
+check("read only afterwards, the fake's motion node has dropped the turn and says so", matched.dropped(late) and not any(map(matched.turning, late)), late)
 
 # --- run: a kernel without a driver is said, not passed over -----------------------------------------------------
 def ran(modules):
@@ -316,7 +413,8 @@ def ran(modules):
 
 
 n, checked, text = ran({"hid_playstation", "hid_nintendo"})
-check("both kinds are checked, player lights said as SKIPPED", n == 0 and checked == ["dualsense", "switchpro"] and "SKIPPED: player lights" in text, text)
+check("both kinds are checked, player lights said as a NOTE", n == 0 and checked == ["dualsense", "switchpro"] and "NOTE: the service does not carry player lights" in text
+      and "SKIPPED" not in text, text)
 n, checked, text = ran({"hid_playstation"})
 check("without hid_nintendo the Switch Pro is SKIPPED with the reason", checked == ["dualsense"] and "SKIPPED: no hid_nintendo" in text, text)
 
@@ -369,6 +467,9 @@ class Rounds:
         later = self.samples % 2 == 0
         return pid, 0.5 * later, {"1": 100 * later, "2": pads * 4000 * later}
 
+    def there(self, pads):
+        return not (self.broken == "gone" and pads == 4)
+
     def sleep(self, seconds):
         self.slept.append(seconds)
 
@@ -390,6 +491,9 @@ check("0, 1 and 4 Switch Pros, 60 s each, what each thread did meanwhile",
       not wrong and m.asked == [0, 1, 4] and m.slept == [5, 60] * 3 and "with 4 Switch Pro(s), a held game, 60 s: CPU 0.50 s" in text
       and "16100 voluntary" in text, (wrong, text))
 check("a game that is not held: FAIL", measured("not held")[0] == ["no held game with 4 Switch Pro(s)"], measured("not held")[0])
+check("a pad gone during the 60 s: FAIL, though the numbers would pass",
+      measured("gone")[0] == ["not all 4 pad(s) are there after the 60 s: the numbers count fewer"], measured("gone")[0])
+check("the printed numbers say what they are", "estimates for a fault" in text and "stand-ins" in text, text)
 check("a service that restarted meanwhile: FAIL", any("was restarted meanwhile" in w for w in measured("restarted")[0]), measured("restarted")[0])
 
 
@@ -428,6 +532,9 @@ try:
     check("and its pads are taken away", p.closed == 4 and p.routes[-1][0] == "shell", (p.closed, p.routes[-1]))
     with contextlib.redirect_stdout(io.StringIO()):
         check("a pad that cannot join holds no game", not matched.Machine(CostProbe("join"), types.SimpleNamespace(profile="p1", others="p2,p3,p4")).held(1))
+    check("there looks at every player's pad", m.there(4))
+    vm_uhid_pad.hid_devices = lambda phys: [] if phys.endswith("pad3") else [phys]
+    check("one pad of four gone is seen", not m.there(4) and m.there(2))
     vm_uhid_pad.hid_devices = lambda phys: []
     check("a player without a pad holds no game", not matched.Machine(CostProbe(), types.SimpleNamespace(profile="p1", others="p2,p3,p4")).held(1))
 finally:

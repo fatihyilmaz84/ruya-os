@@ -3397,6 +3397,49 @@ out="$(FAKE_PROBE_FAIL=1 runplayers "$pl/with")"; rc=$?
 expect_contains "players: a FAIL of the probe fails the check" "$out" "SOME CHECKS FAILED"
 [ "$rc" = 1 ] && pass "players: a FAIL of the probe: exit 1" || fail "players: a FAIL of the probe: exit $rc"
 expect_contains "players: the profile is removed after a FAIL too" "$(cat "$tmp/players.log")" "DeleteProfile sss p1 1234 p7"
+# Interrupted while the probe runs, `cost` and `players` still take away what they made and start the screen: INT, TERM
+# and HUP, to the script alone or to its process group.
+mkdir -p "$co/slow"
+cp "$here/vm-input-check.sh" "$here/vm_uhid_pad.py" "$here/vm_input_motion.py" "$here/vm_input_matched.py" "$co/slow/"
+cat > "$co/slow/vm-input-probe.py" <<'SHIMEOF'
+import os, time
+open(os.environ["FAKE_READY"], "w").close()
+time.sleep(2)
+SHIMEOF
+printf '#!/bin/sh\necho "systemctl $*" >> "$FAKE_LOG"\nexit 0\n' > "$co/bin/systemctl"
+# Signals the check once its probe runs. A shell's background job ignores INT, so the check is started from here.
+cat > "$co/interrupt.py" <<'SHIMEOF'
+import os, signal, subprocess, sys, time
+name, to, script, mode = sys.argv[1:]
+for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(s, signal.SIG_DFL)
+check = subprocess.Popen(["bash", script, mode], start_new_session=True)
+end = time.monotonic() + 120
+while not os.path.exists(os.environ["FAKE_READY"]) and check.poll() is None and time.monotonic() < end:
+    time.sleep(0.05)
+(os.killpg if to == "group" else os.kill)(check.pid, getattr(signal, "SIG" + name))
+sys.exit(check.wait(120))
+SHIMEOF
+# players: its own busctl (the profile it makes is p7), the same systemctl that logs.
+mkdir -p "$co/pbin"
+cp "$pl/bin/busctl" "$pl/bin/pgrep" "$pl/bin/stat" "$co/bin/systemctl" "$co/bin/sleep" "$co/pbin/"
+for mode in cost players; do
+    removed="p3 p4"; bin="$co/bin"; [ "$mode" = cost ] || { removed=p7; bin="$co/pbin"; }
+    for sig in INT TERM HUP; do
+        for to in script group; do
+            : > "$tmp/cost.log"; rm -f "$co/ready"
+            out="$(FAKE_LOG="$tmp/cost.log" FAKE_READY="$co/ready" CHECK_TMP="$ui/tmp" SYS_MODULE="$co/mod" PATH="$bin:$PATH" \
+                python3 "$co/interrupt.py" "$sig" "$to" "$co/slow/vm-input-check.sh" "$mode" 2>&1)"; rc=$?
+            log="$(cat "$tmp/cost.log")"; left=""
+            for p in $removed; do case "$log" in *"DeleteProfile sss p1 1234 $p"*) ;; *) left="$left $p" ;; esac; done
+            case "$log" in *"systemctl start ruya-compositor@tty1"*) ;; *) left="$left (the screen is not started)" ;; esac
+            [ -e "$co/ready" ] && [ "$rc" = 1 ] && [ -z "$left" ] && [ -z "$(ls "$ui/tmp")" ] \
+                && pass "$mode, $sig to the $to: the profiles and the directory are removed, exit 1" \
+                || fail "$mode, $sig to the $to: exit $rc, profiles left:$left, directory: $(ls "$ui/tmp"), probe ran: $([ -e "$co/ready" ] && echo yes || echo no): $out"
+            rm -rf "$ui/tmp"/*
+        done
+    done
+done
 # --- vm-input-check.sh, the block `bus_refuses` (RUY-2452): only access denied is a refusal --------------------------
 echo "vm-input-check.sh bus_refuses: another error than access denied FAILs"
 sed -n '/^# --- bus_refuses begin/,/^# --- bus_refuses end/p' "$here/vm-input-check.sh" > "$tmp/bus_refuses.sh"

@@ -96,6 +96,7 @@ VM_CHECK_APP = FIXTURE_NS + ".VmCheck"
 VM_CHECK_ITEM = f"flatpak:{VM_CHECK_APP}"
 
 EV_SYN, EV_KEY, EV_ABS, EV_SW, EV_FF, EV_UINPUT = 0, 1, 3, 5, 0x15, 0x0101
+SYN_DROPPED = 3
 UI_FF_UPLOAD, UI_FF_ERASE = 1, 2
 FF_RUMBLE = 0x50
 BTN_SOUTH, BTN_EAST, BTN_MODE = 0x130, 0x131, 0x13C
@@ -438,11 +439,23 @@ class Game:
         self.p.stdin.flush()
         return self.p.stdout.readline().strip()
 
-    def events(self, ms=300):
-        answer = self.ask(f"read {ms}")
+    @staticmethod
+    def _events(answer):
         if answer.startswith("EVENTS "):
             return [tuple(e) for e in json.loads(answer[7:])]
         return answer
+
+    def events(self, ms=300):
+        return self._events(self.ask(f"read {ms}"))
+
+    def watch(self):
+        """Reads from now until `stop`, so that the kernel's queue never fills while the check acts."""
+        self.p.stdin.write("watch\n")
+        self.p.stdin.flush()
+
+    def stop(self):
+        """All that was read since `watch`, or the error; a (0, SYN_DROPPED, 0) says that events were lost."""
+        return self._events(self.ask("stop"))
 
     def events_until(self, want, timeout_ms=2000):
         """Reads until `want(events so far)` holds or `timeout_ms` is up (so timing cannot fail a
@@ -483,27 +496,43 @@ def cmd_game(args):
         "ff": eviocgbit(fd, EV_FF, 16),
     }
     print("OPEN ok " + json.dumps(info), flush=True)
+
+    def read(until, stdin=()):
+        """What comes until the time `until` (None: none) or until `stdin` has a line."""
+        out = []
+        while until is None or time.monotonic() < until:
+            r, _, _ = select.select([fd, *stdin], [], [], None if until is None else max(0, until - time.monotonic()))
+            if fd in r:
+                try:
+                    data = os.read(fd, EVENT.size * 64)
+                except OSError as e:
+                    return f"ERR {errno.errorcode.get(e.errno, e.errno)}"
+                for i in range(0, len(data), EVENT.size):
+                    _, _, t, c, v = EVENT.unpack_from(data, i)
+                    if t != EV_SYN or c == SYN_DROPPED:
+                        out.append((t, c, v))
+            # A node that streams is always ready: a line on stdin ends the read all the same.
+            if fd not in r or len(r) > 1:
+                break
+        return "EVENTS " + json.dumps(out)
+
+    watched = None
     for line in sys.stdin:
         cmd = line.split()
         if not cmd or cmd[0] == "quit":
             break
         if cmd[0] == "read":
-            end = time.monotonic() + int(cmd[1]) / 1000
-            out, err = [], None
-            while time.monotonic() < end:
-                r, _, _ = select.select([fd], [], [], max(0, end - time.monotonic()))
-                if not r:
-                    break
-                try:
-                    data = os.read(fd, EVENT.size * 64)
-                except OSError as e:
-                    err = errno.errorcode.get(e.errno, e.errno)
-                    break
-                for i in range(0, len(data), EVENT.size):
-                    _, _, t, c, v = EVENT.unpack_from(data, i)
-                    if t != EV_SYN:
-                        out.append((t, c, v))
-            print(f"ERR {err}" if err else "EVENTS " + json.dumps(out), flush=True)
+            print(read(time.monotonic() + int(cmd[1]) / 1000), flush=True)
+        elif cmd[0] == "watch":
+            watched = read(None, [sys.stdin])
+        elif cmd[0] == "stop":
+            # What came since `watch` ended, too: the last events before this line.
+            last = read(time.monotonic() + 0.1)
+            if watched.startswith("EVENTS ") and last.startswith("EVENTS "):
+                last = "EVENTS " + json.dumps(json.loads(watched[7:]) + json.loads(last[7:]))
+            elif watched.startswith("ERR "):
+                last = watched
+            print(last, flush=True)
         elif cmd[0] == "rumble":
             effect = bytearray(FF_EFFECT.pack(FF_RUMBLE, -1, 0, 0, 0, 1000, 0, 40000, 20000))
             effect += bytes(48 - len(effect))
@@ -518,7 +547,8 @@ def cmd_game(args):
 
 def cmd_open(args):
     try:
-        os.close(os.open(args.node, (os.O_RDWR if args.write else os.O_RDONLY) | os.O_NONBLOCK))
+        mode = os.O_RDWR if args.write else os.O_WRONLY if args.only_write else os.O_RDONLY
+        os.close(os.open(args.node, mode | os.O_NONBLOCK))
         print("open ok")
     except OSError as e:
         print(f"open refused {errno.errorcode.get(e.errno, e.errno)}")
@@ -1662,10 +1692,14 @@ class HeldDevice:
             self.proc.kill()
 
 
-def opens_as(user, node, write=True):
-    """Whether `user` can open `node` read-write (`write=False`: for reading only), and what the open said."""
-    mode = ["--write"] if write else []
-    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "open", *mode, node],
+# The only way an open is refused; any other failure of it says nothing about who may open the node.
+REFUSED = "open refused EACCES"
+OPEN_MODES = {"rw": ["--write"], "r": [], "w": ["--only-write"]}
+
+
+def opens_as(user, node, mode="rw"):
+    """Whether `user` can open `node` (`mode` of OPEN_MODES), and what the open said."""
+    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "open", *OPEN_MODES[mode], node],
                          capture_output=True, text=True).stdout.strip()
     return out == "open ok", out
 
@@ -2259,8 +2293,8 @@ def cmd_match(args):
     want = {"owner": "root", "group": "ruya-input", "mode": "0o660", "named": [], "others in the group": []}
     expect(have == want, "/dev/uhid is root:ruya-input 0660, no named entry, nobody else in the group", f"/dev/uhid: {have}")
     for user, may in (("ruya-input", True), (args.user, False), (args.other, False), ("ruya-shell", False)):
-        got, said = opens_as(user, "/dev/uhid")
-        expect(got == may, f"{user} {'opens' if may else 'cannot open'} /dev/uhid", f"{user} on /dev/uhid: {said!r}")
+        said = opens_as(user, "/dev/uhid")[1]
+        expect(said == ("open ok" if may else REFUSED), f"{user} {'opens' if may else 'cannot open'} /dev/uhid", f"{user} on /dev/uhid: {said!r}")
 
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     held = []
@@ -2287,8 +2321,11 @@ def cmd_match(args):
                 state = match_state(node)
                 expect(state == MATCH_LOCKED, f"{action}: {node} ({name}) is ruya-input's, 0600, own, no tag that gives access, not looked into", f"{action}: {node} ({name}): {state}")
         for user in (args.user, args.other, "ruya-shell"):
-            opened = [node for node, _ in own if opens_as(user, node)[0]]
-            expect(own and not opened, f"{user} opens no node of our pad", f"{user} opens {opened or 'nothing, but there was no node'}")
+            control = opens_as(user, "/dev/null")[1]
+            expect(control == "open ok", f"{user} can open something (/dev/null), so a refusal below is one", f"{user} on /dev/null: {control!r}")
+            answers = {node: opens_as(user, node)[1] for node, _ in own}
+            others = {node: said for node, said in answers.items() if said != REFUSED}
+            expect(own and not others, f"{user} opens no node of our pad", f"{user} on our pad's nodes: {others or 'there was no node'}")
 
         hardware = [(MATCH_ROOT, "trusted", make("vm-check/uhid0", "02:52:59:23:01:02", "usb", MATCH_ROOT)),
                     (MATCH_LE, "", make("02:00:00:00:00:01", "02:52:59:23:01:03", "bt", MATCH_LE))]
@@ -3131,6 +3168,7 @@ def main():
     o = sub.add_parser("open")
     o.add_argument("node")
     o.add_argument("--write", action="store_true", help="open read-write (uinput)")
+    o.add_argument("--only-write", action="store_true", help="open for writing only")
     md = sub.add_parser("mkdev")
     md.add_argument("kind", choices=["keyboard", "buttons", "radio", "pad"])
     md.add_argument("--seconds", type=float, default=60)

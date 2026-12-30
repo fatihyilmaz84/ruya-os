@@ -120,10 +120,11 @@
 # pad; a rumble on the virtual pad reaches the stand-in; what the player does while the game is held is not in the
 # descriptors the game kept; South and East come by their place; the descriptors end (ENODEV) when the pad goes and
 # when ruya-inputd is killed, and it makes the pad again after that. Player lights: the service does not carry them,
-# said as SKIPPED; without hid_nintendo the Switch Pro is SKIPPED. Run it alone.
+# said as a NOTE (RUY-2540); without hid_nintendo the Switch Pro is SKIPPED. Run it alone.
 # `cost` (RUY-2305, 06 section 5.5) with the shell stopped: over 60 s with a held game and 0, 1 and 4 Switch Pros it
 # prints the CPU time (utime + stime) and the voluntary context switches of ruya-inputd. It FAILs above generous limits
-# (vm_input_matched.py says why they are what they are), or when the pads it counts are not there. It makes two more
+# (vm_input_matched.py says why they are what they are), or when the pads it counts are not there, before or after the 60 s. Interrupted (INT, TERM, HUP) it still removes the two
+# profiles and its directory, as `players` does. It makes two more
 # profiles for players 3 and 4 and removes them; without hid_nintendo it exits 2, SKIPPED. Needs vm-input-probe.py,
 # vm_dbus.py, vm_uhid_pad.py, vm_input_motion.py and vm_input_matched.py. About 4 minutes; run it alone.
 # `seat` (RUY-2299) with the shell stopped like `players`: a game's program reads which player holds each pad with the
@@ -1047,6 +1048,37 @@ fresh_activity_gate() {
     ok "ruya-inputd restarted: the 30 s activity gate starts empty"
 }
 
+# What a check made and has to take away again, however it ends: profiles of its own and the probe's directory.
+# Interrupted it takes them away too; the exit that follows runs stopped_shell_probe's trap, which starts the screen.
+made_profiles=()
+made_dir=""
+make_profile() {   # <name> <PIN of the admin $me>: appends its id to made_profiles
+    local out
+    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" "$2" 2 name s "$1" role s standard "")"
+    case "$out" in
+    'ssuu "ok" '*) made_profiles+=("$(echo "$out" | cut -d'"' -f4)") ;;
+    *) bad "CreateProfile $1: $out"; return 1 ;;
+    esac
+    ok "CreateProfile made ${made_profiles[-1]} ($1)"
+}
+take_away() {
+    local p out
+    for p in "${made_profiles[@]}"; do
+        out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$me" 1234 "$p")"
+        case "$out" in 'suu "ok"'*) ok "DeleteProfile $p: the check's profile is removed" ;; *) bad "DeleteProfile $p: $out" ;; esac
+    done
+    made_profiles=()
+    if [ -n "$made_dir" ]; then rm -rf "$made_dir"; fi
+    made_dir=""
+}
+interrupted() {
+    trap '' INT TERM HUP
+    bad "interrupted"
+    take_away
+    exit 1
+}
+take_away_when_interrupted() { trap interrupted INT TERM HUP; }
+
 # The probe command $1 with the compositor (and the shell) stopped, so no Accept or arrow reaches Home.
 stopped_shell_probe() {
     local what="$1"
@@ -1268,18 +1300,15 @@ players)
     two_profiles
     [ -n "$me" ] && ok "profile $me signs in" || { bad "need a profile"; exit 1; }
     echo "--- the players' seats (RUY-121): a second profile for player 2"
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Player" role s standard "")"
-    player2=""; case "$out" in 'ssuu "ok" '*) player2="$(echo "$out" | cut -d'"' -f4)" ;; esac
-    [ -n "$player2" ] && ok "CreateProfile made $player2 (Check Player)" || { bad "CreateProfile Check Player: $out"; echo "SOME CHECKS FAILED"; exit 1; }
-    dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-    install_probe "$dir"
-    probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe players --user "ruya-$me" --other "$player2"
+    take_away_when_interrupted
+    make_profile "Check Player" 1234 || { echo "SOME CHECKS FAILED"; exit 1; }
+    made_dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
+    install_probe "$made_dir"
+    probe_cwd="$made_dir" probe_py="$made_dir/vm-input-probe.py" stopped_shell_probe players --user "ruya-$me" --other "${made_profiles[0]}"
     # RUY-124: the owners file the probe's restart read back is private to ruya-input.
     st="$(stat -c '%a %U' /var/lib/ruya-input/owners.json 2>&1)"
     [ "$st" = "600 ruya-input" ] && ok "owners.json is 0600 ruya-input" || bad "owners.json: $st (want 600 ruya-input)"
-    rm -rf "$dir"
-    out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$me" 1234 "$player2")"
-    case "$out" in 'suu "ok"'*) ok "DeleteProfile $player2: the check's profile is removed" ;; *) bad "DeleteProfile $player2: $out" ;; esac
+    take_away
     ;;
 seathold|coop)
     # RUY-627: the seat hold under RUYA_SEAT_HOLD_SECS=5, with a profile made for player 2 (removed at the end);
@@ -1389,21 +1418,13 @@ cost)
     done
     systemctl is-active ruya-inputd >/dev/null || { bad "ruya-inputd is not active"; exit 1; }
     echo "--- what a held game costs ruya-inputd with 0, 1 and 4 Switch Pros (RUY-2305): players 3 and 4"
-    extra=()
-    for n in 3 4; do
-        out="$(busctl --system call "$psvc" "$ppath" "$psvc" CreateProfile 'ssa{sv}s' "$me" 1234 2 name s "Check Cost $n" role s standard "")"
-        case "$out" in 'ssuu "ok" '*) extra+=("$(echo "$out" | cut -d'"' -f4)") ;; *) bad "CreateProfile Check Cost $n: $out" ;; esac
-    done
-    if [ "${#extra[@]}" = 2 ]; then
-        dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
-        install_probe "$dir"
-        probe_cwd="$dir" probe_py="$dir/vm-input-probe.py" stopped_shell_probe cost --others "$other,${extra[0]},${extra[1]}"
-        rm -rf "$dir"
+    take_away_when_interrupted
+    if make_profile "Check Cost 3" 1234 && make_profile "Check Cost 4" 1234; then
+        made_dir="$(mktemp -d "${CHECK_TMP:-/var/tmp}/ruya-input-check.XXXXXX")"
+        install_probe "$made_dir"
+        probe_cwd="$made_dir" probe_py="$made_dir/vm-input-probe.py" stopped_shell_probe cost --others "$other,${made_profiles[0]},${made_profiles[1]}"
     fi
-    for p in "${extra[@]}"; do
-        out="$(busctl --system call "$psvc" "$ppath" "$psvc" DeleteProfile sss "$me" 1234 "$p")"
-        case "$out" in 'suu "ok"'*) ok "DeleteProfile $p: the check's profile is removed" ;; *) bad "DeleteProfile $p: $out" ;; esac
-    done
+    take_away
     ;;
 seat)
     for f in libruya.so two-players; do

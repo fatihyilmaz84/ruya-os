@@ -15,7 +15,8 @@ import time
 
 import vm_input_motion as motion
 
-EV_KEY, EV_ABS = 1, 3
+EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+SYN_DROPPED = 3
 BTN_SOUTH, BTN_EAST = 0x130, 0x131
 STICKS = (0, 1, 3, 4)           # ABS_X, ABS_Y, ABS_RX, ABS_RY of the pad's node
 TURN = (3, 4, 5)                # ABS_RX, ABS_RY, ABS_RZ of a motion node: the turn rate
@@ -24,10 +25,13 @@ SWITCH_QUIET = "0001404000014040"
 # For each family: what the service's pad is called (06 section 5.5), its ids, the nodes a game gets and the others.
 KINDS = {
     "dualsense": {"name": "DualSense Wireless Controller", "ids": "054c:0ce6", "parts": ["motion", "pad", "touchpad"],
-                  "closed": ["jack"], "module": "hid_playstation"},
+                  "closed": ["jack"], "module": "hid_playstation",
+                  "suffix": {"pad": "", "motion": " Motion Sensors", "touchpad": " Touchpad", "jack": " Headset Jack"}},
     "switchpro": {"name": "Pro Controller", "ids": "057e:2009", "parts": ["motion", "pad"], "closed": [],
-                  "module": "hid_nintendo"},
+                  "module": "hid_nintendo", "suffix": {"pad": "", "motion": " (IMU)"}},
 }
+# What says which node is which, as the service tells them (matched.rs `part_of`): never the name.
+PROP_ACCELEROMETER, ABS_MT_POSITION_X = 0x06, 0x35
 
 # ---- cost ---------------------------------------------------------------------------------------------------
 # 06 section 5.5: a Switch Pro is never silent, 66 reports a second each, also while its game is held, and the
@@ -46,14 +50,16 @@ SWITCH_LIMIT = (6000, 12000)
 SWITCH_FLOOR = 1800
 
 
-def role(name, base):
-    """Which node of a pad called `base` the input device `name` is; `name` itself for one of no pad of that name."""
-    if base not in name:
-        return name
-    for word, what in (("Touchpad", "touchpad"), ("Motion", "motion"), ("IMU", "motion"), ("Headset Jack", "jack")):
-        if word in name:
-            return what
-    return "pad"
+def part_of(key, abs_, properties):
+    """Which node of a pad an input device is, from its sysfs bitmaps (`capabilities/key`, `capabilities/abs`,
+    `properties`); "jack" for one with none of the three, which is the headset jack's switch."""
+    def has(text, bit):
+        return int("".join(word.zfill(16) for word in text.split()) or "0", 16) >> bit & 1
+    if has(properties, PROP_ACCELEROMETER):
+        return "motion"
+    if has(abs_, ABS_MT_POSITION_X):
+        return "touchpad"
+    return "pad" if has(key, BTN_SOUTH) else "jack"
 
 
 def rumbled(outputs):
@@ -86,8 +92,15 @@ def presses(events):
     return [code for kind, code, value in events if kind == EV_KEY and value == 1]
 
 
+def dropped(events):
+    """Whether the kernel threw events away before they were read: then nothing is proven about them."""
+    return (EV_SYN, SYN_DROPPED, 0) in events
+
+
 class Console(motion.Console):
     """The machine for one family: the player's stand-in of it, ruya-inputd's route, and the pad it makes."""
+
+    sys = "/sys"
 
     def __init__(self, probe, args, family):
         super().__init__(probe, args.profile, family=family)
@@ -108,11 +121,26 @@ class Console(motion.Console):
     def locked(self):
         return self.probe.MATCH_LOCKED
 
-    def opens(self, user, node, write):
-        return self.probe.opens_as(user, node, write)[0]
+    def part(self, node):
+        """What `node` is, by `part_of`."""
+        device = f"{self.sys}/class/input/{os.path.basename(node)}/device"
+        said = []
+        for name in ("capabilities/key", "capabilities/abs", "properties"):
+            with open(f"{device}/{name}") as f:
+                said.append(f.read().strip())
+        return part_of(*said)
+
+    def opens(self, user, node, mode):
+        """What the open of `node` by `user` said."""
+        return self.probe.opens_as(user, node, mode)[1]
+
+    def refusal(self):
+        return self.probe.REFUSED
 
     def listed(self):
-        return [d.get("name", "") for d in (self.probe.devices() or [])]
+        """The names ListDevices has; None when it did not answer."""
+        rows = self.probe.devices()
+        return None if rows is None else [d.get("name", "") for d in rows]
 
     def game(self, node):
         return self.probe.Game(self.user, node)
@@ -128,7 +156,7 @@ class Console(motion.Console):
 
     def service_back(self, before):
         """Whether another ruya-inputd than `before` answers and has seen the player's pad."""
-        return self.probe.wait_for(lambda: self.service_pid() not in ("", "0", before) and motion.NAME in self.listed(), 15, 0.2)
+        return self.probe.wait_for(lambda: self.service_pid() not in ("", "0", before) and motion.NAME in (self.listed() or []), 15, 0.2)
 
 
 def step(c, expect, family):
@@ -146,12 +174,15 @@ def step(c, expect, family):
         said = c.route("app")
         nodes = c.ours()
         hidraw = [n for n, what in nodes if what == "hidraw"]
-        found = [(role(what, name), n) for n, what in nodes if "/event" in n]
-        events = dict(found)
-        whole = said == "ok" and sorted(what for what, _ in found) == sorted(parts + kind["closed"]) and len(hidraw) == 1
-        if not expect(whole, f"{name}: the service made it, {len(events)} event nodes and a hidraw node, called {sorted(w for _, w in nodes)}",
+        found = [(c.part(n), n, what) for n, what in nodes if "/event" in n]
+        events = {part: n for part, n, _ in found}
+        whole = said == "ok" and sorted(part for part, _, _ in found) == sorted(parts + kind["closed"]) and len(hidraw) == 1
+        if not expect(whole, f"{name}: the service made it, {len(events)} event nodes and a hidraw node",
                       f"{name}: the route said {said}; its nodes are {nodes}, want {parts + kind['closed']} and one hidraw"):
             return None
+        called, want = {part: what for part, _, what in found}, {part: name + kind["suffix"][part] for part in parts + kind["closed"]}
+        expect(called == want, f"{name}: its nodes are called {sorted(want.values())}",
+               f"{name}: named differently: {sorted(called.values())}, want {sorted(want.values())}")
         return nodes, events, hidraw[0]
 
     def game(node):
@@ -175,20 +206,28 @@ def step(c, expect, family):
 
         locked = c.locked()
         entry = {**locked, "acl": sorted(locked["acl"] + [f"user:{c.user}:rw-", "mask::rw-"])}
+        part = {n: found_part for found_part, n in events.items()}
         for node, what in nodes:
-            want = entry if role(what, name) in parts and "/event" in node else locked
+            want = entry if part.get(node) in parts else locked
             c.within(3, lambda: c.state(node) == want)   # the entry comes a moment after the route
             have = c.state(node)
             expect(have == want, f"{name}: {node} ({what}) is ruya-input's, {'with the player only' if want is entry else 'with nobody'}",
                    f"{name}: {node} ({what}): {have}, want {want}")
         for user, barred in ((c.user, [hidraw]), (c.other, [n for n, _ in nodes])):
-            for write in (False, True):
-                opened = [n for n in barred if c.opens(user, n, write)]
-                expect(not opened, f"{name}: {user} cannot open {len(barred)} of its nodes for {'writing' if write else 'reading'}",
-                       f"{name}: {user} opens {opened} for {'writing' if write else 'reading'}")
+            for mode, word in (("r", "reading"), ("w", "writing"), ("rw", "both")):
+                control = c.opens(user, "/dev/null", mode)
+                expect(control == "open ok", f"{name}: {user} opens /dev/null for {word}, so a refusal is one",
+                       f"{name}: {user} cannot even open /dev/null for {word}: {control!r}")
+                said = {n: c.opens(user, n, mode) for n in barred}
+                wrong = {n: answer for n, answer in said.items() if answer != c.refusal()}
+                expect(not wrong, f"{name}: {user} is refused (EACCES) on {len(barred)} of its nodes for {word}",
+                       f"{name}: {user} is not refused for {word}: {wrong}")
         expect(c.within(3, lambda: not any(c.reads(n) for n, _ in nodes)), f"{name}: ruya-inputd holds none of its nodes open",
                f"{name}: ruya-inputd holds {[n for n, _ in nodes if c.reads(n)]} open")
-        expect(not any(name in n for n in c.listed()), f"{name}: ruya-inputd does not list it as a controller", f"{name}: ruya-inputd lists its own pad: {c.listed()}")
+        names = c.listed()
+        expect(names is not None and motion.NAME in names and not any(name in n for n in names),
+               f"{name}: ruya-inputd lists the player's pad and not its own",
+               f"{name}: ruya-inputd lists {names}, want {motion.NAME!r} and no pad of its own" if names is not None else f"{name}: ListDevices did not answer")
 
         pad, sensors = game(events["pad"]), game(events["motion"])
         opened = all(g.hello.startswith("OPEN ok ") for g in (pad, sensors))
@@ -204,23 +243,45 @@ def step(c, expect, family):
         expect(said.startswith("RUMBLE ") and "failed" not in said and c.within(3, lambda: rumbled(c.outputs())),
                f"{name}: the game's rumble reaches the player's pad", f"{name}: a rumble ({said}) did not reach the player's pad: {c.outputs()[-6:]}")
 
-        # Held: what the player does now is not the game's, also not later from the descriptor it kept.
-        said = c.route("overlay")
+        # Held: what the player does now is not the game's, also not later from the descriptor it kept. The game reads
+        # all the while: an unread motion node overflows and forgets what it had.
+        def watched(act):
+            """What the pad's and the motion node gave from before `act` until after it."""
+            for g in (pad, sensors):
+                g.events(100)   # what waited unread
+                g.watch()
+            act()
+            return pad.stop(), sensors.stop()
+
+        said, back = c.route("overlay"), []
+
+        def meanwhile():
+            c.pad.set_button("east", True)
+            c.pad.set_axis("lx", 255)
+            c.pad.gyro = motion.GYRO
+            c.sleep(1)
+            c.pad.neutral()
+            c.sleep(1)
+
+        def resume():
+            back.append(c.route("app"))
+            c.sleep(0.5)
+
+        # Two windows: while it is held, and from before the return on. The hold's own neutral report comes first.
         c.sleep(0.5)
-        for g in (pad, sensors):
-            g.events(200)
-        c.pad.set_button("east", True)
-        c.pad.set_axis("lx", 255)
-        c.pad.gyro = motion.GYRO
-        c.sleep(1)
-        c.pad.neutral()
-        c.sleep(1)
-        back = c.route("app")
-        late, turned = pad.events(500), sensors.events(500)
-        quiet = (said == back == "ok" and isinstance(late, list) and isinstance(turned, list) and not presses(late)
-                 and not any(off_centre(e, info["abs"]) for e in late) and not any(map(turning, turned)))
-        expect(quiet, f"{name}: after a hold the game reads nothing of what the player did meanwhile",
-               f"{name}: held ({said}, back {back}), the game then read {late} on the pad and {turned if not isinstance(turned, list) else [e for e in turned if turning(e)][:8]} on the motion")
+        during, after = watched(meanwhile), watched(resume)
+        reads = [*during, *after]
+        read = all(isinstance(r, list) for r in reads) and said == "ok" and back == ["ok"]
+        if read and any(map(dropped, reads)):
+            expect(False, "", f"{name}: the hold is not proven: the kernel dropped events of the game's queue (SYN_DROPPED) while it was read")
+        else:
+            late = [e for r in (during[0], after[0]) if isinstance(r, list) for e in r]
+            turned = [e for r in (during[1], after[1]) if isinstance(r, list) for e in r]
+            quiet = (read and not presses(late) and not any(off_centre(e, info["abs"]) for e in late)
+                     and not any(map(turning, turned)))
+            expect(quiet, f"{name}: after a hold the game reads nothing of what the player did meanwhile",
+                   f"{name}: held ({said}, back {back}), the game read {late[:12]} on the pad and {[e for e in turned if turning(e)][:8]} on the motion"
+                   if read else f"{name}: held ({said}, back {back}), the game could not read on: {reads}")
 
         # The same things in the game do arrive (so the silence above means something), the buttons by their place.
         for button, code in (("south", BTN_SOUTH), ("east", BTN_EAST)):
@@ -230,13 +291,18 @@ def step(c, expect, family):
             expect(isinstance(heard, list) and presses(heard) == [code], f"{name}: the player's {button} button is {button} in the game",
                    f"{name}: the player's {button} button gives the game {heard}")
             pad.events(200)
-        c.pad.set_axis("lx", 255)
-        c.pad.gyro = motion.GYRO
-        heard = pad.events_until(lambda got: any(off_centre(e, info["abs"]) for e in got))
-        turned = sensors.events_until(lambda got: any(map(turning, got)))
+        def moved():
+            c.pad.set_axis("lx", 255)
+            c.pad.gyro = motion.GYRO
+            c.sleep(0.5)
+
+        heard, turned = watched(moved)
         c.pad.neutral()
-        expect(isinstance(heard, list) and any(off_centre(e, info["abs"]) for e in heard) and isinstance(turned, list) and any(map(turning, turned)),
-               f"{name}: and its stick and turn arrive", f"{name}: in the game a stick gave {heard}, a turn {str(turned)[:300]}")
+        if any(isinstance(r, list) and dropped(r) for r in (heard, turned)):
+            expect(False, "", f"{name}: that a stick and a turn arrive is not proven: the kernel dropped events (SYN_DROPPED)")
+        else:
+            expect(isinstance(heard, list) and any(off_centre(e, info["abs"]) for e in heard) and isinstance(turned, list) and any(map(turning, turned)),
+                   f"{name}: and its stick and turn arrive", f"{name}: in the game a stick gave {str(heard)[:300]}, a turn {str(turned)[:300]}")
 
         c.home()
         gone([pad, sensors], "the game is over")
@@ -270,7 +336,7 @@ def run(probe, args):
         print(f"PASS: {good}" if cond else f"FAIL: {wrong}", flush=True)
         return cond
 
-    print("SKIPPED: player lights: ruya-inputd answers the driver and does not carry them to the player's pad (06 section 5.5)")
+    print("NOTE: the service does not carry player lights to the player's pad (RUY-2540)")
     for family, kind in KINDS.items():
         with motion.putting_back() as undo:
             c = Console(probe, args, family)
@@ -300,7 +366,8 @@ def switches(pid, proc="/proc"):
 
 def judge_cost(pads, cpu, woken, expect):
     """One round: the numbers, and whether they are under the limits (above)."""
-    print(f"cost with {pads} Switch Pro(s), a held game, {SECONDS} s: CPU {cpu:.2f} s (utime+stime), {woken} voluntary context switches", flush=True)
+    print(f"cost with {pads} Switch Pro(s), a held game, {SECONDS} s: CPU {cpu:.2f} s (utime+stime), {woken} voluntary context switches "
+          "(the stand-ins that play the players' pads are part of it; the limits are estimates for a fault, not the budget)", flush=True)
     cpu_limit = CPU_LIMIT[0] + pads * CPU_LIMIT[1]
     woken_limit = SWITCH_LIMIT[0] + pads * SWITCH_LIMIT[1]
     expect(cpu <= cpu_limit, f"{pads} pad(s): CPU under {cpu_limit:.1f} s", f"{pads} pad(s): {cpu:.2f} s of CPU, over {cpu_limit:.1f} s")
@@ -324,7 +391,6 @@ class Machine:
 
     def held(self, pads):
         """Whether a game is held with `pads` players, each with a Switch Pro."""
-        import vm_uhid_pad
         if self.route("shell") != "ok":
             return False
         while len(self.stand_ins) < pads:
@@ -337,10 +403,12 @@ class Machine:
                 print(f"{name} could not join as player {n}: {said}")
                 return False
         run = ("vm-check-cost", self.probe.VM_CHECK_APP, "match")
+        return self.route("app", *run) == "ok" and self.probe.wait_for(lambda: self.there(pads), 10) and self.route("overlay", *run) == "ok"
 
-        def there():
-            return all(vm_uhid_pad.hid_devices(f"ruya-input/pad{n}") for n in range(1, pads + 1))
-        return self.route("app", *run) == "ok" and self.probe.wait_for(there, 10) and self.route("overlay", *run) == "ok"
+    def there(self, pads):
+        """Whether the service has a pad for each of the players 1 to `pads`."""
+        import vm_uhid_pad
+        return all(vm_uhid_pad.hid_devices(f"ruya-input/pad{n}") for n in range(1, pads + 1))
 
     def sample(self):
         pid = subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "ruya-inputd"], capture_output=True, text=True).stdout.strip()
@@ -365,6 +433,8 @@ def measure(m, expect):
         m.sleep(SECONDS)
         now, cpu_after, after = m.sample()
         if not expect(pid == now, f"ruya-inputd ran through the {SECONDS} s", f"ruya-inputd was restarted meanwhile (pid {pid}, then {now})"):
+            return
+        if not expect(m.there(pads), f"the {pads} pad(s) are still there after the {SECONDS} s", f"not all {pads} pad(s) are there after the {SECONDS} s: the numbers count fewer"):
             return
         judge_cost(pads, cpu_after - cpu, sum(n - before.get(tid, 0) for tid, n in after.items()), expect)
 

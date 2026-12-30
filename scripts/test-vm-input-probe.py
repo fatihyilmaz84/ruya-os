@@ -400,11 +400,14 @@ OWN_NODES = [("/dev/input/event20", "pad"), ("/dev/input/event21", "motion"), ("
 HARDWARE = {"owner": "root", "acl": ["user:ruya-input:rw-", "user:ruya-shell:rw-"], "tags": ["uaccess"], "libinput": ""}
 
 
+NULL = {(user, "/dev/null") for user in ("ruya-p1", "ruya-p2", "ruya-shell")}
+
+
 def match_world(**broken):
     world = {
         "shell": True, "modules": {"uhid", "hid_playstation", "hid_nintendo"},
         "uhid": {"owner": "root", "group": "ruya-input", "mode": "0o660", "named": [], "others in the group": []},
-        "opens": {("ruya-input", "/dev/uhid")}, "own nodes": OWN_NODES, "add": {}, "change": {},
+        "opens": {("ruya-input", "/dev/uhid")} | NULL, "said": {}, "own nodes": OWN_NODES, "add": {}, "change": {},
         "root pad": dict(HARDWARE, origin="trusted"), "le pad": dict(HARDWARE, origin=""),
         "listed": [probe.MATCH_ROOT, probe.MATCH_LE], "inputd log": "", "logind log": "", "left": [],
     }
@@ -441,7 +444,9 @@ def run_match(world):
 
     stubs = {
         "shell_running": lambda: world["shell"], "uhid_node": lambda: world["uhid"], "uhid_stand_in": Pad,
-        "opens_as": lambda user, node: ((user, node) in world["opens"], "open refused EACCES"), "match_state": state,
+        "opens_as": lambda user, node: ((user, node) in world["opens"],
+                                       world["said"].get((user, node), "open ok" if (user, node) in world["opens"] else probe.REFUSED)),
+        "match_state": state,
         "devices": lambda: [{"name": n, "battery": world.get("battery", 80)} for n in world["listed"]],
         "journal_since": lambda since, unit="ruya-inputd": world["logind log" if unit == "systemd-logind" else "inputd log"],
         "subprocess": types.SimpleNamespace(run=run),
@@ -466,7 +471,7 @@ def run_match(world):
 
 n, text = run_match(match_world())
 check("match passes on a console with the rules of RUY-2301", n == 0 and "FAIL:" not in text and text.count("PASS:") > 20, text)
-open_uhid = {("ruya-input", "/dev/uhid")}
+open_uhid = {("ruya-input", "/dev/uhid")} | NULL
 for case, broken, needle in (
         ("the shell is not running", {"shell": False}, "FAIL: the shell is not running"),
         ("a driver is not loaded", {"modules": {"uhid", "hid_playstation"}}, "FAIL: module hid_nintendo is not loaded"),
@@ -484,7 +489,11 @@ for case, broken, needle in (
         ("the touchpad is for libinput", {"add": {"/dev/input/event22": {"libinput": ""}}}, "FAIL: add: /dev/input/event22 (touchpad)"),
         ("udev looks into the touchpad", {"add": {"/dev/input/event22": {"kinds": ["ID_INPUT_TOUCHPAD"]}}}, "FAIL: add: /dev/input/event22 (touchpad)"),
         ("a node is not judged ours", {"add": {"/dev/input/event21": {"origin": ""}}}, "FAIL: add: /dev/input/event21 (motion)"),
-        ("a profile opens our hidraw node", {"opens": open_uhid | {("ruya-p2", "/dev/hidraw3")}}, "FAIL: ruya-p2 opens ['/dev/hidraw3']"),
+        ("a profile opens our hidraw node", {"opens": open_uhid | {("ruya-p2", "/dev/hidraw3")}}, "FAIL: ruya-p2 on our pad's nodes: {'/dev/hidraw3': 'open ok'}"),
+        ("an open of /dev/uhid that fails otherwise", {"said": {("ruya-p1", "/dev/uhid"): "open refused ENOENT"}}, "FAIL: ruya-p1 on /dev/uhid: 'open refused ENOENT'"),
+        ("an open of our node that fails otherwise", {"said": {("ruya-p2", "/dev/hidraw3"): "open refused ENXIO"}}, "open refused ENXIO"),
+        ("an open that says nothing", {"said": {("ruya-shell", "/dev/input/event20"): ""}}, "FAIL: ruya-shell on our pad's nodes"),
+        ("a user who can open nothing", {"opens": {("ruya-input", "/dev/uhid")}}, "FAIL: ruya-p1 on /dev/null"),
         ("root's stand-in is not hardware", {"root pad": dict(probe.MATCH_LOCKED)}, "FAIL: 'RuyaOS Check Root Pad': "),
         ("a Bluetooth pad's name makes it ours", {"le pad": dict(probe.MATCH_LOCKED)}, "HID_PHYS=ruya-input/le': {"),
         ("a stand-in without a battery", {"battery": -1}, "no battery in"),
@@ -808,6 +817,73 @@ lines, pressed, commands, state = run_radio(radio_world(vm=False, radios={"rfkil
 check("a radio that cannot be put back is a FAIL and the next one still is", state == {"rfkill0": "1", "rfkill1": "0"}
       and any("rfkill0 could not be set back" in l for l in radio_fails(lines)), (lines, state))
 
+
+# RUY-2305: the three ways to open, and the game that reads while the check acts
+def opened_with(mode):
+    seen = []
+    saved = probe.subprocess
+    probe.subprocess = types.SimpleNamespace(run=lambda cmd, **kw: seen.extend(cmd) or types.SimpleNamespace(stdout="open ok\n"))
+    try:
+        probe.opens_as("u", "/n", mode)
+    finally:
+        probe.subprocess = saved
+    return seen[seen.index("open") + 1:]
+
+
+for mode, args in (("rw", ["--write", "/n"]), ("r", ["/n"]), ("w", ["--only-write", "/n"])):
+    check(f"opens_as {mode} asks for {args}", opened_with(mode) == args, opened_with(mode))
+
+
+def open_flags(write, only_write):
+    flags, saved = [], probe.os
+    probe.os = types.SimpleNamespace(open=lambda _n, f: flags.append(f) or 1, close=lambda _fd: None,
+                                     O_RDWR=2, O_WRONLY=1, O_RDONLY=0, O_NONBLOCK=64)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            probe.cmd_open(types.SimpleNamespace(node="/n", write=write, only_write=only_write))
+    finally:
+        probe.os = saved
+    return flags
+
+
+check("open reads, writes or both", [open_flags(False, False), open_flags(False, True), open_flags(True, False)] == [[64], [65], [66]],
+      [open_flags(False, False), open_flags(False, True), open_flags(True, False)])
+
+
+def gamed(ready, chunks, lines):
+    """cmd_game on a node whose reads give `chunks`, with select answering as `ready` says ("fd", "in", "both", "")."""
+    def select(r, _w, _x, _t=None):
+        what = ready.pop(0)
+        return ([r[0]] if what in ("fd", "both") else []) + (r[1:] if what in ("in", "both") else []), [], []
+
+    class In(list):
+        pass
+    stdin, out = In(lines), io.StringIO()
+    stubs = {"os": types.SimpleNamespace(open=lambda *_a: 7, read=lambda *_a: chunks.pop(0), O_RDWR=2, O_NONBLOCK=64),
+             "fcntl": types.SimpleNamespace(ioctl=lambda *_a: 0), "eviocgname": lambda _fd: "n", "eviocgbit": lambda *_a: [],
+             "select": types.SimpleNamespace(select=select)}
+    saved = {k: getattr(probe, k) for k in stubs}
+    real_stdin, sys.stdin = sys.stdin, stdin
+    try:
+        for k, v in stubs.items():
+            setattr(probe, k, v)
+        with contextlib.redirect_stdout(out):
+            probe.cmd_game(types.SimpleNamespace(node="/n"))
+    finally:
+        sys.stdin = real_stdin
+        for k, v in saved.items():
+            setattr(probe, k, v)
+    return [json.loads(l[7:]) for l in out.getvalue().splitlines() if l.startswith("EVENTS ")]
+
+
+def packed(*events):
+    return b"".join(probe.EVENT.pack(0, 0, *e) for e in events)
+
+
+# The node streams: it is ready also when the stop line is. The read ends all the same, with what came in both halves.
+got = gamed(["fd", "both", "fd", ""], [packed((1, 304, 1), (0, 0, 0)), packed((0, 3, 0)), packed((3, 3, 9))], ["watch\n", "stop\n"])
+check("watch and stop: all of it, the lost events said, the report ends left out, also from a node that streams",
+      got == [[[1, 304, 1], [0, 3, 0], [3, 3, 9]]], got)
 
 def run_pad_rows(listing_by_call):
     """listing_by_call(n) is ListDevices' rows at the n-th call; returns pad_rows' answer."""
