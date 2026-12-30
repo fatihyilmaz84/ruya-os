@@ -823,6 +823,13 @@ Item {
             Display.setUiScale(size)
             DeviceSettings.overscan = edge
         }
+        // The page has come in, and the card's Column is laid out. Until its first polish the card has the height of u = 1 with
+        // the place and width of the real one: 148 px too tall at 720p. No frame shows that, but a test can measure it.
+        function stands() {
+            const slot = tc.shell.slots[tc.shell.slots.length - 1]
+            const column = find("editProfileCardName").parent
+            tryVerify(() => slot.settled && !isPolishScheduled(column), 2000, "the page stands")
+        }
         function isWhole(item, view) {
             const at = item.mapToItem(view, 0, 0)
             return at.y >= -1 && at.y + item.height <= view.height + 1
@@ -838,6 +845,7 @@ Item {
             const wide = data.h * 16 / 9 * (1 - 2 * data.edge) >= 1500 * u
             compare(wide, data.size === 100)
             tryCompare(card, "visible", wide)
+            stands()
             const title = findChild(page(), "pageTitle")
             if (wide) {
                 fuzzyCompare(card.width, 480 * u, 0.5)
@@ -850,8 +858,8 @@ Item {
                 compare(rows.x, 0)
                 const disc = find("editProfileTitleDisc")
                 verify(disc !== null)
-                tryVerify(() => Math.abs(disc.mapToItem(tc.shell, 0, 0).x - data.h * 16 / 9 * data.edge) <= 1, 2000, "at the safe edge once the page has come in")
                 const at = disc.mapToItem(tc.shell, 0, 0)
+                fuzzyCompare(at.x, data.h * 16 / 9 * data.edge, 1)
                 fuzzyCompare(disc.width, 64 * u, 0.5)
                 fuzzyCompare(title.mapToItem(tc.shell, 0, 0).x, at.x + (64 + Theme.spaceM) * u, 1)
                 fuzzyCompare(at.y + disc.height / 2, title.mapToItem(tc.shell, 0, title.height / 2).y, 1)
