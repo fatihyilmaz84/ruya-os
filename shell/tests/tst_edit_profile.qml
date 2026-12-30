@@ -929,6 +929,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => look().refusal !== "", 2000)
             shoot("Look-refused-" + data.tag)
+            verify(look().refusal !== "", "the sentence is on the picture: a key from the desktop would have cleared it")
             for (let i = 0; i < 12 && !look().onColors; ++i)
                 keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Right)
