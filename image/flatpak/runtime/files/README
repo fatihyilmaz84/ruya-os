@@ -1,0 +1,12 @@
+The three files under etc/ tell the linker and fontconfig where things are inside a Flatpak sandbox. No package of the
+image has them, so the app runtime org.ruyaos.BasePlatform takes them from here (`files:` in ../roots; ADR-015 A5.2).
+
+Origin: Fedora's package flatpak-runtime-config, version 44-2.fc44runtime1, unchanged; its etc/ld.so.conf.d/app.conf is
+etc/ld.so.conf here. Fedora builds that package for its own runtimes only and has it in no package repository:
+https://kojipkgs.fedoraproject.org/packages/flatpak-runtime-config/44/2.fc44runtime1/x86_64/flatpak-runtime-config-44-2.fc44runtime1.x86_64.rpm
+SHA-256 of that file: 07b4e45d2ff067812a1051c475ea9256a8894d870344378cdcfec5d02069990e
+
+Licence: MIT, as the package's spec file states. Neither the package nor the files name a copyright holder. The standard
+terms are in LICENSES/MIT.txt.
+
+A Fedora upgrade compares the three files with that release's flatpak-runtime-config.

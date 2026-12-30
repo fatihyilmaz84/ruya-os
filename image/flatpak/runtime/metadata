@@ -1,0 +1,14 @@
+[Runtime]
+name=org.ruyaos.BasePlatform
+runtime=org.ruyaos.BasePlatform/x86_64/f44
+sdk=org.ruyaos.BaseSdk/x86_64/f44
+
+[Extension org.freedesktop.Platform.GL]
+version=1.4
+directory=lib64/GL
+subdirectories=true
+add-ld-path=lib
+merge-dirs=egl/egl_external_platform.d;glvnd/egl_vendor.d;lib/gbm
+enable-if=active-gl-driver
+no-autodownload=true
+autodelete=false
