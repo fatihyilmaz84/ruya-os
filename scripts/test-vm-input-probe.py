@@ -920,21 +920,29 @@ def outcome(do):
         return str(err)
 
 
-game = child_game(CHILD)
-game.ANSWER_S = 30
-game.p.stdin.write(b"watch\nstop\nread 0\n")   # all three before the first is taken
-game.p.stdin.flush()
-got = outcome(lambda: [game.answer("watch"), game.answer("stop"), game.answer("read 0")])
-check("lines that arrive together are each answered", got == ["WATCHING", "EVENTS []", "EVENTS []"], got)
-got = outcome(lambda: (game.watch(), game.stop()))
-check("watch waits for its answer, so stop's is its own", got == (None, []), got)
-outcome(game.close)
+def real_pipes():
+    game = child_game(CHILD)
+    game.ANSWER_S = 30
+    game.p.stdin.write(b"watch\nstop\nread 0\n")   # all three before the first is taken
+    game.p.stdin.flush()
+    got = outcome(lambda: [game.answer("watch"), game.answer("stop"), game.answer("read 0")])
+    check("lines that arrive together are each answered", got == ["WATCHING", "EVENTS []", "EVENTS []"], got)
+    got = outcome(lambda: (game.watch(), game.stop()))
+    check("watch waits for its answer, so stop's is its own", got == (None, []), got)
+    outcome(game.close)
 
-game = child_game("print('OPEN ok {}', flush=True)\nimport time; time.sleep(120)")
-game.ANSWER_S = 0.5
-got = outcome(lambda: game.ask("stop"))
-check("a game that does not answer ends the check with a FAIL", got == "FAIL: the game's process did not answer 'stop' within 0.5 s", got)
-check("and its process is ended", game.p.wait(30) != 0)
+    game = child_game("print('OPEN ok {}', flush=True)\nimport time; time.sleep(120)")
+    game.ANSWER_S = 0.5
+    got = outcome(lambda: game.ask("stop"))
+    check("a game that does not answer ends the check with a FAIL", got == "FAIL: the game's process did not answer 'stop' within 0.5 s", got)
+    check("and its process is ended", game.p.wait(30) != 0)
+
+
+if os.name == "nt":
+    print("    not run here: `select` takes no pipes on Windows (test-vm-checks.sh runs the real-pipe checks on Linux)")
+else:
+    real_pipes()
+
 
 def run_pad_rows(listing_by_call):
     """listing_by_call(n) is ListDevices' rows at the n-th call; returns pad_rows' answer."""
