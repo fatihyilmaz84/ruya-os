@@ -1085,6 +1085,10 @@ FocusScope {
                 spacing: (prompt.tight ? Theme.spaceS : Theme.spaceXl) * prompt.u
                 interactive: false
                 keyNavigationEnabled: true
+                // The row follows the focus as fast as anything glides: the default 400 px/s left a card reached at
+                // large text cut and dimmed for a second or more (RUY-2506).
+                highlightMoveVelocity: -1
+                highlightMoveDuration: Theme.glideMs
                 Accessible.role: Accessible.List
                 Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Profiles")
                 // By id (RUY-1881): a list told again after a save keeps each card, and the focus on the same person.

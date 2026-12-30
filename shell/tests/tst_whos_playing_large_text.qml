@@ -302,7 +302,8 @@ Item {
             compare(list.itemAtIndex(0).opacity, 1)
             for (let i = 0; i < last; ++i)
                 keyClick(Qt.Key_Right)
-            tryVerify(() => list.itemAtIndex(last).opacity === 1, 5000, "the focused card is whole")
+            // The row follows the focus at once (at 400 px/s these three cards took over two seconds).
+            tryVerify(() => list.itemAtIndex(last).opacity === 1, 1000, "the focused card is whole")
             tryVerify(() => list.itemAtIndex(0) !== null && list.itemAtIndex(0).opacity === Theme.peekOpacity, 5000,
                       "and the first is cut now")
         }
