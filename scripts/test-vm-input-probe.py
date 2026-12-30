@@ -850,20 +850,19 @@ check("open reads, writes or both", [open_flags(False, False), open_flags(False,
       [open_flags(False, False), open_flags(False, True), open_flags(True, False)])
 
 
-def gamed(ready, chunks, lines):
-    """cmd_game on a node whose reads give `chunks`, with select answering as `ready` says ("fd", "in", "both", "")."""
-    def select(r, _w, _x, _t=None):
+def gamed(ready, chunks, asked):
+    """cmd_game on a node whose reads give `chunks` and a stdin whose reads give `asked`, with select answering as
+    `ready` says ("fd", "in", "both", ""). Its answers."""
+    def select(_r, _w, _x, _t=None):
         what = ready.pop(0)
-        return ([r[0]] if what in ("fd", "both") else []) + (r[1:] if what in ("in", "both") else []), [], []
+        return ([7] if what in ("fd", "both") else []) + ([0] if what in ("in", "both") else []), [], []
 
-    class In(list):
-        pass
-    stdin, out = In(lines), io.StringIO()
-    stubs = {"os": types.SimpleNamespace(open=lambda *_a: 7, read=lambda *_a: chunks.pop(0), O_RDWR=2, O_NONBLOCK=64),
+    out = io.StringIO()
+    stubs = {"os": types.SimpleNamespace(open=lambda *_a: 7, read=lambda fd, _n: (chunks if fd == 7 else asked).pop(0), O_RDWR=2, O_NONBLOCK=64),
              "fcntl": types.SimpleNamespace(ioctl=lambda *_a: 0), "eviocgname": lambda _fd: "n", "eviocgbit": lambda *_a: [],
              "select": types.SimpleNamespace(select=select)}
     saved = {k: getattr(probe, k) for k in stubs}
-    real_stdin, sys.stdin = sys.stdin, stdin
+    real_stdin, sys.stdin = sys.stdin, types.SimpleNamespace(fileno=lambda: 0)
     try:
         for k, v in stubs.items():
             setattr(probe, k, v)
@@ -873,17 +872,69 @@ def gamed(ready, chunks, lines):
         sys.stdin = real_stdin
         for k, v in saved.items():
             setattr(probe, k, v)
-    return [json.loads(l[7:]) for l in out.getvalue().splitlines() if l.startswith("EVENTS ")]
+    return [json.loads(l[7:]) if l.startswith("EVENTS ") else l for l in out.getvalue().splitlines()[1:]]
 
 
 def packed(*events):
     return b"".join(probe.EVENT.pack(0, 0, *e) for e in events)
 
 
-# The node streams: it is ready also when the stop line is. The read ends all the same, with what came in both halves.
-got = gamed(["fd", "both", "fd", ""], [packed((1, 304, 1), (0, 0, 0)), packed((0, 3, 0)), packed((3, 3, 9))], ["watch\n", "stop\n"])
+# The node streams: it is ready also when the stop line comes. The read ends all the same, with what came in both halves.
+got = gamed(["fd", "both", "fd", ""], [packed((1, 304, 1), (0, 0, 0)), packed((0, 3, 0)), packed((3, 3, 9))], [b"watch\n", b"stop\n", b""])
 check("watch and stop: all of it, the lost events said, the report ends left out, also from a node that streams",
-      got == [[[1, 304, 1], [0, 3, 0], [3, 3, 9]]], got)
+      got == ["WATCHING", [[1, 304, 1], [0, 3, 0], [3, 3, 9]]], got)
+got = gamed(["fd", "in", "in", "fd", ""], [packed((1, 304, 1)), packed((1, 304, 0))], [b"watch\n", b"st", b"op\n", b""])
+check("half a line does not end the watch", got == ["WATCHING", [[1, 304, 1], [1, 304, 0]]], got)
+
+# The real Game with the real cmd_game over real pipes; only the node is a pipe of the child's own, and no evdev.
+CHILD = """
+import importlib.util, os, sys, types
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+spec = importlib.util.spec_from_file_location("probe", sys.argv[1])
+probe = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(probe)
+node, _write = os.pipe()
+probe.fcntl = types.SimpleNamespace(ioctl=lambda *_a: 0)
+probe.eviocgname, probe.eviocgbit = lambda _fd: "n", lambda *_a: []
+probe.os.open = lambda *_a: node
+probe.cmd_game(types.SimpleNamespace(node="/n"))
+"""
+
+
+def child_game(code):
+    """A Game whose process runs `code`."""
+    saved = probe.subprocess
+    probe.subprocess = types.SimpleNamespace(PIPE=subprocess.PIPE, Popen=lambda _cmd, **kw: subprocess.Popen(
+        [sys.executable, "-c", code, probe.__file__], **kw))
+    try:
+        return probe.Game("u", "/n")
+    finally:
+        probe.subprocess = saved
+
+
+def outcome(do):
+    try:
+        return do()
+    except SystemExit as err:
+        return str(err)
+
+
+game = child_game(CHILD)
+game.ANSWER_S = 30
+game.p.stdin.write(b"watch\nstop\nread 0\n")   # all three before the first is taken
+game.p.stdin.flush()
+got = outcome(lambda: [game.answer("watch"), game.answer("stop"), game.answer("read 0")])
+check("lines that arrive together are each answered", got == ["WATCHING", "EVENTS []", "EVENTS []"], got)
+got = outcome(lambda: (game.watch(), game.stop()))
+check("watch waits for its answer, so stop's is its own", got == (None, []), got)
+outcome(game.close)
+
+game = child_game("print('OPEN ok {}', flush=True)\nimport time; time.sleep(120)")
+game.ANSWER_S = 0.5
+got = outcome(lambda: game.ask("stop"))
+check("a game that does not answer ends the check with a FAIL", got == "FAIL: the game's process did not answer 'stop' within 0.5 s", got)
+check("and its process is ended", game.p.wait(30) != 0)
 
 def run_pad_rows(listing_by_call):
     """listing_by_call(n) is ListDevices' rows at the n-th call; returns pad_rows' answer."""

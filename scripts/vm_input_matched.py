@@ -165,6 +165,18 @@ def step(c, expect, family):
     name, parts = kind["name"], kind["parts"]
     games = []
 
+    def proven(what, attempt):
+        """The reads of `attempt`, which is tried once more when the kernel dropped events of them; None with a FAIL
+        when it did so both times."""
+        for second in (False, True):
+            reads = attempt()
+            if not any(isinstance(r, list) and dropped(r) for r in reads):
+                return reads
+            if not second:
+                print(f"NOTE: {name}: {what} is not proven, the kernel dropped events (SYN_DROPPED): once more", flush=True)
+        expect(False, "", f"{name}: {what} is not proven twice: the kernel dropped events of the game's queue (SYN_DROPPED) while it was read")
+        return None
+
     def joined():
         said = c.seat()
         return expect(said == "ok", f"{name}: the player's stand-in is player 1", f"{name}: the stand-in could not be seated: {said}")
@@ -253,7 +265,7 @@ def step(c, expect, family):
             act()
             return pad.stop(), sensors.stop()
 
-        said, back = c.route("overlay"), []
+        said, back = [], []
 
         def meanwhile():
             c.pad.set_button("east", True)
@@ -267,21 +279,22 @@ def step(c, expect, family):
             back.append(c.route("app"))
             c.sleep(0.5)
 
-        # Two windows: while it is held, and from before the return on. The hold's own neutral report comes first.
-        c.sleep(0.5)
-        during, after = watched(meanwhile), watched(resume)
-        reads = [*during, *after]
-        read = all(isinstance(r, list) for r in reads) and said == "ok" and back == ["ok"]
-        if read and any(map(dropped, reads)):
-            expect(False, "", f"{name}: the hold is not proven: the kernel dropped events of the game's queue (SYN_DROPPED) while it was read")
-        else:
-            late = [e for r in (during[0], after[0]) if isinstance(r, list) for e in r]
-            turned = [e for r in (during[1], after[1]) if isinstance(r, list) for e in r]
+        def hold():
+            """Two windows: while it is held, and from before the return on. The hold's own neutral report comes first."""
+            said[:], back[:] = [c.route("overlay")], []
+            c.sleep(0.5)
+            return [*watched(meanwhile), *watched(resume)]
+
+        reads = proven("the hold", hold)
+        if reads is not None:
+            read = all(isinstance(r, list) for r in reads) and said == ["ok"] and back == ["ok"]
+            late = [e for r in reads[0::2] if isinstance(r, list) for e in r]
+            turned = [e for r in reads[1::2] if isinstance(r, list) for e in r]
             quiet = (read and not presses(late) and not any(off_centre(e, info["abs"]) for e in late)
                      and not any(map(turning, turned)))
             expect(quiet, f"{name}: after a hold the game reads nothing of what the player did meanwhile",
-                   f"{name}: held ({said}, back {back}), the game read {late[:12]} on the pad and {[e for e in turned if turning(e)][:8]} on the motion"
-                   if read else f"{name}: held ({said}, back {back}), the game could not read on: {reads}")
+                   f"{name}: held ({said[0]}, back {back[0]}), the game read {late[:12]} on the pad and {[e for e in turned if turning(e)][:8]} on the motion"
+                   if read else f"{name}: held ({said[0]}, back {back[0]}), the game could not read on: {reads}")
 
         # The same things in the game do arrive (so the silence above means something), the buttons by their place.
         for button, code in (("south", BTN_SOUTH), ("east", BTN_EAST)):
@@ -296,11 +309,14 @@ def step(c, expect, family):
             c.pad.gyro = motion.GYRO
             c.sleep(0.5)
 
-        heard, turned = watched(moved)
-        c.pad.neutral()
-        if any(isinstance(r, list) and dropped(r) for r in (heard, turned)):
-            expect(False, "", f"{name}: that a stick and a turn arrive is not proven: the kernel dropped events (SYN_DROPPED)")
-        else:
+        def arrives():
+            reads = watched(moved)
+            c.pad.neutral()
+            return reads
+
+        reads = proven("that a stick and a turn arrive", arrives)
+        if reads is not None:
+            heard, turned = reads
             expect(isinstance(heard, list) and any(off_centre(e, info["abs"]) for e in heard) and isinstance(turned, list) and any(map(turning, turned)),
                    f"{name}: and its stick and turn arrive", f"{name}: in the game a stick gave {str(heard)[:300]}, a turn {str(turned)[:300]}")
 

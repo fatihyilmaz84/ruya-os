@@ -124,7 +124,7 @@
 # `cost` (RUY-2305, 06 section 5.5) with the shell stopped: over 60 s with a held game and 0, 1 and 4 Switch Pros it
 # prints the CPU time (utime + stime) and the voluntary context switches of ruya-inputd. It FAILs above generous limits
 # (vm_input_matched.py says why they are what they are), or when the pads it counts are not there, before or after the 60 s. Interrupted (INT, TERM, HUP) it still removes the two
-# profiles and its directory, as `players` does. It makes two more
+# profiles and its directory, as `players` does. A signal to the script alone is handled when the probe ends. It makes two more
 # profiles for players 3 and 4 and removes them; without hid_nintendo it exits 2, SKIPPED. Needs vm-input-probe.py,
 # vm_dbus.py, vm_uhid_pad.py, vm_input_motion.py and vm_input_matched.py. About 4 minutes; run it alone.
 # `seat` (RUY-2299) with the shell stopped like `players`: a game's program reads which player holds each pad with the

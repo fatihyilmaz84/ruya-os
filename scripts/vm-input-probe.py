@@ -426,18 +426,56 @@ class Nav:
         return out
 
 
+class Lines:
+    """The lines of a pipe's descriptor, without reading ahead where `select` cannot see it: what is read and not
+    taken yet is here, and `waiting` says whether that is a whole line. Both ends of a Game read with it."""
+
+    def __init__(self, fd):
+        self.fd, self.read_ahead, self.ended = fd, b"", False
+
+    def waiting(self):
+        return b"\n" in self.read_ahead or self.ended
+
+    def fill(self):
+        """Reads once; blocks only when the descriptor has nothing."""
+        data = os.read(self.fd, 65536)
+        self.ended = not data
+        self.read_ahead += data
+
+    def take(self):
+        """The next line, waiting for it; "" when the pipe ended."""
+        while not self.waiting():
+            self.fill()
+        line, _, self.read_ahead = self.read_ahead.partition(b"\n")
+        return line.decode().strip()
+
+
 class Game:
     """The game process, as the profile user, on the virtual pad."""
 
+    ANSWER_S = 15   # this long without an answer, beyond the time the question itself reads, and the process hangs
+
     def __init__(self, user, node):
         self.p = subprocess.Popen(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "game", node],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        self.hello = self.p.stdout.readline().strip()
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.answers = Lines(self.p.stdout.fileno())
+        self.hello = self.answer("its start")
 
-    def ask(self, line):
-        self.p.stdin.write(line + "\n")
+    def answer(self, asked, reading=0.0):
+        """The next line of the process; a FAIL that ends the check when it does not come."""
+        seconds = reading + self.ANSWER_S
+        end = time.monotonic() + seconds
+        while not self.answers.waiting():
+            if not select.select([self.answers.fd], [], [], max(0, end - time.monotonic()))[0]:
+                self.p.kill()
+                raise SystemExit(f"FAIL: the game's process did not answer {asked!r} within {seconds:g} s")
+            self.answers.fill()
+        return self.answers.take()
+
+    def ask(self, line, reading=0.0):
+        self.p.stdin.write(line.encode() + b"\n")
         self.p.stdin.flush()
-        return self.p.stdout.readline().strip()
+        return self.answer(line, reading)
 
     @staticmethod
     def _events(answer):
@@ -446,12 +484,11 @@ class Game:
         return answer
 
     def events(self, ms=300):
-        return self._events(self.ask(f"read {ms}"))
+        return self._events(self.ask(f"read {ms}", ms / 1000))
 
     def watch(self):
         """Reads from now until `stop`, so that the kernel's queue never fills while the check acts."""
-        self.p.stdin.write("watch\n")
-        self.p.stdin.flush()
+        self.ask("watch")
 
     def stop(self):
         """All that was read since `watch`, or the error; a (0, SYN_DROPPED, 0) says that events were lost."""
@@ -497,11 +534,14 @@ def cmd_game(args):
     }
     print("OPEN ok " + json.dumps(info), flush=True)
 
-    def read(until, stdin=()):
-        """What comes until the time `until` (None: none) or until `stdin` has a line."""
+    asked = Lines(sys.stdin.fileno())
+
+    def read(until=None):
+        """What comes until the time `until`, or without one until the next line is asked."""
         out = []
-        while until is None or time.monotonic() < until:
-            r, _, _ = select.select([fd, *stdin], [], [], None if until is None else max(0, until - time.monotonic()))
+        while time.monotonic() < until if until else not asked.waiting():
+            r, _, _ = select.select([fd] if until else [fd, asked.fd], [], [],
+                                    max(0, until - time.monotonic()) if until else None)
             if fd in r:
                 try:
                     data = os.read(fd, EVENT.size * 64)
@@ -511,20 +551,22 @@ def cmd_game(args):
                     _, _, t, c, v = EVENT.unpack_from(data, i)
                     if t != EV_SYN or c == SYN_DROPPED:
                         out.append((t, c, v))
-            # A node that streams is always ready: a line on stdin ends the read all the same.
-            if fd not in r or len(r) > 1:
+            if asked.fd in r:
+                asked.fill()
+            if until and fd not in r:
                 break
         return "EVENTS " + json.dumps(out)
 
     watched = None
-    for line in sys.stdin:
-        cmd = line.split()
+    while True:
+        cmd = asked.take().split()
         if not cmd or cmd[0] == "quit":
             break
         if cmd[0] == "read":
             print(read(time.monotonic() + int(cmd[1]) / 1000), flush=True)
         elif cmd[0] == "watch":
-            watched = read(None, [sys.stdin])
+            print("WATCHING", flush=True)
+            watched = read()
         elif cmd[0] == "stop":
             # What came since `watch` ended, too: the last events before this line.
             last = read(time.monotonic() + 0.1)

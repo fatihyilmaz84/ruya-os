@@ -184,7 +184,9 @@ class Game:
     def stop(self):
         self.watching = False
         out = self.events()
-        return [(0, 3, 0), *out] if "the reader is too slow" in self.c.broken else out
+        slow = "the reader is too slow" in self.c.broken or "the reader is slow once" in self.c.broken and not self.c.lost
+        self.c.lost += slow
+        return [(0, 3, 0), *out] if slow else out
 
     def close(self):
         self.c.games.remove(self)
@@ -197,7 +199,7 @@ class Fake:
         self.broken, self.family, self.kind = set(broken), family, matched.KINDS[family]
         self.user, self.other = "ruya-p1", "ruya-p2"
         self.at, self.made, self.generation, self.killed, self.games, self.sent, self.routes = "shell", False, 0, False, [], [], []
-        self.pad, self.pending, self.ticks = Held(self), [], 0
+        self.pad, self.pending, self.ticks, self.lost = Held(self), [], 0, 0
         name, self.all = self.kind["name"], []
         names = {"pad": name, "motion": name + (" Motion Sensors" if family == "dualsense" else " (IMU)"),
                  "touchpad": name + " Touchpad", "jack": name + " Headset Jack"}
@@ -367,8 +369,8 @@ for broken, needle, family in (
         ("a held turn leaks", ": held (ok", "dualsense"),
         ("a held button comes at the return", ": held (ok", "switchpro"),
         ("a held turn comes at the return", ": held (ok", "dualsense"),
-        ("the reader is too slow", "the hold is not proven: the kernel dropped events", "switchpro"),
-        ("the reader is too slow", "a stick and a turn arrive is not proven", "dualsense"),
+        ("the reader is too slow", "the hold is not proven twice", "switchpro"),
+        ("the reader is too slow", "a stick and a turn arrive is not proven twice", "dualsense"),
         ("south is east", "the player's south button gives", "switchpro"),
         ("buttons never arrive", "the player's east button gives", "dualsense"),
         ("the stick never arrives", "in the game a stick gave", "dualsense"),
@@ -386,6 +388,11 @@ for broken, needle, family in (
 wrong, c = stepped(["renamed"], "switchpro")
 check("renamed nodes: FAIL with their names, and the rest of the family is still checked",
       len(wrong) == 3 and all("named differently: ['Some motion', 'Some pad']" in w for w in wrong) and c.killed, wrong)
+
+with contextlib.redirect_stdout(io.StringIO()) as said:
+    wrong, c = stepped(["the reader is slow once"], "switchpro")
+check("a queue that dropped once is read a second time and passes, said in the output",
+      not wrong and c.routes.count("overlay") == 2 and "NOTE: Pro Controller: the hold is not proven" in said.getvalue(), (wrong, said.getvalue()))
 
 # the fault the fake has: a motion node read only afterwards has forgotten a turn
 c = Fake(family="switchpro")
