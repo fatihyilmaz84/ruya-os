@@ -1944,11 +1944,11 @@ check_roms_covers() {
 # the test repository; its run script is stdin. sample_clean <app> <instance> ends the run, removes the apps, the remote,
 # the app's data folder and the planted entries.
 # sample_build <app id> <binary> [<systems>]: the app whose run script is on stdin, in the repository, with the binary and its
-# libraries as its runtime; with <systems> it is an emulator of them (emu_metainfo: Library1 lists it as a Play with candidate).
+# libraries as its runtime, and libsystemd, which the SDK's library loads by name (ldd does not list it); with <systems> it is an emulator of them (emu_metainfo: Library1 lists it as a Play with candidate).
 sample_build() {
     local app="$1" bin="$2"
     . "$here/lib/vm-flatpak-rt.sh" || return 1
-    rt_init "$work" && rt_add_program "$bin" && rt_export || return 1
+    rt_init "$work" && rt_add_program "$bin" && rt_add_library /usr/lib64/libsystemd.so.0 && rt_export || return 1
     mkdir -p "$work/$app/files/bin" "$work/$app/var"
     [ -z "${3:-}" ] || emu_metainfo "$work/$app" "$app" "$3"
     cat > "$work/$app/files/bin/run"
