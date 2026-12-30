@@ -411,9 +411,10 @@ FocusScope {
         // A focused note (a stop) comes with its heading.
         const range = !isNote(list[i]) ? rowRange(list, i)
                     : { top: spanOf(list, headed(list, i), i) <= pane.height + 0.5 ? headed(list, i) : i, bottom: i }
-        // The item over the row, or over its notes; a note there brings its own row.
-        let up = Math.max(0, range.top - 1)
-        up = Math.min(up, ownerIndex(list, up))
+        // What stands over the row: its own notes or heading, else the item above; a note there brings its own row.
+        let up = range.top
+        if (up === i && i > 0)
+            up = Math.min(i - 1, ownerIndex(list, i - 1))
         // The last stop shows what lies under it (a group label and its note, such as the credits of an app's Settings:
         // nothing else can bring them into view) when that fits, with the row above first, else without it.
         const lastStop = focusableRows().slice(-1)[0] === row
