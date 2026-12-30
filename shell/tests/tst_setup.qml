@@ -43,6 +43,7 @@ Item {
         }
 
         function cleanup() {
+            Profiles.mockHoldTries(false)
             Display.setUiScale(0)
             DeviceSettings.overscan = 0.05
             DeviceSettings.theme = "dreamglass"
@@ -566,10 +567,22 @@ Item {
             typeName("Owner")
             focused("setupCreateRow")
             Profiles.mockFailGuests("createProfile", "failed", 1)
+            Profiles.mockHoldTries(true)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("setupPinPad").shown)
             enterPin("2468")
             enterPin("2468")
+            tryVerify(() => setup().busy)
+            focused("setupCreateRow")
+            keyClick(Qt.Key_Up)                               // while it is being made, the rows open nothing
+            focused("setupLookRow")
+            keyClick(Qt.Key_Return)
+            verify(!find("setupLook").shown, "no sheet while creating")
+            keyClick(Qt.Key_Up)
+            focused("setupNameRow")
+            keyClick(Qt.Key_Return)
+            verify(!find("setupNameEntry").shown, "no keyboard while creating")
+            Profiles.mockHoldTries(false)
             tryCompare(find("setupMessage"), "text", "The profile could not be created. Try again.", 3000)
             focused("setupCreateRow")
             compareLook(chosen, "after a refused create")

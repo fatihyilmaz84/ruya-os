@@ -118,10 +118,6 @@ FocusScope {
         } else if (step === stepZone) {
             enterZone()
         } else if (step === stepAdmin) {
-            if (lookSlot.shown) {
-                lookSlot.sheet.forceActiveFocus()
-                return
-            }
             adminPane.reflow()
             if (nameGiven) {
                 createRow.forceActiveFocus()
@@ -264,7 +260,6 @@ FocusScope {
             setup.busy = false
             if (status === "ok") {
                 setup.created = true
-                lookSlot.close()
                 setup.tell("", "")
                 setup.step = setup.stepDone
                 setup.focusStep()
