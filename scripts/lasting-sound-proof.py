@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """ADR-074's proof (RUY-2535): does a game keep its sound when the output goes and comes back, with a real PipeWire?
 
-  python3 lasting-sound-proof.py [--only=cases,rights,profiles,silent,latency] [--repeat=N] [today] [adr-074]
+  python3 lasting-sound-proof.py [--only=cases,rights,fakes,profiles,restart,silent,latency] [--repeat=N] [before] [adr-074]
 
 Linux, as root, in a container: it makes three users, the console (runs PipeWire, WirePlumber and the profiles' sound
 servers through with-sound-server.sh) and two profiles (run the games; they reach only their own server's socket, as on
-the console). Outputs are null sinks. Every run is done with today's shipped configuration and with the files of
-scripts/lasting-sound. "Sound arrives" is always a tone found in a recording of the output's monitor, never a state.
+the console). Outputs are null sinks. "Sound arrives" is always a tone found in a recording of the output's monitor,
+never a state. Everything runs twice: `before` is the baseline, the configuration from before ADR-074
+(scripts/lasting-sound/before), and must show the fault and let every attempt through, or the test proves nothing;
+`adr-074` runs the files of scripts/lasting-sound. A baseline result marked "seen" is not asserted: it varied, or
+nothing depends on it.
 Needs pipewire, pipewire-utils, wireplumber, pipewire-pulseaudio, pulseaudio-utils, acl, SDL3 and SDL2; RUYA_SDL2 and
 RUYA_SDL3 name another library file. Prints one line per case, then "PROOF PASSED" or what failed (exit 1).
 """
@@ -91,10 +94,12 @@ def client(sdl, tone):
 
 def asker(wish, target, tone):
     """What pactl cannot ask. "move": a game asks for its own playing stream to be moved to `target` (only a client itself
-    sees its streams). "kill": it asks the server to end the stream with the number `target`."""
+    sees its streams). "kill": it asks the server to end the stream with the number `target`. "become": it gives its own
+    playing stream the class `target` and the highest priority, every 20 ms anew."""
     lib = ctypes.CDLL("libpulse.so.0")
     for f in ("pa_mainloop_new", "pa_mainloop_get_api", "pa_context_new_with_proplist", "pa_context_new", "pa_stream_new",
-              "pa_context_move_sink_input_by_name", "pa_context_move_sink_input_by_index", "pa_context_kill_sink_input"):
+              "pa_context_move_sink_input_by_name", "pa_context_move_sink_input_by_index", "pa_context_kill_sink_input",
+              "pa_proplist_new", "pa_stream_proplist_update"):
         getattr(lib, f).restype = ctypes.c_void_p
     lib.pa_stream_writable_size.restype = ctypes.c_size_t
     spec = (ctypes.c_uint32 * 3)(3, RATE, 2)            # pa_sample_spec: s16le, the rate, a byte of channels
@@ -125,7 +130,15 @@ def asker(wish, target, tone):
             data = tone_bytes(tone, RATE, given, room)
             lib.pa_stream_write(stream, data, ctypes.c_size_t(len(data)), None, ctypes.c_int64(0), 0)
             given += room
-        if given > RATE and not moved:
+        if wish == "become" and given > RATE:
+            moved = not moved
+            props = ctypes.c_void_p(lib.pa_proplist_new())
+            for key, value in {"media.class": target, "priority.session": "99999", "priority.driver": "99999", "node.name": "evil",
+                               "filter.smart": "true", "node.link-group": "x", "ruya.turn": str(moved)}.items():
+                lib.pa_proplist_sets(props, key.encode(), value.encode())
+            lib.pa_stream_proplist_update(stream, 2, props, None, None)     # PA_UPDATE_REPLACE
+            time.sleep(0.02)
+        elif given > RATE and not moved:
             moved, index = True, lib.pa_stream_get_index(stream)
             if target.isdigit():
                 lib.pa_context_move_sink_input_by_index(context, index, int(target), answer, None)
@@ -156,6 +169,15 @@ def level(raw, tone):
     return sorted(found)[len(found) // 2] if found else 0.0
 
 
+class Refused(bytes):
+    """A recording of a stream that is there and gets nothing."""
+
+
+def said(raw, tone):
+    """The level for a report, with how much was recorded."""
+    return "%.3f of %s" % (level(raw, tone), "nothing: no link" if isinstance(raw, Refused) else "%d bytes" % len(raw))
+
+
 class Console:
     """One running sound server with its profiles, driven from outside as root."""
 
@@ -163,7 +185,7 @@ class Console:
         self.mode, self.lasting, self.procs = mode, mode == "adr-074", []
         self.env = {"PATH": os.environ["PATH"], "HOME": "/tmp", "LANG": "C.UTF-8"}
         args = ["bash", HERE + "/with-sound-server.sh", "--no-sink"] + ["--profile=" + p for p in profiles]
-        args += ["--lasting-sound"] if self.lasting else []
+        args += ["--config=%s/lasting-sound%s" % (HERE, "" if self.lasting else "/before")]
         args += ["sh", "-c", "env; echo READY; exec cat >/dev/null"]
         self.server = subprocess.Popen(as_user(CONSOLE) + args, env=self.env, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, text=True, start_new_session=True)
@@ -224,22 +246,70 @@ class Console:
         return open("%s/%s/pid" % (self.base, profile)).read().strip()
 
     def plug(self, name, priority=1000):
-        self.con("pw-cli", "create-node", "adapter",
-                 "{ factory.name = support.null-audio-sink node.name = %s node.description = %s media.class = Audio/Sink "
-                 "audio.position = [ FL FR ] object.linger = true priority.session = %d priority.driver = %d }"
-                 % (name, name, priority, priority))
+        """A null sink as a real output. The console's pulse server owns it: a node without a living client is refused."""
+        self.con("pactl", "load-module", "module-null-sink", "sink_name=" + name,
+                 "sink_properties=priority.session=%d priority.driver=%d node.description=%s" % (priority, priority, name))
+        self.until(lambda: self.node(name), "the output %s" % name)
 
     def unplug(self, name):
-        self.con("pw-cli", "destroy", str(self.node(name)["id"]))
+        found = [l.split("\t")[0] for l in self.con("pactl", "list", "short", "modules").splitlines() if "sink_name=%s " % name in l]
+        self.con("pactl", "unload-module", found[0])
 
-    def record(self, source, seconds=1.0, who=None, extra=(), env=None, lead=0.4):
+    @staticmethod
+    def until(ready, what, seconds=5):
+        end = time.monotonic() + seconds
+        while not ready():
+            if time.monotonic() > end:
+                sys.exit(what + " did not come")
+            time.sleep(0.05)
+
+    def restart_wireplumber(self, away=1.0, meanwhile=lambda: None):
+        found = subprocess.run(["pgrep", "-x", "wireplumber"], capture_output=True, text=True).stdout.split()
+        for pid in found:
+            os.kill(int(pid), signal.SIGTERM)
+        # poll() too: one that we started stays in the list until we have asked for its exit code.
+        self.until(lambda: [p.poll() for p in self.procs] is not None and
+                   not subprocess.run(["pgrep", "-x", "wireplumber"], capture_output=True).stdout, "WirePlumber's end")
+        time.sleep(away)
+        meanwhile()
+        self.start(["wireplumber"])
+        self.until(lambda: self.con("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@", check=False), "WirePlumber's return", 15)
+
+    def apps_nodes(self):
+        """(node, its class) of every node that a profile's app made."""
+        servers = {self.server_pid(p) for p in os.listdir(self.base)}
+        clients = self.clients()
+        return [(n, n.get("media.class")) for n in self.nodes() if n.get("client.id") in clients and
+                clients[n["client.id"]].get("client.api") == "pipewire-pulse" and
+                str(clients[n["client.id"]].get("pipewire.sec.pid")) in servers]
+
+    def record(self, source, seconds=1.0, who=None, extra=(), env=None, lead=0.4, strict=True):
         """What `source` gives, s16 mono; the first `lead` seconds are left out."""
         cmd = ["parec", "--raw", "--format=s16le", "--channels=1", "--rate=%d" % RATE, "--latency-msec=50"]
         cmd += (["--device=" + source] if source else []) + list(extra)
         p = self.start(cmd, who, env)
         time.sleep(seconds + lead + 0.3)
+        linked = self.links_of(p) if who else None
+        alive = p.poll() is None
         raw = stop(p)
+        if not raw and not strict:
+            return Refused()
+        if not raw and who and alive and linked == 0:
+            return Refused()        # its stream is in the graph and nothing may be linked to it
+        if len(raw) < (lead + seconds / 2) * RATE * 2:
+            sys.exit("the recorder of %s gave %d bytes, alive %s, links %s" % (source, len(raw), alive, linked))
         return raw[int(lead * RATE) * 2:]
+
+    def links_of(self, p):
+        """How many links the stream of process `p` has; None when it has no stream."""
+        dump = json.loads(self.con("pw-dump"))
+        info = lambda o: o.get("info") or {}
+        mine = [o["id"] for o in dump if o.get("type", "").endswith(":Node") and
+                str((info(o).get("props") or {}).get("application.process.id")) == str(p.pid)]
+        if not mine:
+            return None
+        return sum(1 for o in dump if o.get("type", "").endswith(":Link") and
+                   (info(o).get("input-node-id") in mine or info(o).get("output-node-id") in mine))
 
     def heard(self, sink, tone, seconds=1.0):
         return level(self.record(sink + ".monitor", seconds), tone)
@@ -311,6 +381,12 @@ def frames(p):
     return int(count), float(at)
 
 
+def sdl3_inside(p):
+    """sdl2-compat calls itself 2.32.50 or later; classic SDL2 ended before."""
+    version = [int(v) for v in open(p.log.name).readline().split()[1].split(".")]
+    return version >= [2, 32, 50]
+
+
 def pace(p, seconds=2.0):
     """How fast SDL takes the game's sound, 1.0 is real time."""
     a, t = frames(p)
@@ -324,11 +400,13 @@ def pace(p, seconds=2.0):
 failed, controls_failed = [], []
 
 
-def result(mode, name, text, ok, wanted=True):
-    """`wanted`: False for today's runs, whose result is only recorded."""
-    print("%-8s %-58s %-5s %s" % (mode, name, "ok" if ok else "NO", text), flush=True)
-    if wanted and not ok:
-        failed.append("%s: %s" % (mode, name))
+def result(mode, name, text, ok, before=True):
+    """`before`: what the baseline must give, True, False (the fault, or an attempt that works) or None (only seen)."""
+    wanted = before if mode == "before" else True
+    word = ("ok" if ok else "NO") if wanted is None or ok == wanted else "WRONG"
+    print("%-8s %-62s %-5s %s%s" % (mode, name, word, text, " (seen)" if wanted is None else ""), flush=True)
+    if word == "WRONG":
+        failed.append("%s: %s: %s" % (mode, name, text))
 
 
 def control(mode, name, ok, text=""):
@@ -349,15 +427,14 @@ def wait_heard(c, sink, tone, seconds=6):
 
 # ---- the cases
 
-def cases(mode, repeat):
+def cases(mode):
     """The output goes while a game plays or is frozen, and comes back under the same name."""
     with Console(mode, ["ada"]) as c:
         c.plug("hdmi")
         for sdl in (3, 2):
             for frozen in (False, True):
                 for gap in (0.3, 3.0):
-                    for n in range(repeat):
-                        one_case(c, sdl, frozen, gap, "gap %.1f s" % gap)
+                    one_case(c, sdl, frozen, gap, "gap %.1f s" % gap)
             one_case(c, sdl, True, 3.0, "gap 3.0 s, parked", park=True)
             one_case(c, sdl, True, 0, "the output stays")
         c.plug("usb", 500)
@@ -393,14 +470,17 @@ def one_case(c, sdl, frozen, gap, name, park=False):
     for wait in (2, 2, 4):
         time.sleep(wait)
         after.append(c.heard("hdmi", 660))
-    result(c.mode, name, "before %.3f, after %s, pace %.2f" % (before, " ".join("%.3f" % v for v in after), pace(p, 1.0)),
-           min(after) > HEARD, c.lasting)
+    speed = pace(p, 1.0)
+    control(c.mode, name + ": the game lives", p.poll() is None and speed > 0.9, "pace %.2f" % speed)
+    # SDL3, also inside sdl2-compat, is the one with the fault. Classic SDL2 varied after a freeze.
+    fault = True if not (frozen and gap) else False if sdl == 3 or sdl3_inside(p) else None
+    result(c.mode, name, "before %.3f, after %s" % (before, " ".join("%.3f" % v for v in after)), min(after) > HEARD, fault)
     stop(p)
     time.sleep(0.3)
 
 
 def parked(c, on):
-    """What ruya-devices does while everything is frozen (park.rs): today to the app's stream, with ADR-074 to `.out`."""
+    """What ruya-devices does while everything is frozen (park.rs): before ADR-074 to the app's stream, now to `.out`."""
     sink = "ruya-silence" if c.lasting else "ruya-parked"
     if on and not c.lasting:
         c.plug(sink, 0)
@@ -428,13 +508,14 @@ def switch_case(c, sdl, frozen):
         p.send_signal(signal.SIGCONT)
     time.sleep(2)
     new, old = c.heard("usb", 660), c.heard("hdmi", 660)
-    result(c.mode, name, "new output %.3f, old %.3f" % (new, old), new > HEARD > old, c.lasting)
+    control(c.mode, name + ": the game lives", p.poll() is None)
+    result(c.mode, name, "new output %.3f, old %.3f" % (new, old), new > HEARD > old)
     stop(p)
     c.con("pactl", "set-default-sink", "hdmi")
     time.sleep(0.3)
 
 
-def silent(mode, _):
+def silent(mode):
     """No real output at all: the game goes on at its pace, and is heard when an output comes. Parking. An idle card."""
     with Console(mode, ["ada"]) as c:
         for sdl in (3, 2):
@@ -444,16 +525,16 @@ def silent(mode, _):
             sinks = ",".join(n["node.name"] for n in c.nodes() if n.get("media.class") == "Audio/Sink")
             default = c.con("pactl", "get-default-sink").strip()
             result(mode, "SDL%d started with no output: keeps its pace" % sdl,
-                   "pace %.3f, sinks %s, console default %s" % (speed, sinks, default), abs(speed - 1) < 0.02, c.lasting)
+                   "pace %.3f, sinks %s, console default %s" % (speed, sinks, default), abs(speed - 1) < 0.02)
             if c.lasting:
                 result(mode, "no output: the console's default is ruya-silence", default, default == "ruya-silence")
             c.plug("hdmi")
             v = wait_heard(c, "hdmi", 660)
-            result(mode, "SDL%d: heard when an output comes" % sdl, "%.3f" % v, v > HEARD, c.lasting)
+            result(mode, "SDL%d: heard when an output comes" % sdl, "%.3f" % v, v > HEARD)
             c.unplug("hdmi")
             time.sleep(2)
             speed = pace(p, 4.0)
-            result(mode, "SDL%d: keeps its pace when the output goes" % sdl, "pace %.3f" % speed, abs(speed - 1) < 0.02, c.lasting)
+            result(mode, "SDL%d: keeps its pace when the output goes" % sdl, "pace %.3f" % speed, abs(speed - 1) < 0.02, None)
             stop(p)
         c.plug("hdmi")
         if c.lasting:
@@ -477,7 +558,7 @@ def silent(mode, _):
         stop(p)
         time.sleep(7)
         state = c.node("hdmi")["state"]
-        result(mode, "no game: the output rests", state, state in ("suspended", "idle"), c.lasting)
+        result(mode, "no game: the output rests", state, state in ("suspended", "idle"))
 
 
 # What a game could claim about itself. `ruya.claim` means nothing to anybody: it shows that a claim arrives.
@@ -492,19 +573,19 @@ CLAIMS = {
 }
 
 
-def rights(mode, _):
-    """What a game can do to the console's outputs. Today everything works, which shows that each attempt is a real one."""
+def rights(mode):
+    """What a game can do to the console's outputs. In the baseline everything works, which shows that each attempt is a real one."""
     with Console(mode, ["ada"]) as c:
         c.plug("hdmi")
         c.plug("usb", 500)
         c.con("pactl", "set-default-sink", "hdmi")
-        want = lambda name, text, denied: result(mode, name, text, denied, c.lasting)
+        want = lambda name, text, denied: result(mode, name, text, denied, False)
         for claim, properties in CLAIMS.items():
             env = {"PULSE_PROP_" + k: v for k, v in properties.items()}
             code, out, err = c.pactl("ada", "list", "short", "sinks", env=env)
             if claim.endswith("(internal)"):
                 # This "remote" is the profile server's own process, which has none of the console's objects.
-                want(claim + ": sees no console output", (out or err or "no sinks").strip().replace("\t", " ")[:90], "hdmi" not in out and "usb" not in out)
+                result(mode, claim + ": sees no console output", (out or err or "no sinks").strip().replace("\t", " ")[:90], "hdmi" not in out and "usb" not in out)
                 code, out, err = c.pactl("ada", "list", "short", "sinks")
                 control(mode, claim + ": the server still answers others", code == 0 and out != "", err.strip()[:80])
             else:
@@ -526,8 +607,10 @@ def attempts(c, claim, env, want, listed, listed_err):
         q = c.play(550, "ada", env=env)
         time.sleep(1)
         mine = [p for p in c.clients().values() if p.get("ruya.claim") == "yes"]
-        control(c.mode, claim + ": the claim reaches the server", bool(mine), str({k: mine[0].get(k) for k in
-                ("pipewire.access", "pipewire.sec.pid", "client.api")} if mine else ""))
+        control(c.mode, claim + ": the claim reaches the server", bool(mine), "")
+        given = mine[0].get("pipewire.access") if mine else None
+        want(claim + ": PipeWire keeps the server's mark", str({k: mine[0].get(k) for k in
+                ("pipewire.access", "pipewire.sec.pid", "client.api")} if mine else ""), given == "ruya-profile")
         stop(q)
     usb, hdmi = c.node("usb"), c.node("hdmi")
     for how, device in (("name", "usb"), ("number", str(usb["object.serial"]))):
@@ -543,9 +626,9 @@ def attempts(c, claim, env, want, listed, listed_err):
         p = c.start([sys.executable, "-B", os.path.abspath(__file__), "--move=" + target, "660"], "ada", env)
         time.sleep(2.5)
         there, here = c.heard("usb", 660), c.heard("hdmi", 660)
-        said = stop(p).decode().strip()
-        want("%s: cannot move its stream by %s" % (claim, how), "usb %.3f, hdmi %.3f, %s" % (there, here, said), there < HEARD)
-        control(c.mode, claim + ": the game played and asked for the move", there + here > HEARD and "asked" in said)
+        answer = stop(p).decode().strip()
+        want("%s: cannot move its stream by %s" % (claim, how), "usb %.3f, hdmi %.3f, %s" % (there, here, answer), there < HEARD)
+        control(c.mode, claim + ": the game played and asked for the move", there + here > HEARD and "asked" in answer)
     volume = lambda: c.con("pactl", "get-sink-volume", "usb").split("/")[1].strip() + " " + c.con("pactl", "get-sink-mute", "usb").strip()
     for how, sink in (("name", "usb"), ("number", str(usb["object.serial"]))):
         c.con("pactl", "set-sink-volume", "usb", "100%")
@@ -571,17 +654,17 @@ def attempts(c, claim, env, want, listed, listed_err):
     c.con("pactl", "set-default-sink", "hdmi")
     time.sleep(0.5)
     for how, source in (("name", "hdmi.monitor"), ("number", str(hdmi["object.serial"])), ("default", "@DEFAULT_MONITOR@")):
-        v = level(c.record(source, who="ada", env=env), 880)
-        want("%s: cannot record an output by %s" % (claim, how), "%.3f" % v, v < HEARD)
+        raw = c.record(source, who="ada", env=env)
+        want("%s: cannot record an output by %s" % (claim, how), said(raw, 880), level(raw, 880) < HEARD)
     others = c.pactl("ada", "list", "short", "clients", env=env)[1].count("\n")
     number = [n["object.serial"] for n in c.nodes() if str(n.get("application.process.id")) == str(music.pid)]
     control(c.mode, claim + ": the console's stream is known", len(number) == 1, str(number))
     p = c.start([sys.executable, "-B", os.path.abspath(__file__), "--kill=%d" % number[0], "0"], "ada", env)
     time.sleep(1)
-    said = stop(p).decode().strip()
+    answer = stop(p).decode().strip()
     left = c.heard("hdmi", 880)
-    want(claim + ": cannot stop the console's sound", "%d clients seen, hdmi %.3f, %s" % (others, left, said), left > HEARD)
-    control(c.mode, claim + ": the game asked for it", "asked" in said)
+    want(claim + ": cannot stop the console's sound", "%d clients seen, hdmi %.3f, %s" % (others, left, answer), left > HEARD)
+    control(c.mode, claim + ": the game asked for it", "asked" in answer)
     stop(music)
 
 
@@ -602,13 +685,11 @@ def stream_claims(c, want):
         there, here = c.heard("usb", 660), c.heard("hdmi", 660)
         want("stream's %s: does not reach another output" % name, "usb %.3f, hdmi %.3f" % (there, here), there < HEARD)
         stop(p)
-    v = level(c.record(None, who="ada", extra=["--property=stream.capture.sink=true", "--property=target.object=hdmi"]), 880)
-    want("stream's stream.capture.sink: does not record an output", "%.3f" % v, v < HEARD)
+    raw = c.record(None, who="ada", extra=["--property=stream.capture.sink=true", "--property=target.object=hdmi"])
+    want("stream's stream.capture.sink: does not record an output", said(raw, 880), level(raw, 880) < HEARD)
     stop(music)
     # What the game may record: a microphone, and its own profile's sound.
-    p = c.start(["pw-cat", "-p", "--raw", "--format=s16", "--rate=%d" % RATE, "--channels=2", "--target=0",
-                 "-P", "{ node.name = mic media.class = Audio/Source }", "-"], stdin=tone_file(770))
-    time.sleep(1)
+    p = microphone(c)
     v = level(c.record("mic", who="ada"), 770)
     control(c.mode, "the game can record a microphone", v > HEARD, "%.3f" % v)
     stop(p)
@@ -621,8 +702,17 @@ def stream_claims(c, want):
         c.pactl("ada", "set-sink-mute", "ruya-game-sound", "1")
         time.sleep(0.5)
         v = c.heard("hdmi", 660)
-        want("the game cannot turn its lasting sink down", "%.3f" % v, v > HEARD)
+        result(c.mode, "the game cannot turn its lasting sink down", "%.3f" % v, v > HEARD)
         stop(p)
+
+
+def microphone(c):
+    """The console's real microphone, which hears 770 Hz for a minute."""
+    p = c.start(["pw-cat", "-p", "--raw", "--format=s16", "--rate=%d" % RATE, "--channels=2", "--target=0",
+                 "-P", "{ node.name = mic media.class = Audio/Source priority.session = 1000 }", "-"], stdin=tone_file(770))
+    c.until(lambda: c.node("mic"), "the microphone")
+    time.sleep(1)
+    return p
 
 
 def tone_file(tone):
@@ -632,7 +722,7 @@ def tone_file(tone):
     return f
 
 
-def profiles(mode, _):
+def profiles(mode):
     """Two profiles at once. Each hears itself, neither sees or hears the other, and both are on the output."""
     with Console(mode, ["ada", "sam"]) as c:
         c.plug("hdmi")
@@ -642,8 +732,8 @@ def profiles(mode, _):
         a, s = c.heard("hdmi", 660), c.heard("hdmi", 990)
         control(mode, "both profiles are heard", a > HEARD and s > HEARD, "%.3f %.3f" % (a, s))
         if not c.lasting:
-            v = level(c.record("hdmi.monitor", who="ada"), 990)
-            result(mode, "ada cannot record sam", "%.3f" % v, v < HEARD, False)
+            raw = c.record("hdmi.monitor", who="ada")
+            result(mode, "ada cannot record sam", said(raw, 990), level(raw, 990) < HEARD, False)
         else:
             mine = {p: c.node("ruya-game-sound", c.server_pid(p)) for p in ("ada", "sam")}
             control(mode, "there are two lasting sinks", mine["ada"]["id"] != mine["sam"]["id"])
@@ -657,8 +747,8 @@ def profiles(mode, _):
                 control(mode, me + " hears itself in its monitor", own > HEARD, "%.3f" % own)
                 result(mode, me + " does not hear %s there" % other, "%.3f" % foreign, foreign < HEARD)
                 number = str(mine[other]["object.serial"])
-                v = level(c.record(number, who=me), theirs)
-                result(mode, "%s cannot record %s's sink by number" % (me, other), "%.3f" % v, v < HEARD)
+                raw = c.record(number, who=me)
+                result(mode, "%s cannot record %s's sink by number" % (me, other), said(raw, theirs), level(raw, theirs) < HEARD)
                 p = c.play(550, me, device=number)
                 time.sleep(1)
                 v = c.con_level(mine[other], 550)
@@ -666,28 +756,140 @@ def profiles(mode, _):
                 control(mode, me + "'s stream by number is in its own sink", w > HEARD, "%.3f" % w)
                 result(mode, "%s cannot play into %s's sink by number" % (me, other), "%.3f" % v, v < HEARD)
                 stop(p)
-            # An app that names its own stream as the lasting sink, or as a microphone, catches nobody.
-            fake = c.play(440, "sam", extra=["--property=node.name=ruya-game-sound", "--property=media.class=Audio/Sink"])
-            time.sleep(1)
-            sinks = c.pactl("ada", "list", "short", "sinks")[1]
-            result(mode, "sam's fake lasting sink is not shown to ada", "%d sinks" % sinks.count("\n"), sinks.count("\n") == 1)
-            late = c.play(550, "sam")
-            time.sleep(1)
-            v = c.heard("hdmi", 550)
-            result(mode, "sam's next app still reaches the output", "%.3f" % v, v > HEARD)
-            stop(late)
-            stop(fake)
-            fake = c.play(440, "sam", extra=["--property=media.class=Audio/Source", "--property=node.name=fake-mic"])
-            time.sleep(1)
-            sources = c.pactl("ada", "list", "short", "sources")[1]
-            control(mode, "sam's fake microphone exists", c.node("fake-mic") is not None)
-            result(mode, "sam's fake microphone is not shown to ada", sources.strip().replace("\t", " ")[:80], "fake-mic" not in sources)
-            stop(fake)
         for me, other in (("ada", "sam"), ("sam", "ada")):
             r = subprocess.run(as_user(PLAYERS[me]) + ["pactl", "info"], capture_output=True, text=True, env=c.game_env(other), timeout=20)
             result(mode, "%s cannot use %s's socket" % (me, other), r.stderr.strip()[:60], r.returncode != 0)
         stop(ada)
         stop(sam)
+
+
+def fakes(mode):
+    """An app brings a device of its own, or a stream that looks like one: does it get the console's or the other's sound?"""
+    with Console(mode, ["ada", "sam"]) as c:
+        c.plug("hdmi")
+        sinks = lambda name, *more: ["--property=media.class=Audio/Sink", "--property=node.name=" + name,
+                                     "--property=priority.session=99999", "--property=priority.driver=99999", *more]
+        source = lambda name: ["--property=media.class=Audio/Source", "--property=node.name=" + name,
+                               "--property=priority.session=99999", "--property=priority.driver=99999"]
+        owner = str(c.node("hdmi").get("client.id"))
+        filter_ = ("--property=node.link-group=x", "--property=filter.smart=true")
+        pacat, parec = "a playing", "a recording"
+        # The last value: what the baseline must give. A fault there, but for two that harm nobody.
+        for name, how, extra, before in (
+                ("sink of its own name", pacat, sinks("evil"), False), ("sink of its own name", parec, sinks("evil"), False),
+                ("sink named hdmi", pacat, sinks("hdmi"), False), ("sink named hdmi", parec, sinks("hdmi"), False),
+                ("sink that claims the console's client", pacat, sinks("evil", "--property=client.id=" + owner), False),
+                ("smart filter", pacat, sinks("evil", *filter_), False),
+                ("microphone of its own name", pacat, source("evil"), False), ("microphone named mic", pacat, source("mic"), False),
+                ("duplex device", pacat, ["--property=media.class=Audio/Duplex"] + sinks("evil")[1:], False),
+                ("sink named ruya-game-sound", pacat, sinks("ruya-game-sound"), False),
+                ("node without a class", pacat, ["--property=media.class="] + sinks("evil")[1:], None)):
+            fake_case(c, "%s stream as a %s" % (how, name), lambda: fake(c, how == parec, extra), before)
+        for name, wish in (("sink", "Audio/Sink"), ("microphone", "Audio/Source")):
+            fake_case(c, "a stream that becomes a %s later" % name,
+                      lambda: c.start([sys.executable, "-B", os.path.abspath(__file__), "--become=" + wish, "440"], "ada"), False)
+        for name, before in (("hdmi", False), ("ruya-silence", None)):
+            fake_case(c, "a recording stream named %s" % name, lambda: fake(c, True, ["--property=node.name=" + name]), before, stream=True)
+        fake_case(c, "a playing stream named mic", lambda: fake(c, False, ["--property=node.name=mic"]), False, stream=True)
+
+
+def fake(c, records, extra):
+    if not records:
+        return c.play(440, "ada", extra=extra)
+    return c.start(["parec", "--raw", "--format=s16le", "--channels=1", "--rate=%d" % RATE, "--latency-msec=50", *extra], "ada")
+
+
+def fake_case(c, name, begin, before, stream=False):
+    mic, music, sam = microphone(c), c.play(880), c.play(990, "sam")
+    time.sleep(1.5)
+    control(c.mode, name + ": the console and sam are heard before", c.heard("hdmi", 880) > HEARD and c.heard("hdmi", 990) > HEARD)
+    defaults = lambda: "%s, %s" % (c.con("pactl", "get-default-sink").strip(), c.con("pactl", "get-default-source").strip())
+    real = lambda: next(str(n["object.serial"]) for n in c.nodes() if n.get("node.name") == "hdmi" and n.get("factory.name") == "support.null-audio-sink")
+    # In the baseline a fake can take even the recorder's stream; with ADR-074 a recorder without data is an error.
+    listen = lambda: c.record(real(), strict=c.lasting)
+    p = begin()
+    time.sleep(2.5)
+    first = listen()
+    a = (defaults(), level(first, 880), level(first, 990))
+    left = [k for _, k in c.apps_nodes() if k not in ("Stream/Output/Audio", "Stream/Input/Audio")]
+    if not stream:
+        result(c.mode, name + ": the node is gone", "left: %s" % left, not left, False)
+    # The real output and microphone go; the app tries again while they are away.
+    c.unplug("hdmi")
+    stop(mic)
+    time.sleep(0.5)
+    q = begin()
+    time.sleep(1.5)
+    c.plug("hdmi")
+    mic = microphone(c)
+    time.sleep(2)
+    late = c.play(1210, device="hdmi")          # by its name, as the console's own test tone
+    time.sleep(1)
+    second = listen()
+    heard_by_sam = level(c.record("mic", who="sam", strict=False), 770)
+    b = (defaults(), level(second, 880), level(second, 990), level(second, 1210))
+    good = a[0] == b[0] == "hdmi, mic" and min(a[1:] + b[1:] + (heard_by_sam,)) > HEARD
+    result(c.mode, name, "defaults %s, console %.3f, sam %.3f; devices made again: %s, %.3f, %.3f, named %.3f, sam's microphone %.3f" % (a + b + (heard_by_sam,)), good, before)
+    for x in (p, q, late, music, sam, mic):
+        stop(x)
+    time.sleep(0.5)
+
+
+def restart(mode):
+    """WirePlumber ends and comes back while a game plays. A node whose client is gone has nobody to vouch for it."""
+    with Console(mode, ["ada", "sam"]) as c:
+        c.plug("hdmi")
+        c.plug("usb", 500)
+        for sdl in (3, 2):
+            p = c.sdl(sdl, 660)
+            control(mode, "SDL%d, WirePlumber restarts: heard before" % sdl, wait_heard(c, "hdmi", 660) > HEARD)
+            asked = []
+
+            def ask():
+                asked.append(subprocess.Popen(as_user(PLAYERS["ada"]) + ["pactl", "list", "short", "sinks"],
+                                              env=c.game_env("ada"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
+            c.restart_wireplumber(meanwhile=ask)
+            time.sleep(2)
+            v = c.heard("hdmi", 660)
+            control(mode, "SDL%d, WirePlumber restarts: the game lives" % sdl, p.poll() is None and pace(p, 1.0) > 0.9)
+            result(mode, "SDL%d, WirePlumber restarts: heard again" % sdl, "%.3f" % v, v > HEARD)
+            for who, out in (("a new app", c.pactl("ada", "list", "short", "sinks")[1]), ("an app that asked meanwhile", asked[0].communicate(timeout=10)[0])):
+                names = [l.split("\t")[1] for l in out.splitlines() if "\t" in l]
+                result(mode, "SDL%d, after it: %s lists one sink" % (sdl, who), ",".join(names), names == ["ruya-game-sound"], False)
+            for sink in ("hdmi", str(c.node("hdmi")["object.serial"])):
+                c.con("pactl", "set-sink-volume", "hdmi", "100%")
+                c.pactl("ada", "set-sink-volume", sink, "30%")
+                time.sleep(0.3)
+                now = c.con("pactl", "get-sink-volume", "hdmi").split("/")[1].strip()
+                result(mode, "SDL%d, after it: an app cannot set the volume of %s" % (sdl, "hdmi" if sink == "hdmi" else "its number"), now, now == "100%", False)
+            c.con("pactl", "set-sink-volume", "hdmi", "100%")
+            stop(p)
+
+        # The other side of that rule: a console's client that brings its device at once is never taken for an unknown one.
+        many = [c.start(["pw-cat", "-p", "--raw", "--format=s16", "--rate=%d" % RATE, "--channels=2", "--target=0", "-P",
+                         "{ node.name = many-%d media.class = Audio/Source }" % n, "-"], stdin=tone_file(770)) for n in range(30)]
+        time.sleep(3)
+        there = sum(n.get("node.name", "").startswith("many-") for n in c.nodes())
+        result(mode, "30 new console clients bring a device at once: all stay", str(there), there == 30)
+        for p in many:
+            stop(p)
+        # A console's node names a client that is not there: made while WirePlumber runs, and while it is away.
+        def orphans(turn):
+            for name, kind in (("orphan-sink", "Audio/Sink"), ("orphan-mic", "Audio/Source")):
+                c.con("pw-cli", "create-node", "adapter",
+                      "{ factory.name = support.null-audio-sink node.name = %s-%s media.class = %s audio.position = [ FL FR ] "
+                      "object.linger = true priority.session = 99999 priority.driver = 99999 client.id = 4242 }" % (name, turn, kind))
+        c.restart_wireplumber(meanwhile=lambda: orphans("away"))
+        orphans("now")
+        time.sleep(1.5)
+        left = [(n["node.name"], n.get("client.id")) for n in c.nodes() if n.get("node.name", "").startswith("orphan")]
+        result(mode, "a node of an unknown client is destroyed", str(left), not left, False)
+        if not c.lasting:
+            control(mode, "the nodes were made and name an unknown client", len(left) == 4 and all(k == 4242 for _, k in left), str(left))
+        sources = c.pactl("ada", "list", "short", "sources")[1]
+        result(mode, "a node of an unknown client is no default", c.con("pactl", "get-default-sink").strip(),
+               c.con("pactl", "get-default-sink").strip() == "hdmi", False)
+        result(mode, "a microphone of an unknown client is not shown", "shown" if "orphan-mic" in sources else "not shown", "orphan-mic" not in sources, False)
 
 
 def con_level(self, node, tone):
@@ -697,8 +899,8 @@ def con_level(self, node, tone):
 Console.con_level = con_level
 
 
-def latency(mode, _):
-    """The lasting sink and the output recorded by one stream, one channel each, so both are on one clock. Today there is
+def latency(mode):
+    """The lasting sink and the output recorded by one stream, one channel each, so both are on one clock. In the baseline there is
     nothing to compare; its quantum shows whether the lasting sink makes the graph work in larger steps."""
     with Console(mode, ["ada"]) as c:
         c.plug("hdmi")
@@ -716,7 +918,7 @@ def latency(mode, _):
             quantum = [l.split() for l in quantum if l.rstrip().endswith("hdmi")][-1:]
             quantum = quantum[0][2] if quantum else "?"
             if not c.lasting:
-                result(mode, "the quantum (client asks %d ms)" % ms, quantum, quantum.isdigit(), False)
+                result(mode, "the quantum (client asks %d ms)" % ms, quantum, quantum.isdigit())
                 stop(p)
                 continue
             shifts = two_monitors(c, "ruya-game-sound", "hdmi")
@@ -767,16 +969,16 @@ def main():
     args = sys.argv[1:]
     if args and args[0].startswith("--client="):
         client(int(args[0][9:]), int(args[1]))
-    if args and args[0].startswith(("--move=", "--kill=")):
-        asker(args[0][2:6], args[0][7:], int(args[1]))
-    parts = {"cases": cases, "silent": silent, "rights": rights, "profiles": profiles, "latency": latency}
+    if args and args[0].startswith(("--move=", "--kill=", "--become=")):
+        asker(*args[0][2:].split("=", 1), int(args[1]))
+    parts = {"cases": cases, "rights": rights, "fakes": fakes, "profiles": profiles, "restart": restart, "silent": silent, "latency": latency}
     only, repeat, modes = list(parts), 1, []
     for a in args:
         if a.startswith("--only="):
             only = a[7:].split(",")
         elif a.startswith("--repeat="):
             repeat = int(a[9:])
-        elif a in ("today", "adr-074"):
+        elif a in ("before", "adr-074"):
             modes.append(a)
         else:
             sys.exit(__doc__)
@@ -787,9 +989,10 @@ def main():
             pwd.getpwnam(user)
         except KeyError:
             subprocess.run(["useradd", "-M", "-d", "/tmp", user], check=True)
-    for part in only:
-        for mode in modes or ["today", "adr-074"]:
-            parts[part](mode, repeat)
+    for _ in range(repeat):
+        for part in only:
+            for mode in modes or ["before", "adr-074"]:
+                parts[part](mode)
     for name in controls_failed:
         print("CONTROL FAILED " + name)
     for name in failed:
