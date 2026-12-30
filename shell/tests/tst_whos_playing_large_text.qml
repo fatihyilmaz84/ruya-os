@@ -92,6 +92,14 @@ Item {
             tryCompare(prompt(), "opacity", 1)
         }
 
+        // Left or Right to the card `index` (bounded: a press that does not move fails the assert).
+        function goTo(index) {
+            const list = find("whosPlayingCards")
+            for (let i = 0; i < list.count && list.currentIndex !== index; ++i)
+                keyClick(list.currentIndex > index ? Qt.Key_Left : Qt.Key_Right)
+            compare(list.currentIndex, index)
+        }
+
         // Where `item` is drawn, scales included, in the Shell.
         function rectOf(item) {
             const a = item.mapToItem(tc.shell, 0, 0)
@@ -153,8 +161,7 @@ Item {
             tryVerify(() => list.activeFocus, 2000)
             whole("whosPlayingPadLine")
             whole("whosPlayingTitle")
-            while (list.currentIndex > 0)
-                keyClick(Qt.Key_Left)
+            goTo(0)
             for (let i = 0; i < list.count; ++i) {
                 cardShown(i)
                 const detail = find("whosPlayingDetail")
@@ -171,8 +178,7 @@ Item {
             }
 
             // Join or Switch, on the long name (p2, the second card).
-            while (list.currentIndex > 1)
-                keyClick(Qt.Key_Left)
+            goTo(1)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
             compare(prompt().step, "confirm")
@@ -251,8 +257,7 @@ Item {
                 compare(detail.text, "")
             }
             keyClick(Qt.Key_Up)
-            while (list.currentIndex > 1)
-                keyClick(Qt.Key_Left)
+            goTo(1)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
             compare(find("whosPlayingConfirmAvatar").width,
@@ -266,8 +271,7 @@ Item {
             ask()
             const list = find("whosPlayingCards")
             tryVerify(() => list.activeFocus, 2000)
-            while (list.currentIndex > 0)
-                keyClick(Qt.Key_Left)
+            goTo(0)
             const last = list.count - 1
             tryVerify(() => list.itemAtIndex(last) !== null && list.itemAtIndex(last).opacity === Theme.peekOpacity, 2000,
                       "the Guest card is cut")
@@ -354,11 +358,9 @@ Item {
             keyClick(Qt.Key_Down)
             shoot(tag + "-notnow")
             keyClick(Qt.Key_Up)
-            while (list.currentIndex < list.count - 1)
-                keyClick(Qt.Key_Right)
+            goTo(list.count - 1)
             shoot(tag + "-guest")
-            while (list.currentIndex > 1)
-                keyClick(Qt.Key_Left)
+            goTo(1)
             keyClick(Qt.Key_Return)
             tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
             shoot(tag + "-join")
