@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Controls at large text</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.a{position:absolute;box-sizing:border-box}
+.ri{font-family:var(--font-icons);font-feature-settings:"liga" 0;line-height:1;text-align:center}
+.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.b{font-weight:600}
+.r{text-align:right}
+.c{text-align:center}
+.row{border-radius:42px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassRim)}
+.flat{background:linear-gradient(var(--glassBorder), var(--glassBorder)) 36px 100% / calc(100% - 72px) 1px no-repeat;box-shadow:none;border-radius:0}
+.flat.is-focus{border-radius:42px}
+.pk{opacity:var(--peekOpacity)}
+.circ{border-radius:50%;background:var(--selectedFill)}
+.gl{border-radius:50%;background:var(--primaryFill);color:var(--onPrimary);font-size:20px;font-weight:700;line-height:40px;text-align:center}
+.track{border-radius:999px;border:2px solid var(--text)}
+.fill{border-radius:999px;background:var(--text)}
+.sw{border-radius:999px;border:3px solid var(--text)}
+.panel{border-radius:32px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassRim)}
+.strip{position:relative;background:#262b38;color:#e9edf5;box-sizing:border-box;font-family:Inter, sans-serif;overflow:hidden}
+</style>
+</helmet>
+<div style="width:{{W}}px;height:{{totalH}}px;overflow:hidden">
+<div class="rw rw-screen" lang="{{lang}}" data-theme="dreamglass" data-band="{{band}}" data-safe="{{mx}}" style="position:relative;width:{{W}}px;height:{{H}}px;overflow:hidden;background:var(--background);color:var(--text);font-family:Inter, sans-serif">
+<div class="rw-backdrop"></div>
+<sc-for list="{{items}}" as="i"><div class="a {{i.c}}" data-k="{{i.k}}" data-may="{{i.may}}" style="{{i.s}}"><sc-if value="{{i.t}}"><span>{{i.t}}</span></sc-if><sc-for list="{{i.kids}}" as="q"><div class="a {{q.c}}" data-k="{{q.k}}" data-may="{{q.may}}" style="{{q.s}}">{{q.t}}</div></sc-for></div></sc-for>
+<sc-for list="{{plots}}" as="p"><svg class="a" style="{{p.s}}" viewBox="0 0 320 320" overflow="visible">
+<sc-if value="{{p.pos}}"><circle cx="160" cy="160" r="{{p.outR}}" fill="none" stroke="var(--selectedFill)" stroke-width="{{p.outW}}"></circle><circle cx="160" cy="160" r="{{p.inR}}" fill="var(--selectedFill)"></circle><path d="M0 160H320M160 0V320" stroke="var(--glassBorder)" stroke-width="2"></path><circle cx="160" cy="160" r="159" fill="none" stroke="var(--glassRimLit)" stroke-width="2"></circle></sc-if>
+<sc-if value="{{p.res}}"><rect x="0" y="0" width="{{p.inW}}" height="320" fill="var(--selectedFill)"></rect><path d="M0 320L320 0" stroke="var(--glassBorder)" stroke-width="2" stroke-dasharray="8 8"></path><path d="{{p.curve}}" fill="none" stroke="var(--text)" stroke-width="4" stroke-linejoin="round"></path><path d="M1 0V319H320" fill="none" stroke="var(--glassRimLit)" stroke-width="2"></path></sc-if>
+<sc-if value="{{p.ring}}"><circle cx="{{p.rx}}" cy="{{p.ry}}" r="12.5" fill="none" stroke="var(--text)" stroke-width="3"></circle></sc-if>
+<sc-if value="{{p.live}}"><circle cx="{{p.dx}}" cy="{{p.dy}}" r="14" fill="var(--primaryFill)"></circle></sc-if>
+</svg></sc-for>
+<div class="rw-hints" style="position:absolute;left:{{mx}}px;top:{{hintTop}}px"><sc-for list="{{hints}}" as="h"><span class="rw-hint"><span class="rw-glyph {{h.p}}">{{h.g}}</span><span>{{h.t}}</span></span></sc-for></div>
+</div>
+<div class="strip" style="height:{{stripH}}px;padding:{{sp}}px {{mx}}px;font-size:{{sf}}px;line-height:{{sl}}px"><div><b>{{note.t}}</b></div><div><b>Focus</b> {{note.f}} <b>B</b> {{note.b}}</div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"text","default":"b-top"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"size":{"editor":"enum","options":["100","125","150","200"],"default":"100"},"edge":{"editor":"enum","options":["5","10"],"default":"5"},"wide":{"editor":"enum","options":["1920","1440"],"default":"1920"},"$preview":{"width":1920,"height":1270}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props, st = p.state ?? 'b-top', tr = p.lang === 'tr', s = Number(p.size ?? 100) / 100;
+    const L = (en, t) => (tr ? t : en), X = (h) => String.fromCharCode(parseInt(h, 16)), kind = st[0];
+    // ---- the frame, in design units: 1920 x 1080 at 100 %
+    const W = Number(p.wide ?? 1920) / s, H = 1080 / s, e = Number(p.edge ?? 5) / 100, mx = W * e, my = H * e;
+    const inner = W - 2 * mx, top = my + 110 + 77 + 36, band = H - my - 64, paneH = band - top;
+    const items = [], plots = [];
+    const at = (a, b, w, h, more) => `left:${a}px;top:${b}px;width:${w}px;height:${h}px;${more || ''}`;
+    const tx = (a, b, w, t, size, c, lines, more) => ({ c: c ?? 'one', k: 'tx', t, s: at(a, b, w, Math.round(size * 1.2) * (lines || 1), `font-size:${size}px;line-height:${Math.round(size * 1.2)}px;${more || ''}`) });
+    const add = (o) => items.push({ kids: [], t: '', k: '', ...o });
+
+    // ---- THE RULE: the left column stays while the pane beside it gets 480
+    const colW = kind === 's' ? 760 : 470, column = inner - colW - 64 >= 480 && (kind !== 's' || paneH >= 556);   // the big preview needs its height too
+    // the stick page's small preview: a panel of `side`, with the readout at its right; the pane gets what is left
+    const side = Math.min(240, paneH), blockW = side + 16 + 64 - 8, noPad = st === 's-none', pw = noPad ? side : blockW;
+    const beside = kind === 's' && !column && inner - pw - 64 >= 480;
+    const paneX = column ? colW + 64 : beside ? pw + 64 : 0, paneW = inner - paneX;
+
+    // ---- rows. Widths are measured (Inter, the shell's fonts), see README "Measured"
+    const M = { 'Uygulandığı kontrolcüler': 345, 'Applies to': 142, 'PlayStation kontrolcüleri': 343, 'PlayStation controllers': 318, 'Nintendo kontrolcüleri': 313, 'Nintendo controllers': 288, 'Düğme düzeni': 205, 'Button layout': 189, 'Tüm oyunlarla aynı': 267, 'Same as all games': 265, 'Düğmeleri yeniden ata': 319, 'Remap buttons': 218, 'Sol çubuk': 137, 'Sağ çubuk': 144, 'Left stick': 131, 'Right stick': 149, 'Henüz desteklenmiyor': 318, 'Oyunlara iletilmiyor': 272, 'Not passed to games': 302, 'Not supported yet': 254, '3 değişiklik': 165, '3 changed': 151, 'Hassas': 104, 'Precise': 106, 'Sol çubuğa basma': 266, 'Sağ çubuğa basma': 277, 'Left stick click': 214, 'Right stick click': 226, 'Yön tuşu yukarı': 222, 'Yön tuşu aşağı': 210, 'D-pad up': 136, 'D-pad down': 174, ZL: 40, ZR: 46, A: 22, B: 22, X: 22, Y: 22, 'Değiştirildi': 164, 'Changed': 128,
+      'Tepki eğrisi': 163, 'Response curve': 229, 'Doğrusal': 128, 'Aggressive': 159, 'Yukarı ve aşağıyı ters çevir': 380, 'Invert up and down': 274, 'Yukarı itince aşağı bakar': 278, 'Push up to look down': 245, 'Baştan sona aynı': 193, 'Slow near the centre': 235,
+      'Oyunlardaki kontroller': 317, 'Controls in games': 257, 'Menülerde onay': 229, 'Confirm in menus': 251, 'Kontrolcüdeki gibi': 255, 'As on the controller': 278, 'Oyunlarda düğme düzeni': 356, 'Button layout in games': 324, 'Nintendo etiketleri': 259, 'Nintendo labels': 221 };
+    // the words of the glyph notes, at 24
+    const G = {'Games': 80, 'see': 41, 'as': 27, 'A': 17, 'and': 43, 'B,': 23, 'unlike': 67, 'menus.': 83, 'B.': 23, 'Oyunlar': 89, 'düğmesini': 118, 'A,': 24, 'B': 16, 'olarak': 70, 'görür;': 69, 'menülerden': 135, 'farklı.': 64, 'görür.': 67, 'On': 33, 'this': 41, 'controller:': 115, 'confirms,': 107, 'goes': 56, 'back.': 63, 'Bu': 30, 'kontrolcüde:': 142, 'onaylar,': 90, 'geri': 44, 'gider.': 64};
+    const wOf = (t) => M[t] ?? Math.round(t.length * 15.6);
+    const chev = (x, y) => ({ c: 'ri', t: X('e5cc'), s: at(x, y, 40, 40, 'font-size:40px') });
+    // a choice, a toggle: one line (84) while the label or its detail and the widest value fit; else two (56 + 56), the label over what the row draws
+    const twoLines = (o, tail) => 36 + Math.max(wOf(o.l), o.d ? wOf(o.d) : 0) + 16 + tail > paneW;
+    const names = (o, h, room) => (o.d && h === 84 ? [tx(36, 7, room, o.l, 30), tx(36, 47, room, o.d, 24)] : [tx(36, h === 84 ? 24 : 12, h === 84 ? room : paneW - 72, o.l, 30)]);
+    const T = {
+      choice: (o) => { const tail = wOf(o.widest ?? o.v) + 128, two = twoLines(o, tail), h = two ? 112 : 84, cy = two ? 78 : 42, v = wOf(o.v);
+        return { h, kids: [...names(o, h, paneW - 36 - 16 - v - 128), { c: 'circ', t: '', s: at(paneW - 64, cy - 24, 48, 48) }, { c: 'ri', t: X('e5cc'), s: at(paneW - 60, cy - 20, 40, 40, 'font-size:40px') }, tx(paneW - 72 - v - 2, cy - 18, v + 2, o.v, 30, 'one r'), { c: 'circ', t: '', s: at(paneW - 128 - v, cy - 24, 48, 48) }, { c: 'ri', t: X('e5cb'), s: at(paneW - 124 - v, cy - 20, 40, 40, 'font-size:40px') }] }; },
+      toggle: (o) => { const two = twoLines(o, 132), h = two ? 112 : 84, cy = two ? 78 : 42;
+        return { h, kids: [...names(o, h, paneW - 184), ...(two && o.d ? [tx(36, 64, paneW - 184, o.d, 24)] : []), { c: 'sw', t: '', s: at(paneW - 132, cy - 24, 96, 48, o.on2 ? 'background:var(--primaryFill)' : '') }, { c: 'fill', t: '', s: at(o.on2 ? paneW - 76 : paneW - 124, cy - 16, 32, 32, o.on2 ? 'background:var(--onPrimary)' : '') }] }; },
+      // a slider: as built while the texts and the 320 track fit; else the number beside the label, the track beside the detail
+      slider: (o) => { const wide = 36 + 298 + 16 + 320 + 24 + 90 + 36 <= paneW, tw = wide ? 320 : Math.min(320, paneW - 72 - 298 - 24), tx0 = wide ? paneW - 36 - 90 - 24 - 320 : paneW - 36 - tw, cy = wide ? 42 : 60, f = o.f;
+        return { h: 84, kids: [tx(36, 7, paneW - 72 - 90, o.l, 30), tx(36, 47, tx0 - 36 - 24, o.d, 24), tx(paneW - 126, wide ? 24 : 7, 90, o.v, 30, 'one r'), { c: 'track', t: '', s: at(tx0, cy - 8, tw, 16) }, { c: 'fill', t: '', s: at(tx0, cy - 8, 16 + (tw - 32) * f, 16) }, { c: 'fill', t: '', s: at(tx0 + (tw - 32) * f, cy - 16, 32, 32) }] }; },
+      // a page or fact row: the value at the right while it is whole there, else it is the row's second line (`detail`)
+      page: (o) => { const end = o.fact ? 36 : 60, v = wOf(o.v ?? ''), fits = !o.v || 36 + wOf(o.l) + 16 + v + end <= paneW;
+        return { h: 84, fact: o.fact, kids: [tx(36, fits ? 24 : 7, paneW - 36 - (fits && o.v ? 16 + v : 0) - end, o.l, 30), ...(o.v ? [fits ? tx(paneW - end - v - 4, 24, v + 4, o.v, 30, 'one r') : tx(36, 47, paneW - 36 - end, o.v, 24)] : []), ...(o.fact ? [] : [chev(paneW - 56, 22)])] }; },
+      action: (o) => ({ h: 84, kids: [tx(36, 24, paneW - 72, o.l, 30, 'one b c')] }),
+      map: (o) => { const v = wOf(o.v), need = 92 + wOf(o.l) + 16 + 40 + 16 + v + 36, two = need > paneW, h = two ? 112 : 84, cy = two ? 78 : 42, gx = paneW - 36 - v - 16 - 40;
+        const g = (x, y, t) => ({ c: 'gl', t, s: at(x, y, t.length > 2 ? 56 : 40, 40, t.length > 2 ? 'border-radius:20px' : '') });
+        return { h, kids: [g(36, h / 2 - 20, o.g), tx(92 + (o.g.length > 2 ? 16 : 0), two ? 12 : 24, two ? paneW - 144 : gx - 108, o.l, 30), g(gx, cy - 20, o.vg), tx(paneW - 36 - v - 4, cy - 18, v + 4, o.v, 30, 'one r' + (o.ch ? ' b' : ''))] }; },
+      // a note: `spaceL` in from the row at both sides; `glyphs`: words and button glyphs, wrapped by the word, lines of 40
+      note: (o) => ({ h: 29 * (o.n ?? 1), note: true, kids: [tx(36, 0, paneW - 72, o.t, 24, '', o.n ?? 1)] }),
+      glyphs: (o) => { const kids = []; let x = 36, y = -4; const put = (w, k) => { if (x + w > paneW - 36) { x = 36; y += 40; } kids.push(k(x, y)); x += w + 7; };
+        for (const q of o.t.split(' ')) { if (q[0] === '%') put(40, (a, b) => ({ c: 'gl', t: q[1], s: at(a, b, 40, 40) })); else { const w = G[q] ?? q.length * 13; put(w, (a, b) => ({ c: '', k: 'tx', t: q, s: at(a, b + 5, w, 29, 'font-size:24px;line-height:29px;white-space:nowrap') })); } }
+        return { h: y + 40, note: true, kids }; },
+      head: (o) => ({ h: 81, note: true, kids: [tx(0, 48, paneW, o.l, 34, 'one b')] }),
+    };
+
+    // ---- what the pages hold
+    const ada = L('Profile: Ada', 'Profil: Ada'), game = 'Turbo Racer', same = L('Same as all games', 'Tüm oyunlarla aynı');
+    const said = { t: L('Changes here count for ' + game + ' only · ' + ada, 'Değişiklikler yalnızca ' + game + ' için · ' + ada), k: 'note' };
+    const B = [
+      { k: 'choice', l: L('Applies to', 'Uygulandığı kontrolcüler'), v: st === 'b-other' ? L('PlayStation controllers', 'PlayStation kontrolcüleri') : L('Nintendo controllers', 'Nintendo kontrolcüleri') },
+      ...(st === 'b-other' ? [{ k: 'note', n: paneW < 700 ? 2 : 1, t: L('Another connected controller is set separately for this game.', 'Bağlı başka bir kontrolcünün bu oyundaki ayarı ayrıdır.') }] : []),
+      { k: 'choice', l: L('Button layout', 'Düğme düzeni'), v: same },
+      { k: 'glyphs', t: L('Games see %B as A and %A as B, unlike menus.', 'Oyunlar %B düğmesini A, %A düğmesini B olarak görür; menülerden farklı.') },
+      { k: 'page', l: L('Remap buttons', 'Düğmeleri yeniden ata'), v: L('3 changed', '3 değişiklik') },
+      { k: 'page', l: L('Left stick', 'Sol çubuk'), v: L('Changed', 'Değiştirildi') }, { k: 'page', l: L('Right stick', 'Sağ çubuk'), v: same },
+      { k: 'action', l: L('Reset these controls', 'Bu kontrolleri sıfırla') }];
+    const R = [['B', L('B', 'B')], ['A', 'A'], ['Y', 'Y'], ['X', 'X'], ['L', 'L'], ['R', 'R'], ['ZL', 'ZL'], ['ZR', 'ZR'], ['L3', L('Left stick click', 'Sol çubuğa basma')], ['R3', L('Right stick click', 'Sağ çubuğa basma')], ['↑', L('D-pad up', 'Yön tuşu yukarı')], ['↓', L('D-pad down', 'Yön tuşu aşağı')]]
+      .map(([g, l], i) => { const o = { 0: ['A', 'A', 1], 8: ['R3', L('Right stick click', 'Sağ çubuğa basma'), 1], 9: ['↑', L('D-pad up', 'Yön tuşu yukarı'), 1] }[i] ?? [g, l]; return { k: 'map', g, l, vg: o[0], v: o[1], ch: o[2] }; });
+    const pct = (n) => L(n + '%', n + '%');
+    const S = [
+      { k: 'slider', l: L('Inner dead zone', 'İç ölü bölge'), d: L('Ignores small moves', 'Küçük kıpırtıyı yok sayar'), v: pct(15), f: 0.5 },
+      { k: 'slider', l: L('Outer dead zone', 'Dış ölü bölge'), d: L('Full tilt before the edge', 'Kenardan önce tam eğim'), v: pct(5), f: 0.25 },
+      { k: 'slider', l: L('Anti dead zone', 'Ters ölü bölge'), d: L("Skips a game's dead zone", 'Oyunun ölü bölgesini atlar'), v: pct(0), f: 0 },
+      { k: 'choice', l: L('Response curve', 'Tepki eğrisi'), d: L('Slow near the centre', 'Merkezde yavaş'), v: L('Precise', 'Hassas'), widest: L('Aggressive', 'Doğrusal') },
+      { k: 'slider', l: L('Sensitivity', 'Duyarlılık'), d: L('Higher: full tilt sooner', 'Yüksek: tam eğim erken'), v: pct(100), f: 0.5 },
+      { k: 'toggle', l: L('Invert up and down', 'Yukarı ve aşağıyı ters çevir'), d: L('Push up to look down', 'Yukarı itince aşağı bakar'), on2: true },
+      { k: 'action', l: L('Reset this stick', 'Bu çubuğu sıfırla') }];
+    const facts = [L('Nintendo controller', 'Nintendo kontrolcüsü'), 'Bluetooth', L('Battery 80 %', 'Pil 80 %'), L('Player 1', 'Oyuncu 1')];
+    const C = [
+      { k: 'action0', l: L('Button test', 'Düğme testi') }, { k: 'page', l: L('Controls in games', 'Oyunlardaki kontroller'), v: L('Changed', 'Değiştirildi') },
+      { k: 'choice', l: L('Confirm in menus', 'Menülerde onay'), v: L('As on the controller', 'Kontrolcüdeki gibi') }, { k: 'glyphs', t: L('On this controller: %A confirms, %B goes back.', 'Bu kontrolcüde: %A onaylar, %B geri gider.') },
+      { k: 'choice', l: L('Button layout in games', 'Oyunlarda düğme düzeni'), v: L('Nintendo labels', 'Nintendo etiketleri') }, { k: 'glyphs', t: L('Games see %A as A and %B as B.', 'Oyunlar %A düğmesini A, %B düğmesini B olarak görür.') },
+      { k: 'head', l: L('What it can do', 'Neler yapabilir') },
+      { k: 'page', fact: 1, l: L('Buttons and sticks', 'Düğmeler ve çubuklar'), v: L('Works', 'Çalışıyor') }, { k: 'page', fact: 1, l: L('Rumble', 'Titreşim'), v: L('Not passed to games', 'Oyunlara iletilmiyor') }, { k: 'page', fact: 1, l: L('Gyro', 'Jiroskop'), v: L('Not supported yet', 'Henüz desteklenmiyor') }]
+      .map((o) => (o.k === 'action0' ? { k: 'page', l: o.l } : o));
+    let list = { b: B, r: R, s: S, c: C }[kind];
+    if (!column) {
+      if (kind === 'b' || kind === 'r') list = [said, ...list];
+      if (kind === 'c') list = [{ k: 'note', t: facts.join(' · '), n: 1 }, ...list];
+      if (noPad) list = [{ k: 'note', t: L('Connect a controller to see the stick move.', 'Çubuğun hareketini görmek için bir kontrolcü bağlayın.'), n: (tr ? 53 : 43) * 12 > paneW - 72 ? 2 : 1 }, ...list];
+    }
+    const focusOn = { 'b-top': B[0], 'b-other': B[0], 'b-layout': B[1], 'b-low': B[5], 'b-note': said, 'r-top': R[0], 'r-low': R[8], 's-inner': S[0], 's-anti': S[2], 's-curve': S[3], 's-invert': S[5], 's-none': S[0], 'c-top': C[0], 'c-layout': C[4], 'c-low': C[8] }[st];
+    const rows = list.map((o) => ({ o, ...T[o.k](o) }));
+    let yy = 0; for (const r of rows) { r.y = yy; yy += r.h + 16; }
+    const readoutAbove = kind === 's' && !column && !beside, lead = readoutAbove ? 36 + 16 : 0, room = paneH - lead;
+
+    // ---- the pane: whole rows only, the focused one with what belongs to it, then its neighbours when they fit
+    const f = rows.findIndex((r) => r.o === focusOn), last = rows.length - 1, isNote = (i) => i >= 0 && i <= last && rows[i].note;
+    const fits = (a, b) => a >= 0 && b <= last && rows[b].y + rows[b].h - rows[a].y <= room + 0.5;
+    const under = isNote(f + 1) && rows[f + 1].o.k !== 'head' ? f + 1 : f, over = f === 1 && isNote(0) ? 0 : isNote(f - 1) && rows[f - 1].o.k === 'head' ? f - 1 : f;
+    let from = [[over, under], [f, under], [over, f]].find(([a, b]) => fits(a, b))?.[0] ?? f;
+    const lastUnder = [under + 1, under, f].find((b) => fits(from, b)) ?? f;
+    // the row above too, when it fits; a note never comes on top without the row it is about
+    if (from > 0) { let a = from - 1; while (a > 0 && isNote(a) && rows[a].o.k !== 'head') a--; if (fits(a, lastUnder)) from = a; }
+    if (fits(0, lastUnder)) from = 0;
+    let to = from; while (to < last && fits(from, to + 1)) to++;
+    if (to < last && rows[to].o.k === 'head') to--;
+    const stop = rows[f].note ? 16 : 0;             // a note with the focus is 16 higher
+    // a low pane (fewer than three rows): the next row peeks, cut, into what is left. The cue is on rows, never on a note
+    const low = paneH < 284, left = room - (rows[to].y + rows[to].h - rows[from].y) - 16 - stop, next = low && to < last && !isNote(to + 1) && left >= 16 ? to + 1 : -1;
+    rows.forEach((r, i) => { if ((i < from || i > to) && i !== next) return; const foc = i === f, x0 = mx + paneX, y0 = top + lead + r.y - rows[from].y + (i > f ? stop : 0);
+      const own = r.note && r.o.k !== 'head' ? i - 1 : i, end = isNote(to) ? to - 1 : to;     // a note is dimmed with its row
+      const peek = own !== f && own >= 0 && !foc && ((own === from && from > 0) || i === next || (own === end && to < last && next < 0));
+      if (r.note && !foc) add({ c: peek ? 'pk' : '', s: at(x0, y0, paneW, r.h), kids: r.kids });
+      else if (r.note) add({ c: 'is-focus', k: 'row', s: at(x0, y0, paneW, r.h + 16, 'border-radius:18px;'), kids: r.kids.map((q) => ({ ...q, s: q.s.replace('top:0px', 'top:8px') })) });
+      else if (i === next) add({ c: 'pk', s: at(x0, y0, paneW, left, 'overflow:hidden;'), kids: [{ c: 'row', t: '', s: at(0, 0, paneW, r.h) }, ...r.kids.map((q) => ({ ...q, k: '' }))] });
+      else add({ c: 'row ' + (r.fact ? 'flat ' : '') + (foc ? 'is-focus ' : '') + (peek ? 'pk' : ''), k: 'row', s: at(x0, y0, paneW, r.h), kids: r.kids }); });
+
+    // ---- the left column, where it stays; without the silhouette when it is taller than the pane
+    let thin = false;
+    if (column && kind !== 's') {
+      const paras = kind === 'c' ? facts.map((t) => [t, 1]) : [[L('Changes here count for ' + game + ' only. Menus keep their buttons.', 'Buradaki değişiklikler yalnızca ' + game + ' için geçerlidir. Menüler kendi düğmelerini korur.'), 3], [ada, 1]];
+      const gap = kind === 'c' ? 8 : 24, name = kind === 'c' ? 41 + 16 : 0, tall = 160 + (kind === 'c' ? 16 : 24) + name + paras.reduce((n, q) => n + 36 * q[1] + gap, -gap);
+      let cy = top; thin = tall > paneH; if (!thin) { add({ c: 'ri', t: X('ea28'), s: at(mx, cy, 160, 160, 'font-size:160px') }); cy += 160 + (kind === 'c' ? 16 : 24); }
+      if (kind === 'c') { add(tx(mx, cy, 470, 'Pro Controller', 34, 'one b')); cy += 57; }
+      for (const [t, n] of paras) { add(tx(mx, cy, 470, t, 30, n > 1 ? '' : 'one', n)); cy += 36 * n + gap; }
+    }
+
+    // ---- the stick's preview
+    const set = { inner: 0.15, outer: 0.05, anti: 0, curve: 'precise', sens: 1, invert: st === 's-invert' };
+    const resp = (r) => { const q = Math.max(0, Math.min(1, (r - set.inner) / (1 - set.inner - set.outer))); return q <= 0 ? 0 : Math.min(1, (set.anti + (1 - set.anti) * (set.curve === 'precise' ? q * q : q)) * set.sens); };
+    const sx = 0.62, sy = -0.44, r0 = Math.hypot(sx, sy), o0 = resp(r0), num = (v) => v.toFixed(2).replace('.', tr ? ',' : '.');
+    const plot = (x, y, w, what) => plots.push({ s: at(x, y, w, w, 'overflow:visible'), pos: what === 'pos', res: what === 'res', outR: 160 - 160 * set.outer / 2, outW: 160 * set.outer, inR: 160 * set.inner, inW: 320 * set.inner, live: !noPad, ring: !noPad && what === 'pos', rx: 160 + 160 * sx, ry: 160 + 160 * sy,
+      dx: what === 'pos' ? 160 + 160 * sx / r0 * o0 : 320 * r0, dy: what === 'pos' ? 160 + (set.invert ? -1 : 1) * 160 * sy / r0 * o0 : 320 - 320 * o0, curve: 'M' + Array.from({ length: 33 }, (_, i) => (i * 10) + ' ' + (320 - 320 * resp(i / 32)).toFixed(1)).join('L') });
+    const shows = ['s-curve', 's-anti'].includes(st) ? 'res' : 'pos', In = L('In', 'Giriş'), Out = L('Out', 'Çıkış');
+    if (kind === 's' && column) {
+      const cap = (x, y, t) => add(tx(x, y, 320, t, 24, 'one b')), px = mx + 48, py = top + 48;
+      add({ c: 'panel', s: at(mx, top, 760, Math.min(684, paneH)) }); cap(px, py, L('Position', 'Konum')); cap(px + 344, py, L('Response', 'Tepki')); plot(px, py + 37, 320, 'pos'); plot(px + 344, py + 37, 320, 'res');
+      add(tx(px + 344, py + 365, 320, L('Stick →', 'Çubuk →'), 24)); add(tx(px + 344, py + 365, 320, L('↑ Game sees', '↑ Oyunun gördüğü'), 24, 'one r'));
+      add(tx(px, py + 418, 660, L('In ' + num(r0) + ' · Out ' + num(o0), 'Giriş ' + num(r0) + ' · Çıkış ' + num(o0)), 30));
+      let lx = px; for (const [c, t, w] of [['sw', L('Stick', 'Çubuk'), 70], ['fill', L('Game sees', 'Oyunun gördüğü'), 190], ['circ', L('Dead zone', 'Ölü bölge'), 130]]) { add({ c, s: at(lx, py + 482, 20, 20, c === 'circ' ? 'border-radius:0' : '') }); add(tx(lx + 28, py + 478, w, t, 24)); lx += 28 + w + 36; }
+    } else if (kind === 's' && beside) {
+      const q = side - 32;
+      add({ c: 'panel', s: at(mx, top, pw, side) }); plot(mx + 16, top + 16, q, shows);
+      if (!noPad) { const cx = mx + 16 + q + 16, cy = top + (side - 124) / 2; [[In, 0], [num(r0), 29, 'b'], [Out, 66], [num(o0), 95, 'b']].forEach(([t, d, b]) => add(tx(cx, cy + d, 64, t, 24, 'one ' + (b || '')))); }
+    } else if (readoutAbove) add(tx(mx + 36, top, inner - 72, L('In ' + num(r0) + ' · Out ' + num(o0), 'Giriş ' + num(r0) + ' · Çıkış ' + num(o0)), 30));
+
+    const title = { b: L('Buttons and sticks', 'Düğmeler ve çubuklar'), r: L('Remap buttons', 'Düğmeleri yeniden ata'), s: L('Left stick', 'Sol çubuk') + ' · ' + game, c: 'Pro Controller' }[kind];
+    add({ ...tx(mx, my + 110, inner, title, 64, 'one', 1, 'font-weight:300;'), may: 'cut' });
+    add(tx(W - mx - 120, my + 12, 120, '20:45', 30, 'one r b'));
+
+    // ---- the hint bar, and the strip under the screen
+    const k = focusOn.k, back = { g: 'B', t: L('Back', 'Geri') }, ok = (t) => ({ g: 'A', t });
+    const lr = (t) => ({ g: '◀ ▶', p: 'pill', t });
+    const hints = { choice: [lr(L('Change', 'Değiştir')), ok(L('Next', 'İleri')), back], slider: [lr(L('Adjust', 'Ayarla')), back], toggle: [ok(L('Toggle', 'Aç/Kapat')), back], page: focusOn.fact ? [back] : [ok(L('Open', 'Aç')), back], map: [ok(L('Change', 'Değiştir')), back], note: [back] }[k];
+    const N = { 'b-top': ['Buttons and sticks of one game. ' + (column ? 'The column stays' + (thin ? ', without the silhouette: it would be taller than the pane' : '') : 'No column: a note says what it said'), '1 Applies to', 'to the game’s options'], 'b-other': ['A row whose name and value do not fit side by side has two lines (112)', '1 Applies to; its note comes with it', 'to the game’s options'], 'b-layout': ['A note under a row comes with its row, wrapped, never cut', 'Button layout', 'to the game’s options'], 'b-low': ['A row lower down: whole rows only', 'Right stick', 'to the game’s options'],
+      'b-note': ['A note that cannot be shown with its row is a stop of its own', 'Up from Applies to', 'to the game’s options'], 'r-top': ['Remap buttons', '1 the first button', 'to Buttons and sticks'], 'r-low': ['Remap: long names on both sides', 'Left stick click', 'to Buttons and sticks'],
+      's-inner': [column ? 'As today' : beside ? 'The square stands beside the rows and follows the focused row: position' : 'Too narrow for the square: the readout is a line over the rows', '1 Inner dead zone', 'to Buttons and sticks'], 's-anti': ['Anti dead zone: the response curve', 'Anti dead zone', 'to Buttons and sticks'], 's-curve': ['Curve, sensitivity and anti dead zone show the response curve', 'Response curve', 'to Buttons and sticks'], 's-invert': ['Invert: the dot goes the other way than the ring', 'Invert up and down', 'to Buttons and sticks'], 's-none': ['No controller: the drawing stays, without ring, dot and readout', '1 Inner dead zone', 'to Buttons and sticks'],
+      'c-top': ['A controller’s page. ' + (column ? 'The column stays' : 'The facts of the column are the first note'), '1 Button test', 'to Controllers'], 'c-layout': ['Its notes come with their rows', 'Button layout in games', 'to Controllers'], 'c-low': ['What it can do: facts, reached by moving', 'Rumble', 'to Controllers'] }[st];
+    const z = s * (Number(p.wide ?? 1920) / 1920 < 1 ? 1.2 : 1);
+    return { W, H, mx, band, items: items.map((i) => ({ may: '', ...i, kids: i.kids.map((q) => ({ k: '', may: '', ...q })) })), plots, hints: hints.map((h) => ({ p: '', ...h })), hintTop: H - my - 40, note: { t: N[0] + '.', f: N[1] + '.', b: N[2] }, lang: tr ? 'tr' : 'en', stripH: 130 / s, totalH: H + 130 / s, sp: 18 / s, sf: 26 / z, sl: 36 / z };
+  }
+}
+</script>
+</body>
+</html>

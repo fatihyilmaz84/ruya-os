@@ -1,0 +1,320 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-30T12:00:00Z"
+ },
+ "title": "RuyaOS Who's Playing at Large Text",
+ "launch": {
+  "view": "canvas",
+  "page": "pick"
+ },
+ "pages": [
+  {
+   "id": "pick",
+   "name": "1 The question"
+  },
+  {
+   "id": "confirm",
+   "name": "2 Join or Switch, Move"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1700,
+   "w": 1920,
+   "h": 1210,
+   "title": "Main: every board is this component (state, lang, size, edge, wide)",
+   "page": "pick"
+  },
+  "First.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "First",
+   "page": "pick"
+  },
+  "First-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "First-tr",
+   "page": "pick"
+  },
+  "First-125.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "First-125",
+   "page": "pick"
+  },
+  "First-tr-150.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "First-tr-150",
+   "page": "pick"
+  },
+  "First-200.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "First-200",
+   "page": "pick"
+  },
+  "First-tr-200.dc.html": {
+   "x": 10000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "First-tr-200",
+   "page": "pick"
+  },
+  "First-720-200.dc.html": {
+   "x": 12000,
+   "y": 0,
+   "w": 1280,
+   "h": 807,
+   "title": "First-720-200",
+   "page": "pick"
+  },
+  "First-tr-720-200.dc.html": {
+   "x": 13360,
+   "y": 0,
+   "w": 1280,
+   "h": 807,
+   "title": "First-tr-720-200",
+   "page": "pick"
+  },
+  "First-tr-edge-150.dc.html": {
+   "x": 14720,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "First-tr-edge-150",
+   "page": "pick"
+  },
+  "First-tr-edge-200.dc.html": {
+   "x": 16720,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "First-tr-edge-200",
+   "page": "pick"
+  },
+  "Not-now-200.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Not-now-200",
+   "page": "pick"
+  },
+  "Not-now-tr-200.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Not-now-tr-200",
+   "page": "pick"
+  },
+  "Not-now-tr-edge-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Not-now-tr-edge-200",
+   "page": "pick"
+  },
+  "Many.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Many",
+   "page": "pick"
+  },
+  "Many-tr-150.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Many-tr-150",
+   "page": "pick"
+  },
+  "Many-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Many-200",
+   "page": "pick"
+  },
+  "Many-tr-200.dc.html": {
+   "x": 6000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Many-tr-200",
+   "page": "pick"
+  },
+  "Many-tr-edge-200.dc.html": {
+   "x": 8000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Many-tr-edge-200",
+   "page": "pick"
+  },
+  "Guest-200.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1210,
+   "title": "Guest-200",
+   "page": "pick"
+  },
+  "Guest-tr-200.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1210,
+   "title": "Guest-tr-200",
+   "page": "pick"
+  },
+  "Guest-tr-edge-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1210,
+   "title": "Guest-tr-edge-200",
+   "page": "pick"
+  },
+  "Game.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game",
+   "page": "pick"
+  },
+  "Game-tr-200.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-tr-200",
+   "page": "pick"
+  },
+  "Wake-tr-200.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1210,
+   "title": "Wake-tr-200",
+   "page": "pick"
+  },
+  "Wake-tr-edge-200.dc.html": {
+   "x": 2000,
+   "y": 7000,
+   "w": 1920,
+   "h": 1210,
+   "title": "Wake-tr-edge-200",
+   "page": "pick"
+  },
+  "Confirm.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm",
+   "page": "confirm"
+  },
+  "Confirm-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-tr",
+   "page": "confirm"
+  },
+  "Confirm-tr-150.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-tr-150",
+   "page": "confirm"
+  },
+  "Confirm-200.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-200",
+   "page": "confirm"
+  },
+  "Confirm-tr-200.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-tr-200",
+   "page": "confirm"
+  },
+  "Confirm-tr-720-200.dc.html": {
+   "x": 10000,
+   "y": 0,
+   "w": 1280,
+   "h": 807,
+   "title": "Confirm-tr-720-200",
+   "page": "confirm"
+  },
+  "Confirm-tr-edge-200.dc.html": {
+   "x": 11360,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-tr-edge-200",
+   "page": "confirm"
+  },
+  "Move.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Move",
+   "page": "confirm"
+  },
+  "Move-200.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Move-200",
+   "page": "confirm"
+  },
+  "Move-tr-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Move-tr-200",
+   "page": "confirm"
+  },
+  "Move-tr-edge-200.dc.html": {
+   "x": 6000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Move-tr-edge-200",
+   "page": "confirm"
+  }
+ }
+}

@@ -2150,3 +2150,20 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 
 **Consequences.** Amends ADR-048 A11 point 7: the runtime extension carries RuyaKit and the QML bindings, not this library. A fault in the library is fixed by a new build of the game. The mock and `ruya-pack` are part of the archive and never of the image.
 **Rejected.** A library in the image or a runtime (a second binary promise); one repository per SDK; a separate bus client per part; a daemon beside the game.
+
+### ADR-073 — `ruya-store` fetches the shared parts of a `.play`, before anything is unpacked — *Accepted (architect, 2026-12-30), answers RUY-2504; to be built by RUY-2514, 2515, 2516, 2517*
+**Context.** `FlatpakCommit::publish` runs `flatpak install` from Flathub after the point of no return: no progress, no Cancel, offline noticed last. It also bypasses the reserved-refs check (ADR-048 A15 (m)), which only the Store's transaction makes.
+**Decision.**
+1. **One downloader.** Only `ruya-store` fetches from a remote. `ruya-play` asks it over Store1 for a named set, `native` or `windows`, never for refs. The refs of a set live in `ruya-flatpak`:
+   - `native`: Platform and GL.default.
+   - `windows`: also Compat.i386 and GL32.default.
+   - Both: the GL driver refs Flatpak names for this PC (NVIDIA).
+2. **The local deploy stays in `ruya-play`.** It installs from its own `file://` repo with `--no-deps`. This amends 05 §18 item 2: one download queue, not one transaction queue. `ruya-play.service` loses `AF_INET` and `AF_INET6`.
+3. **Place.** Phase `platform` comes after inspection, trust and build checks, and before staging. The space check counts package and platform. `publish` only checks: a part missing there is `commit.failed`. Rollback runs the phase first too.
+4. **Queue.** A platform job goes first among the queued jobs, behind the running one, which is not interrupted. The same set asked twice is one job. It cannot be paused.
+5. **Cancel** stops the Store job, waits for its end, then finishes `cancelled`. Nothing of the package is left. Parts already installed stay. Partly fetched objects stay for this boot, so a retry reuses them (ADR-026).
+6. **Restarts.** Store restarts: the Play job ends `failed` (`platform.interrupted`) and Install again reuses what arrived. Play restarts: its job is `interrupted`; the Store job runs on and serves the next install.
+7. **Start-up re-commit.** It asks for missing sets before taking the importer's lock. Offline: the app stays as deployed and is tried at the next start, as today.
+
+**Consequences.** Play depends on the Store only when something is missing. The Store's ledger counts these bytes.
+**Rejected.** A shared transaction crate: a second root downloader, queue and ledger, and libflatpak in the importer. Refs on the bus: a caller could install any runtime. Fetching in the background after setup: uses the player's connection unasked, does not help offline, and repeats after a factory reset.

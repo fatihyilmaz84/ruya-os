@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Who's playing at large text</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.a{position:absolute;box-sizing:border-box}
+.ri{font-family:var(--font-icons);font-feature-settings:"liga" 0;line-height:1;text-align:center}
+.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.b{font-weight:600}
+.c{text-align:center}
+.dim{color:var(--textDim)}
+.pk{opacity:var(--peekOpacity)}
+.disc{border-radius:50%;color:#fff;text-align:center;font-weight:300}
+.ring{border-radius:50%;box-shadow:inset 0 0 0 6px var(--focusRing)}
+.badge{border-radius:999px;background:var(--background);box-shadow:inset 0 0 0 1px var(--glassBorder);font-size:20px;line-height:32px;font-weight:600;text-align:center}
+.btn{border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);font-size:30px;font-weight:600;text-align:center}
+.prim{background:var(--primaryFill);color:var(--onPrimary);box-shadow:none}
+.prim.on{outline:4px solid var(--focusRing);outline-offset:7px}
+.btn.is-focus{color:var(--text)}
+.card{border-radius:32px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.pill{border-radius:999px;background:var(--glassStrong);box-shadow:inset 0 0 0 1px var(--glassRim);font-size:30px;font-weight:600;line-height:80px;text-align:center}
+.strip{position:relative;background:#262b38;color:#e9edf5;box-sizing:border-box;font-family:Inter, sans-serif;overflow:hidden}
+</style>
+</helmet>
+<div style="width:{{W}}px;height:{{totalH}}px;overflow:hidden">
+<div class="rw rw-screen" lang="{{lang}}" data-theme="dreamglass" data-band="{{band}}" data-safe="{{mx}}" style="position:relative;width:{{W}}px;height:{{H}}px;overflow:hidden;background:var(--background);color:var(--text);font-family:Inter, sans-serif">
+<div class="rw-backdrop"></div><div class="a" style="inset:0;background:var(--scrim)"></div>
+<sc-for list="{{items}}" as="i"><div class="a {{i.c}}" data-k="{{i.k}}" data-may="{{i.may}}" style="{{i.s}}"><sc-if value="{{i.t}}"><span>{{i.t}}</span></sc-if><sc-for list="{{i.kids}}" as="q"><div class="a {{q.c}}" data-k="{{q.k}}" data-may="{{q.may}}" data-out="{{q.out}}" style="{{q.s}}">{{q.t}}</div></sc-for></div></sc-for>
+<div class="rw-hints" style="position:absolute;left:{{mx}}px;top:{{hintTop}}px"><sc-for list="{{hints}}" as="h"><span class="rw-hint"><span class="rw-glyph">{{h.g}}</span><span>{{h.t}}</span></span></sc-for></div>
+</div>
+<div class="strip" style="height:{{stripH}}px;padding:{{sp}}px {{mx}}px;font-size:{{sf}}px;line-height:{{sl}}px"><div><b>{{note.t}}</b></div><div><b>Focus</b> {{note.f}} <b>B</b> {{note.b}}</div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"state":{"editor":"text","default":"first"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"size":{"editor":"enum","options":["100","125","150","200"],"default":"100"},"edge":{"editor":"enum","options":["5","10"],"default":"5"},"wide":{"editor":"enum","options":["1920"],"default":"1920"},"$preview":{"width":1920,"height":1210}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props, st = p.state ?? 'first', tr = p.lang === 'tr', s = Number(p.size ?? 100) / 100;
+    const L = (en, t) => (tr ? t : en), X = (h) => String.fromCharCode(parseInt(h, 16));
+    // ---- the frame, in design units: 1920 x 1080 at 100 %
+    const W = Number(p.wide ?? 1920) / s, H = 1080 / s, e = Number(p.edge ?? 5) / 100, mx = W * e, my = H * e, inner = W - 2 * mx, band = H - my - 64, room = band - my;
+    const items = [], at = (a, b, w, h, more) => `left:${a}px;top:${b}px;width:${w}px;height:${h}px;${more || ''}`;
+    const tx = (a, b, w, t, size, c, lines, more) => ({ c: c ?? 'one', k: 'tx', t, s: at(a, b, w, Math.round(size * 1.2) * (lines || 1), `font-size:${size}px;line-height:${Math.round(size * 1.2)}px;${more || ''}`) });
+    const add = (...q) => items.push(...q);
+
+    // ---- people. Names are invented
+    const col = ['#3a5bd9', '#c8372b', '#0f7a76', '#8a6a00', '#8a4ccf', '#2e7d3a', '#c2337f', '#1974ad'];
+    const few = [['Fatih', 1, 1], ['Zeynep', 0, 0], ['Mira', 0, 1]], lots = [['Fatih', 1, 1], ['Zeynep', 2, 0], ['Mira', 0, 1], ['Büyükanne Hatice', 3, 0], ['Deniz', 0, 0], ['Ozan', 0, 0], ['Elif', 0, 1], ['Kerem', 0, 0]];
+    const many = ['many', 'guest'].includes(st), guest = { n: L('Guest', 'Misafir'), guest: true };
+    const people = [...(many ? lots : few).map(([n, seat, pin], i) => ({ n, seat, pin, c: col[i] })), ...(st === 'wake' ? [] : [guest])];
+    const on = { first: 1, game: 1, notnow: -1, many: 3, guest: people.length - 1, wake: 0 }[st] ?? -1;
+    const pad = 'DualSense Wireless Controller', line = st === 'wake' ? L('Turn on a controller to play', 'Oynamak için bir kontrolcü aç') : L(pad + ' wants to play', pad + ' oynamak istiyor'), lineW = st === 'wake' ? 440 : tr ? 662 : 627;
+    const detail = { many: L('Now on Xbox Wireless Controller. Picking it moves Büyükanne Hatice here.', 'Şu an Xbox Wireless Controller üzerinde. Seçerseniz Büyükanne Hatice buraya geçer.'), guest: L('Joins as a guest. Nothing is kept after it leaves.', 'Misafir olarak katılır. Ayrılınca hiçbir şey saklanmaz.'), wake: L('Continue as Fatih.', 'Fatih olarak devam edin.') }[st] ?? '';
+    const padLine = (y) => { const w = 56 + lineW, x = (W - w) / 2; add({ c: 'ri', t: X('ea28'), s: at(x, y, 40, 40, 'font-size:40px') }, tx(x + 56, y + 2, lineW + 2, line, 30)); };
+
+    // ---- THE RULE. As built (717 high) while it fits between the safe edge and the hint band; else the tight column:
+    // the disc is what is left, 200 at most. Under 120 the button gives up its line and shares the detail's
+    const wake = st === 'wake', full = 717 - (wake ? 120 : 0), tight = full > room;
+    const fixed = 40 + 4 + 58 + 80, own = room - (fixed + 16 + 16 + 58 + (wake ? 0 : 16 + 76)), shared = !wake && own < 120;
+    const gap = shared ? 8 : 16, D = !tight ? 200 : Math.min(200, Math.floor(shared ? room - (fixed + 8 + 8 + 76) : own));
+    if (!['confirm', 'move'].includes(st)) {
+      const cw = tight ? Math.max(200, D + 20) : 260, cg = tight ? 16 : 48, nameS = tight ? 30 : 34, nh = tight ? 36 : 41, cardH = tight ? D + 80 : 320;
+      const all = tight ? fixed + D + 2 * gap + (shared ? 76 : 58 + (wake ? 0 : 92)) : full;
+      let y = my + (room - all) / 2; if (!tight) y = Math.max(my, (H - all) / 2);
+      padLine(y); y += 40 + (tight ? 4 : 24);
+      add(tx((W - inner) / 2, y, inner, L("Who's playing?", 'Kim oynuyor?'), tight ? 48 : 64, 'one c' + (tight ? ' b' : ''), 1, tight ? '' : 'font-weight:300;')); y += tight ? 58 + gap : 77 + 64;
+      const total = people.length * (cw + cg) - cg, view = Math.min(total, inner), cur = Math.max(on, 0) * (cw + cg);
+      const off = Math.max(0, Math.min(total - view, cur + cw - view)), x0 = (W - view) / 2 - off;
+      people.forEach((q, i) => { const x = x0 + i * (cw + cg), f = i === on, whole = x >= (W - view) / 2 - 1 && x + cw <= (W + view) / 2 + 1, dx = (cw - D) / 2; if (x > W || x + cw < 0) return;
+        const kids = [{ c: 'disc', t: q.guest ? '' : q.n[0], s: at(dx, 0, D, D, `background:${q.guest ? '#5a6478' : q.c};font-size:${Math.round(D * 0.48)}px;line-height:${D}px`) }];
+        if (q.guest) kids.push({ c: 'ri', t: X('f0d3'), s: at(dx, D * 0.2, D, D * 0.6, `color:#fff;font-size:${Math.round(D * 0.6)}px`) });
+        if (f) kids.push({ c: 'ring', t: '', s: at(dx, 0, D, D) });
+        if (q.pin) kids.push({ c: 'badge', t: 'PIN', s: at(dx + D - 62 + (tight ? 24 : 0), D - 32, 62, 32) });
+        kids.push({ ...tx(tight ? 8 : 0, D + (tight ? 8 : 24), tight ? cw - 16 : cw, q.n, nameS, 'one c' + (f ? ' b' : '')), may: 'cut', out: whole ? '' : '1' });
+        if (q.seat) kids.push({ c: 'badge', t: L('PLAYER ' + q.seat, 'OYUNCU ' + q.seat), s: at((cw - 134) / 2, D + (tight ? 8 : 24) + nh + (tight ? 4 : 8), 134, 32) });
+        add({ c: tight && !whole ? 'pk' : '', s: at(x, y, cw, cardH, f ? 'transform:scale(1.08);z-index:2' : ''), kids }); });
+      y += cardH + (tight ? gap : 36);
+      const dw = inner, btn = (yy, h) => add({ c: 'btn ' + (st === 'notnow' ? 'is-focus' : ''), k: '', t: '', s: at(W / 2 - 150, yy, 300, h), kids: [tx(0, (h - 36) / 2, 300, L('Not now', 'Şimdi değil'), 30, 'one b c')] });
+      if (!tight) { if (detail) add(tx(mx, y, dw, detail, 30, 'one c')); if (!wake) btn(y + 72, 84); }
+      else { const n = detail.length * 12.4 > dw ? 2 : 1; if (detail) add(tx(mx, y + (shared ? 9 : 0) + (n === 1 && shared ? 14 : 0), dw, detail, 24, 'c', n)); if (!wake && (!shared || st === 'notnow')) btn(shared ? y : y + 74, 76); }
+      if (st === 'game' && !tight) add({ c: 'pill', t: L('Paused · Turbo Racer', 'Duraklatıldı · Turbo Racer'), s: at(mx, my, tr ? 440 : 400, 80) });
+    } else {
+      // ---- the confirm step: RuyaKit's Dialog card, as built while it fits; else compact, the disc beside the title, no pad line
+      const move = st === 'move', n = 'Büyükanne Hatice', title = move ? L('Move ' + n + ' to this controller?', n + ' bu kontrolcüye geçsin mi?') : L('Join in or switch to ' + n + '?', 'Katıl mı, ' + n + ' profiline geç mi?');
+      const text = move ? L('Xbox Wireless Controller stops playing as ' + n + '.', 'Xbox Wireless Controller artık ' + n + ' olarak oynamaz.') : L('Join: ' + n + ' plays alongside Fatih. Switch: ' + n + ' becomes player 1, and Fatih’s games are paused and kept.', 'Katıl: ' + n + ', Fatih ile birlikte oynar. Geç: ' + n + ' 1. oyuncu olur; Fatih profilinin oyunları duraklatılıp saklanır.');
+      const max = Math.min(1300, W - 2 * Math.max(48, mx)), lines = (w, k) => Math.ceil(text.length * k / w);
+      const bigH = 96 + 40 + 120 + 58 + 36 * lines(1100, 13.3) + 76 + 4 * 36, small = bigH > room || max < 1300;
+      const cx = small ? 40 : 60, cwid = max - 2 * cx, titleW = Math.ceil(({ 'confirm-en': 748, 'confirm-tr': 847, 'move-en': 816, 'move-tr': 868 })[st + '-' + (tr ? 'tr' : 'en')] * (small ? 1 : 1.2)) + 4;
+      const tl = small && titleW > cwid - 64 ? 2 : 1, tw = tl === 2 ? cwid - 64 : titleW, dl = lines(small ? cwid : 1100, 13.3);
+      const h = small ? 64 + 48 * tl + 20 + 36 * dl + 20 + 76 : bigH, wpx = small ? max : Math.max(titleW, Math.min(1100, text.length * 15), 624) + 120, k = Math.min(1, room / h);
+      const kids = [], x0 = (W - wpx) / 2; let y = small ? 32 : 48;
+      if (!small) { const w = 56 + lineW, lx = (wpx - w) / 2; kids.push({ c: 'ri', t: X('ea28'), s: at(lx, y, 40, 40, 'font-size:40px') }, tx(lx + 56, y + 2, lineW + 2, line, 30)); y += 76; }
+      const DD = small ? 48 : 120, rowX = small ? (wpx - 64 - tw) / 2 : (wpx - 120) / 2;
+      kids.push({ c: 'disc', t: 'B', s: at(rowX, y + (small ? (48 * tl - 48) / 2 : 0), DD, DD, `background:${col[3]};font-size:${Math.round(DD * 0.48)}px;line-height:${DD}px`) }); if (!small) y += 156;
+      kids.push(tx(small ? rowX + 64 : (wpx - titleW) / 2, y, tw, title, small ? 40 : 48, tl === 2 ? 'b' : 'one b', tl)); y += (small ? 48 * tl + 20 : 94);
+      const dW = small ? cwid : Math.min(1100, wpx - 120); kids.push(tx((wpx - dW) / 2, y, dW, text, 30, 'c dim', dl)); y += 36 * dl + (small ? 20 : 36);
+      const bt = (x, t, c) => { kids.push({ c: 'btn ' + c, t: '', s: at(x, y, 300, 76) }, tx(x, y + 20, 300, t, 30, 'one b c', 1, c.startsWith('prim') ? 'color:var(--onPrimary);' : '')); }, bx = (wpx - 624) / 2;
+      if (move) { bt(bx, L('Cancel', 'İptal'), 'is-focus'); bt(bx + 324, L('Move', 'Geçir'), 'prim'); } else { bt(bx, L('Join', 'Katıl'), 'prim on'); bt(bx + 324, L('Switch', 'Geç'), ''); }
+      add({ c: 'card', s: at(x0, my + (room - h) / 2, wpx, h, k < 1 ? `transform:scale(${k.toFixed(4)})` : ''), kids });
+    }
+
+    const act = ['confirm', 'move'].includes(st), hints = [{ g: 'A', t: L('Select', 'Seç') }, { g: 'B', t: act ? L('Back', 'Geri') : wake ? L('Continue', 'Devam') : L('Not now', 'Şimdi değil') }];
+    const form = !tight ? 'As today.' : shared ? 'Tight: the disc is ' + D + ', and Not now shares the place of the detail line.' : 'Tight: the disc is ' + D + '.';
+    const N = { first: [form, '1 the first free profile → Left, Right: cards → Down: Not now', 'is Not now'], game: [form + (tight ? ' The Paused pill is not drawn.' : ''), '1 the first free profile', 'is Not now'], notnow: [form, 'Not now (Down from any card) → Up: the same card', 'is Not now'], many: [form + ' Nine cards: the row scrolls' + (tight ? ', a cut card is dimmed.' : '.'), 'the fourth card', 'is Not now'], guest: [form + ' Guest ends the row.', 'the last card', 'is Not now'], wake: [form + ' After sleep: no Guest, no button.', '1 the profile that is signed in', 'continues'],
+      confirm: ['Join or Switch, with a long name.', '1 Join → Right: Switch', 'to the same card'], move: ['Move, with a long name.', '1 Cancel → Right: Move', 'to the same card'] }[st];
+    return { W, H, mx, band, items: items.map((i) => ({ c: '', k: '', t: '', may: '', kids: [], ...i, kids: (i.kids ?? []).map((q) => ({ k: '', may: '', out: '', ...q })) })), hints, hintTop: H - my - 40, note: { t: N[0], f: N[1] + '.', b: N[2] }, lang: tr ? 'tr' : 'en', stripH: 130 / s, totalH: H + 130 / s, sp: 18 / s, sf: 26 / s, sl: 36 / s };
+  }
+}
+</script>
+</body>
+</html>

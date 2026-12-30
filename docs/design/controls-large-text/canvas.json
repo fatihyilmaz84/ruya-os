@@ -1,0 +1,480 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-30T12:00:00Z"
+ },
+ "title": "RuyaOS Controls at Large Text",
+ "launch": {
+  "view": "canvas",
+  "page": "buttons"
+ },
+ "pages": [
+  {
+   "id": "buttons",
+   "name": "1 Buttons and sticks"
+  },
+  {
+   "id": "remap",
+   "name": "2 Remap buttons"
+  },
+  {
+   "id": "stick",
+   "name": "3 A stick"
+  },
+  {
+   "id": "pad",
+   "name": "4 A controller’s page"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1700,
+   "w": 1920,
+   "h": 1210,
+   "title": "Main: every board is this component (state, lang, size, edge, wide)",
+   "page": "buttons"
+  },
+  "Buttons.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons",
+   "page": "buttons"
+  },
+  "Buttons-tr-125.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-tr-125",
+   "page": "buttons"
+  },
+  "Buttons-150.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-150",
+   "page": "buttons"
+  },
+  "Buttons-tr-150.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-tr-150",
+   "page": "buttons"
+  },
+  "Buttons-200.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-200",
+   "page": "buttons"
+  },
+  "Buttons-tr-200.dc.html": {
+   "x": 10000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-tr-200",
+   "page": "buttons"
+  },
+  "Buttons-tr-720-200.dc.html": {
+   "x": 12000,
+   "y": 0,
+   "w": 1280,
+   "h": 807,
+   "title": "Buttons-tr-720-200",
+   "page": "buttons"
+  },
+  "Buttons-other-tr-150.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-other-tr-150",
+   "page": "buttons"
+  },
+  "Buttons-other-200.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-other-200",
+   "page": "buttons"
+  },
+  "Buttons-other-tr-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-other-tr-200",
+   "page": "buttons"
+  },
+  "Buttons-layout-tr-150.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-layout-tr-150",
+   "page": "buttons"
+  },
+  "Buttons-layout-200.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-layout-200",
+   "page": "buttons"
+  },
+  "Buttons-layout-tr-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-layout-tr-200",
+   "page": "buttons"
+  },
+  "Buttons-low-tr-150.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-low-tr-150",
+   "page": "buttons"
+  },
+  "Buttons-low-200.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-low-200",
+   "page": "buttons"
+  },
+  "Buttons-low-tr-200.dc.html": {
+   "x": 4000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-low-tr-200",
+   "page": "buttons"
+  },
+  "Buttons-edge-tr-edge-150.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-edge-tr-edge-150",
+   "page": "buttons"
+  },
+  "Buttons-edge-tr-edge-200.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-edge-tr-edge-200",
+   "page": "buttons"
+  },
+  "Buttons-edge-note-tr-edge-200.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1210,
+   "title": "Buttons-edge-note-tr-edge-200",
+   "page": "buttons"
+  },
+  "Remap-150.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Remap-150",
+   "page": "remap"
+  },
+  "Remap-tr-150.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Remap-tr-150",
+   "page": "remap"
+  },
+  "Remap-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Remap-200",
+   "page": "remap"
+  },
+  "Remap-tr-200.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Remap-tr-200",
+   "page": "remap"
+  },
+  "Remap-low-150.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Remap-low-150",
+   "page": "remap"
+  },
+  "Remap-low-tr-150.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Remap-low-tr-150",
+   "page": "remap"
+  },
+  "Remap-low-200.dc.html": {
+   "x": 4000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Remap-low-200",
+   "page": "remap"
+  },
+  "Remap-low-tr-200.dc.html": {
+   "x": 6000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Remap-low-tr-200",
+   "page": "remap"
+  },
+  "Stick.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick",
+   "page": "stick"
+  },
+  "Stick-tr-125.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-tr-125",
+   "page": "stick"
+  },
+  "Stick-150.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-150",
+   "page": "stick"
+  },
+  "Stick-tr-150.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-tr-150",
+   "page": "stick"
+  },
+  "Stick-200.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-200",
+   "page": "stick"
+  },
+  "Stick-tr-200.dc.html": {
+   "x": 10000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-tr-200",
+   "page": "stick"
+  },
+  "Stick-tr-720-200.dc.html": {
+   "x": 12000,
+   "y": 0,
+   "w": 1280,
+   "h": 807,
+   "title": "Stick-tr-720-200",
+   "page": "stick"
+  },
+  "Stick-anti-200.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-anti-200",
+   "page": "stick"
+  },
+  "Stick-anti-tr-200.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-anti-tr-200",
+   "page": "stick"
+  },
+  "Stick-curve-tr-150.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-curve-tr-150",
+   "page": "stick"
+  },
+  "Stick-curve-200.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-curve-200",
+   "page": "stick"
+  },
+  "Stick-curve-tr-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-curve-tr-200",
+   "page": "stick"
+  },
+  "Stick-invert-200.dc.html": {
+   "x": 0,
+   "y": 4200,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-invert-200",
+   "page": "stick"
+  },
+  "Stick-invert-tr-200.dc.html": {
+   "x": 2000,
+   "y": 4200,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-invert-tr-200",
+   "page": "stick"
+  },
+  "Stick-none-tr-150.dc.html": {
+   "x": 0,
+   "y": 5600,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-none-tr-150",
+   "page": "stick"
+  },
+  "Stick-none-200.dc.html": {
+   "x": 2000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-none-200",
+   "page": "stick"
+  },
+  "Stick-none-tr-200.dc.html": {
+   "x": 4000,
+   "y": 5600,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-none-tr-200",
+   "page": "stick"
+  },
+  "Stick-edge-tr-edge-200.dc.html": {
+   "x": 0,
+   "y": 7000,
+   "w": 1920,
+   "h": 1210,
+   "title": "Stick-edge-tr-edge-200",
+   "page": "stick"
+  },
+  "Stick-narrow-tr-43-200.dc.html": {
+   "x": 0,
+   "y": 8400,
+   "w": 1440,
+   "h": 1210,
+   "title": "Stick-narrow-tr-43-200",
+   "page": "stick"
+  },
+  "Pad-150.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-150",
+   "page": "pad"
+  },
+  "Pad-tr-150.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-tr-150",
+   "page": "pad"
+  },
+  "Pad-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-200",
+   "page": "pad"
+  },
+  "Pad-tr-200.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-tr-200",
+   "page": "pad"
+  },
+  "Pad-layout-200.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-layout-200",
+   "page": "pad"
+  },
+  "Pad-layout-tr-200.dc.html": {
+   "x": 2000,
+   "y": 1400,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-layout-tr-200",
+   "page": "pad"
+  },
+  "Pad-low-tr-150.dc.html": {
+   "x": 0,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-low-tr-150",
+   "page": "pad"
+  },
+  "Pad-low-200.dc.html": {
+   "x": 2000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-low-200",
+   "page": "pad"
+  },
+  "Pad-low-tr-200.dc.html": {
+   "x": 4000,
+   "y": 2800,
+   "w": 1920,
+   "h": 1210,
+   "title": "Pad-low-tr-200",
+   "page": "pad"
+  }
+ }
+}
