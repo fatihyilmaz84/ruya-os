@@ -326,7 +326,7 @@ FocusScope {
     }
 
     // A note is dimmed with its row, never alone and never while its row has the focus: the row of `item`. An alert
-    // note is never the cue and never dimmed (04 §5 "Note under a row").
+    // note is never dimmed, also where its row is (04 §5 "Note under a row").
     function rowOf(list, item) {
         return item ? list[ownerIndex(list, list.indexOf(item))] : null
     }
@@ -336,7 +336,7 @@ FocusScope {
 
     function setPeek(list, above, below) {
         const dims = item => {
-            const r = isAlert(item) ? null : rowOf(list, item)
+            const r = rowOf(list, item)
             return r && !r.activeFocus ? r : null
         }
         peekAbove = dims(above)
