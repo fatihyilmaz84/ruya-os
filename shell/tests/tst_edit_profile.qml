@@ -473,6 +473,29 @@ Item {
             verify(find("lookAvatar_").chosen)
         }
 
+        // The same between the answer and the list, when the record is one behind.
+        function test_the_old_avatar_can_be_wished_back_before_the_list_comes() {
+            openOwn()
+            const behind = []
+            const back = () => {
+                if (behind.length > 0)
+                    return
+                behind.push(person("p1").avatar)
+                page().change("look", { avatar: "" })
+            }
+            Profiles.updateFinished.connect(back)
+            try {
+                page().change("look", { avatar: "fox" })
+                tryCompare(updateSpy, "count", 2)
+            } finally {
+                Profiles.updateFinished.disconnect(back)
+            }
+            compare(behind, [""], "the record still had the old one")
+            tryVerify(() => person("p1").avatar === "", 2000)
+            wait(20)
+            compare(find("rowEditLook").value, "Your letter")
+        }
+
         // A colour and an avatar wished for together are both kept; a refused name takes neither with it.
         function test_wishes_of_other_rows_wait_beside_each_other() {
             openOwn()
@@ -522,6 +545,7 @@ Item {
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Escape)
             compare(tc.shell.currentPage, "settings")
+            tryVerify(() => page() === null, 3000, "the page is gone before the first answer comes")
             Profiles.mockHoldTries(false)
             Profiles.mockAnswerTry(first)
             Profiles.mockAnswerTry(first + 1)
