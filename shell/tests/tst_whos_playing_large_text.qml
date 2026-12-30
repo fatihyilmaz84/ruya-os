@@ -287,11 +287,15 @@ Item {
             return rows
         }
 
-        // How much of `card`'s disc is inside the safe area, in parts of the disc.
+        // How much of `card`'s disc is drawn inside the safe area, in parts of the disc. A ListView draws nothing of a
+        // card beyond its box and its display margins.
         function discSeen(card) {
+            const list = find("whosPlayingCards")
+            const box = rectOf(list)
             const r = rectOf(findChild(card, "profileCardDisc"))
-            return (Math.min(r.right, tc.shell.width - tc.shell.marginX) - Math.max(r.x, tc.shell.marginX))
-                   / (r.right - r.x)
+            const from = Math.max(tc.shell.marginX, box.x - list.displayMarginBeginning)
+            const to = Math.min(tc.shell.width - tc.shell.marginX, box.right + list.displayMarginEnd)
+            return (Math.min(r.right, to) - Math.max(r.x, from)) / (r.right - r.x)
         }
 
         function rowRight(list, lit) {
