@@ -2190,3 +2190,18 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 
 **Consequences.** Play depends on the Store only when something is missing. The Store's ledger counts these bytes.
 **Rejected.** A shared transaction crate: a second root downloader, queue and ledger, and libflatpak in the importer. Refs on the bus: a caller could install any runtime. Fetching in the background after setup: uses the player's connection unasked, does not help offline, and repeats after a factory reset.
+
+### ADR-075 — The compositor draws as late as it safely can; direct scanout comes second — *Accepted (architect, 2026-12-30), RUY-783; to be built; on by default only after the Dell numbers pass*
+
+**Context.** Qt's eglfs_kms draws the next frame right after a flip and then waits for the next vblank before it queues it (`QEglFSContext::swapBuffers`, 6.11.3). At full rate a game's picture is latched about two refreshes before it is shown: measured on the Dell's Home (1.9 ms of work, 13.9 ms of sleep), calculated for the OMEN (about 48 ms at 50 Hz).
+
+**Decision.**
+1. ADR-002 option A stays. The shell gets a frame pacer: while an app is in front, a frame starts at "next vblank minus budget". The budget follows the measured draw time plus a margin.
+2. The pacer uses the kernel's vblank clock. Without one, or when the budget exceeds half a refresh, the shell draws as before.
+3. Only a finished game buffer is latched. An unfinished one waits for the next refresh and the last picture stays.
+4. Direct scanout is a second step, for GPU time and VRR. It is our own eglfs device integration (`ruya_kms`), built against the image's exact Qt like the dmabuf plugin. The shell never flips behind Qt's back.
+5. Scanout is used only for an opaque, exact-size buffer with nothing drawn over it. In every other case the scene is composited.
+
+**Consequences.** Lower latency also with the Hub or the performance overlay over a game. A wrong budget costs a repeated frame, so missed flips are measured before the default changes. One more plugin follows Qt's private API if step 4 is built.
+
+**Rejected.** gamescope as the compositor (option B): it paces well, but the Hub, the profile sockets and the key routing would be rebuilt around it. Nested gamescope: one more compositing step. The shell flipping on Qt's DRM fd: two owners of one screen.
