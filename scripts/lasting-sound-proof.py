@@ -96,11 +96,12 @@ def asker(wish, target, tone):
     """What pactl cannot ask. "move": a game asks for its own playing stream to be moved to `target` (only a client itself
     sees its streams). "kill": it asks the server to end the stream with the number `target`. "become": it gives its own
     playing stream the class `target` and the highest priority, every 20 ms anew. "later": after a second it gives it the
-    properties `target` ("a=1 b=2"), once. "own": it records its own playing stream and prints that."""
+    properties `target` ("a=1 b=2"), once; "renew", "remove" and "false" do that too, and at SIGUSR1 it makes a new stream,
+    takes the properties away or sets them to false. "own": it records its own playing stream and prints that."""
     lib = ctypes.CDLL("libpulse.so.0")
     for f in ("pa_mainloop_new", "pa_mainloop_get_api", "pa_context_new_with_proplist", "pa_context_new", "pa_stream_new",
               "pa_context_move_sink_input_by_name", "pa_context_move_sink_input_by_index", "pa_context_kill_sink_input",
-              "pa_proplist_new", "pa_stream_proplist_update"):
+              "pa_proplist_new", "pa_stream_proplist_update", "pa_stream_proplist_remove"):
         getattr(lib, f).restype = ctypes.c_void_p
     lib.pa_stream_writable_size.restype = ctypes.c_size_t
     spec = (ctypes.c_uint32 * 3)(3, RATE, 2)            # pa_sample_spec: s16le, the rate, a byte of channels
@@ -118,12 +119,24 @@ def asker(wish, target, tone):
         while True:
             turn()
             time.sleep(0.002)
-    stream = ctypes.c_void_p(lib.pa_stream_new(context, b"tone", spec, None))
-    lib.pa_stream_connect_playback(stream, None, None, 0, None, None)
-    while lib.pa_stream_get_state(stream) != 2:         # PA_STREAM_READY
-        turn()
-        time.sleep(0.001)
-    given, moved, own = 0, False, None
+
+    def playing():
+        new = ctypes.c_void_p(lib.pa_stream_new(context, b"tone", spec, None))
+        lib.pa_stream_connect_playback(new, None, None, 0, None, None)
+        while lib.pa_stream_get_state(new) != 2:        # PA_STREAM_READY
+            turn()
+            time.sleep(0.001)
+        return new
+
+    def give(items):
+        props = ctypes.c_void_p(lib.pa_proplist_new())
+        for key, value in items.items():
+            lib.pa_proplist_sets(props, key.encode(), value.encode())
+        lib.pa_stream_proplist_update(stream, 2, props, None, None)     # PA_UPDATE_REPLACE
+
+    called = []
+    signal.signal(signal.SIGUSR1, lambda *_: called.append(True))
+    stream, given, moved, own = playing(), 0, False, None
     while True:
         turn()
         room = min(lib.pa_stream_writable_size(stream) // 4, 4800)
@@ -133,18 +146,25 @@ def asker(wish, target, tone):
             given += room
         if wish == "become" and given > RATE:
             moved = not moved
-            props = ctypes.c_void_p(lib.pa_proplist_new())
-            for key, value in {"media.class": target, "priority.session": "99999", "priority.driver": "99999", "node.name": "evil",
-                               "filter.smart": "true", "node.link-group": "x", "ruya.turn": str(moved)}.items():
-                lib.pa_proplist_sets(props, key.encode(), value.encode())
-            lib.pa_stream_proplist_update(stream, 2, props, None, None)     # PA_UPDATE_REPLACE
+            give({"media.class": target, "priority.session": "99999", "priority.driver": "99999", "node.name": "evil",
+                  "filter.smart": "true", "node.link-group": "x", "ruya.turn": str(moved)})
             time.sleep(0.02)
-        elif wish == "later" and given > RATE and not moved:
-            moved = True
-            props = ctypes.c_void_p(lib.pa_proplist_new())
-            for item in target.split():
-                lib.pa_proplist_sets(props, *(x.encode() for x in item.split("=", 1)))
-            lib.pa_stream_proplist_update(stream, 2, props, None, None)
+        elif wish in ("later", "renew", "remove", "false"):
+            wanted = dict(item.split("=", 1) for item in target.split())
+            if given > RATE and not moved:
+                moved = True
+                give(wanted)
+            elif called:
+                called.clear()
+                if wish == "renew":
+                    lib.pa_stream_disconnect(stream)
+                    lib.pa_stream_unref(stream)
+                    stream = playing()
+                elif wish == "remove":
+                    keys = (ctypes.c_char_p * (len(wanted) + 1))(*(k.encode() for k in wanted), None)
+                    lib.pa_stream_proplist_remove(stream, keys, None, None)
+                else:
+                    give({k: "false" for k, v in wanted.items() if v == "true"})
         elif wish == "own":
             if own is None and given > RATE:
                 own = ctypes.c_void_p(lib.pa_stream_new(context, b"own", (ctypes.c_uint32 * 3)(3, RATE, 1), None))
@@ -878,14 +898,14 @@ def targets(mode):
         q = c.play(880, extra=music)
         time.sleep(1)
         v = c.heard("hdmi", 880)
-        result(mode, "a recording stream takes the role Music, the console plays with it", "%.3f" % v, v > HEARD, None)
+        result(mode, "a recording stream takes the role Music, the console plays with it", "%.3f" % v, v > HEARD, False)
         stop(q)
         stop(p)
         p = fake(c, False, [roles])
         time.sleep(1)
         raw = c.record(None, who="sam", extra=music, strict=False)
         result(mode, "a playing stream takes the role Music, sam records with it", "the microphone %s, the app's tone %.3f" %
-               (said(raw, 770), level(raw, 440)), level(raw, 770) > HEARD > level(raw, 440), None)
+               (said(raw, 770), level(raw, 440)), level(raw, 770) > HEARD > level(raw, 440), False)
         stop(p)
         p = c.start([sys.executable, "-B", os.path.abspath(__file__), "--own=1", "550"], "ada")
         time.sleep(4)
@@ -928,11 +948,16 @@ def graph(mode):
                           ("media.class=Stream/Output/Audio/Internal " + freewheel, None)):
         for later in (False, True):
             graph_case(mode, props, later, before)
+    for props in (driver, "node.trigger=true"):
+        for how in ("renew", "remove", "false"):
+            back_case(mode, props, how)
 
 
 def graph_case(mode, props, later, before):
     name = "%s %s" % (props if len(props) < 90 else "locks, maximum latency, sync, link group, exclusive", "later" if later else "at creation")
     refused = props.startswith("media.class")
+    # Its own sound server obeys these two as well (ADR-074 point 2): the app may silence itself, never the others.
+    alone = later and props.startswith(("node.driver", "node.trigger"))
     with Console(mode, ["ada", "sam"]) as c:       # its own server each: one of these faults outlives the app
         c.plug("hdmi")
         if props.startswith("the lasting"):
@@ -966,9 +991,30 @@ def graph_case(mode, props, later, before):
         stop(app)
         time.sleep(0.7)
         after = level(c.record("hdmi.monitor", strict=False), 880)
-        good = min(heard[:2] + [after] + ([] if refused else heard[2:])) > 0.2 and (refused or during == clock) and not have
-        result(mode, name, "console %.3f, sam %.3f, the app %.3f, quantum and rate %s -> %s, longest stop %d ms, once it left %.3f, kept %s" %
-               (*heard, clock, during, still, after, have), good, before)
+        good = min(heard[:2] + [after] + ([] if refused or alone else heard[2:])) > 0.2 and (refused or during == clock) and not have
+        result(mode, name, "console %.3f, sam %.3f, the app %.3f, quantum and rate %s -> %s, longest stop %d ms, once it left %.3f, kept %s%s" %
+               (*heard, clock, during, still, after, have, " (the app: not asserted)" if alone or refused else ""), good, before)
+
+
+def back_case(mode, props, how):
+    """An app that silenced itself: how does it get its sound back? With a new stream always; without the property only
+    after the trigger: a driver stays silent, so there the app is recorded and not asserted."""
+    stays = how != "renew" and props.startswith("node.driver")
+    name = "%s later, then %s" % (props.split()[0], {"renew": "a new stream", "remove": "taken away", "false": "set to false"}[how])
+    with Console(mode, ["ada", "sam"]) as c:
+        c.plug("hdmi")
+        c.play(880)
+        c.play(990, "sam")
+        app = c.start([sys.executable, "-B", os.path.abspath(__file__), "--%s=%s" % (how, props), "440"], "ada")
+        time.sleep(4)
+        silent = level(c.record("hdmi.monitor", strict=False), 440)
+        control(mode, name + ": the app is silent before", silent < HEARD, "%.3f" % silent)
+        app.send_signal(signal.SIGUSR1)
+        time.sleep(3)
+        raw = c.record("hdmi.monitor", strict=False)
+        heard = [level(raw, t) for t in (880, 990, 440)]
+        result(mode, name, "console %.3f, sam %.3f, the app %.3f%s" % (*heard, " (not asserted)" if stays else ""),
+               min(heard[:2] if stays else heard) > 0.2, None)
 
 
 def watch(r, seconds):
@@ -1127,7 +1173,7 @@ def main():
     args = sys.argv[1:]
     if args and args[0].startswith("--client="):
         client(int(args[0][9:]), int(args[1]))
-    if args and args[0].startswith(("--move=", "--kill=", "--become=", "--later=", "--own=")):
+    if args and args[0].startswith(("--move=", "--kill=", "--become=", "--later=", "--renew=", "--remove=", "--false=", "--own=")):
         asker(*args[0][2:].split("=", 1), int(args[1]))
     parts = {"cases": cases, "rights": rights, "fakes": fakes, "targets": targets, "graph": graph, "profiles": profiles, "restart": restart, "silent": silent, "latency": latency}
     only, repeat, modes = list(parts), 1, []
