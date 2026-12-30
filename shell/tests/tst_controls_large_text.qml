@@ -279,6 +279,61 @@ Item {
             walk(page, findChild(page, "controllerBody"), where)
         }
 
+        // ---- Screenshots (dev.ps1 shots) ---------------------------------------------------------------
+
+        function test_zz_screenshots_data() {
+            return [{ tag: "en-100", lang: "en", scale: 100, w: 1920, h: 1080 }, { tag: "tr-150", lang: "tr", scale: 150, w: 1920, h: 1080 },
+                    { tag: "en-200", lang: "en", scale: 200, w: 1920, h: 1080 }, { tag: "tr-200", lang: "tr", scale: 200, w: 1920, h: 1080 },
+                    { tag: "tr-edge-200", lang: "tr", scale: 200, w: 1920, h: 1080, edge: 0.1 }]
+        }
+        function test_zz_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const shot = name => {
+                wait(700)
+                grabImage(tc.shell).save(shotsDir + "/controls-large-" + name + "-" + data.tag + ".png")
+            }
+            const down = count => {
+                for (let i = 0; i < count; ++i)
+                    keyClick(Qt.Key_Down)
+            }
+            const close = key => {
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => find("page_" + key) === null, 3000, "the page has gone")
+            }
+            start(data)
+            open("controls", { id: ds, item: racer, title: "Turbo Racer" }, "controlsBody")
+            shot("buttons")
+            down(1)
+            shot("buttons-layout")
+            down(10)
+            shot("buttons-low")
+            close("controls")
+            open("controlsRemap", { id: ds }, "remapBody")
+            shot("remap")
+            down(9)
+            shot("remap-low")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !find("remapBody").activeFocus, 2000, "the capture has the keys")
+            shot("remap-capture")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("remapBody").activeFocus, 3000)
+            close("controlsRemap")
+            open("controlsStick", { id: ds, side: "left" }, "stickBody")
+            shot("stick")
+            down(2)
+            shot("stick-anti")
+            down(3)
+            shot("stick-invert")
+            close("controlsStick")
+            open("controller", { id: ds }, "controllerBody")
+            shot("pad")
+            down(3)
+            shot("pad-layout")
+            down(10)
+            shot("pad-low")
+        }
+
         // A step on a row while its profile is still being read is not shown, and nothing is saved.
         function test_a_step_while_the_profile_is_read_is_not_shown() {
             start({ lang: "en", scale: 100, w: 1920, h: 1080 })
