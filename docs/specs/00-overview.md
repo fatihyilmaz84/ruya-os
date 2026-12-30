@@ -2169,3 +2169,19 @@ Amends ADR-028's Rejected list by the owner's answer of 2026-12-23: a player's i
 
 **Consequences.** Play depends on the Store only when something is missing. The Store's ledger counts these bytes.
 **Rejected.** A shared transaction crate: a second root downloader, queue and ledger, and libflatpak in the importer. Refs on the bus: a caller could install any runtime. Fetching in the background after setup: uses the player's connection unasked, does not help offline, and repeats after a factory reset.
+
+### ADR-074 — Games play into one lasting output per profile — *Accepted (architect, 2026-12-30), after the proof of RUY-2535; to be built by RUY-2533. Amends ADR-010; ADR-042 point 2 stays per profile*
+
+**Context.** A game lost its sound for good when the TV's sink was removed and made again under the same name (RUY-2533). Engines differ in how they handle a sink that goes. The profile's sound server also gave every app full rights over the console's sound graph.
+
+**Decision.**
+1. Each `ruya-pulse@<user>` loads one PipeWire loopback: sink `ruya-game-sound`, shown as "RuyaOS", and playback stream `ruya-game-sound.out`, which names no target and follows the console's default output. Neither restores a saved volume or target. The unit counts as started only when its socket listens and the sink is in the graph.
+2. The server marks its app clients with `client.access = "ruya-profile"`. One WirePlumber script, a *required* component, gives such a client (and one marked `flatpak`) no rights by default. It then grants: the core; its own objects; read on modules, factories, links and metadata; read and use, never write, on microphones and on the lasting sink of its own server process, matched by the kernel-given `pipewire.sec.pid`. The same script links the client's playback streams to that sink, whatever target they name.
+3. A permanent null sink `ruya-silence` with the lowest useful priority replaces `ruya-parked` and `auto_null`. It ranks above the lasting sinks and below every real one, so a lasting sink is never the console's default. It is never listed and reads as "no output".
+4. Parking moves `ruya-game-sound.out` to `ruya-silence` while every running app of the profile is frozen or held. App streams are never moved.
+5. The layout (stereo, 5.1 or 7.1) is that of the output in use when the server starts. `ruya-session` ends the server after the profile's last app, so the next game gets the current layout.
+6. Volume, mute and the choice of output stay on the real outputs, in `ruya-devices`.
+
+**Rejected.** One shared sink (mixes profiles); a sink owned by WirePlumber (goes when it restarts); a smart filter (clients still see the real default go); keeping the HDMI node (no output switch, headset or card profile); fixes per game or engine.
+
+**Consequences.** Games see no output come or go and cannot choose one. Bitstream passthrough needs its own decision (RUY-78). Headphone surround (RUY-79) belongs behind the lasting output. The script depends on WirePlumber's Lua API and PipeWire's `client.access`, so the real-PipeWire test runs at every base image update. A microphone that goes and returns is not covered.
