@@ -1,4 +1,4 @@
-# CI line drift lint (RUY-591): scripts/ci-shell-linux.sh reproduces CI's Fedora `shell` job, but its dnf
+# CI line drift lint (RUY-591): scripts/ci-shell-linux.sh reproduces CI's Fedora shell jobs, but its dnf
 # package list and its cmake configure line are copied by hand from .github/workflows/ci.yml. This compares
 # the package set (order-free), the cmake -D flags (order-free) and the generator (-G) of the two files and
 # names every difference. It also holds scripts/ci-services-linux.sh to the `services` job (RUY-2192): every `run:`
