@@ -64,9 +64,10 @@ FocusScope {
             ++j
         return j < list.length ? j : k
     }
-    // A note may stand on top of the view only with its row in the view too, so not under it.
+    // A note may stand on top of the view only with its row in the view too, so not under it. An alert may: it is news
+    // of its own, and two refused rows are read together (RUY-2360).
     function mayLead(list, k) {
-        return ownerIndex(list, k) >= k
+        return ownerIndex(list, k) >= k || isAlert(list[k])
     }
     // What the items lo..hi of the column take, from where `lo` is scrolled to (`topOf`), the notes at their height
     // without what a stop adds.
@@ -118,6 +119,8 @@ FocusScope {
     }
 
     default property alias rows: column.data
+    // Between two rows. Internal (RUY-2482): a step of first setup gives it the step's own gap.
+    property real rowSpacing: Theme.spaceS * u
 
     signal exitRequested()
 
@@ -217,7 +220,7 @@ FocusScope {
     readonly property Item viewport: view
     readonly property real scrollY: flick.contentY
     // Scroll cue (T-185): while rows exist beyond the first / last visible row, that row (the peek
-    // row) is drawn at Theme.peekOpacity. Never the focused row. Set by updatePeek().
+    // row) is drawn at Theme.peekOpacity. Never the focused row or an alert note. Set by updatePeek().
     property Item peekAbove: null
     property Item peekBelow: null
     // The one row that stands out (picked up to be moved, HomePane): every other one is drawn at Theme.peekOpacity, and
@@ -322,22 +325,28 @@ FocusScope {
         setPeek(list, first > 0 ? list[first] : null, cut ?? (last >= 0 && last < list.length - 1 ? list[last] : null))
     }
 
-    // A note is dimmed with its row, never alone and never while its row has the focus: the row of `item`.
+    // A note is dimmed with its row, never alone and never while its row has the focus: the row of `item`. An alert
+    // note is never the cue and never dimmed (04 §5 "Note under a row").
     function rowOf(list, item) {
         return item ? list[ownerIndex(list, list.indexOf(item))] : null
     }
+    function isAlert(item) {
+        return (item as SettingNote)?.alert === true
+    }
 
     function setPeek(list, above, below) {
-        const up = rowOf(list, above)
-        const down = rowOf(list, below)
-        peekAbove = up && !up.activeFocus ? up : null
-        peekBelow = down && !down.activeFocus ? down : null
+        const dims = item => {
+            const r = isAlert(item) ? null : rowOf(list, item)
+            return r && !r.activeFocus ? r : null
+        }
+        peekAbove = dims(above)
+        peekBelow = dims(below)
         for (let i = 0; i < column.children.length; ++i) {
             const c = column.children[i]
             if (!c || c.opacity === undefined)
                 continue
             const row = isNote(c) && list.indexOf(c) >= 0 ? rowOf(list, c) : c
-            const peeks = !c.activeFocus && (row === peekAbove || row === peekBelow)
+            const peeks = !c.activeFocus && !isAlert(c) && (row === peekAbove || row === peekBelow)
             c.opacity = (peeks || (soloRow && c !== soloRow)) ? Theme.peekOpacity : 1
         }
     }
@@ -642,7 +651,7 @@ FocusScope {
                 RowColumn {
                     id: column
                     width: flick.width
-                    spacing: Theme.spaceS * pane.u
+                    spacing: pane.rowSpacing
                     twoLine: pane.twoLineRows
                     held: pane.rowsHeld
                     sliderText: {

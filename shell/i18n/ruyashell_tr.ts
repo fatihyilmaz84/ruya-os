@@ -2046,7 +2046,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+5"/>
         <source>Player %1</source>
-        <translation>Oyuncu %1</translation>
+        <translation>%1. oyuncu</translation>
     </message>
     <message>
         <location line="+9"/>
@@ -2945,6 +2945,61 @@ Bu geri alınamaz.</translation>
         <location line="+18"/>
         <source>%1 %2</source>
         <translation>%1 %2</translation>
+    </message>
+</context>
+<context>
+    <name>EditProfilePage</name>
+    <message>
+        <location filename="../qml/EditProfilePage.qml" line="+24"/>
+        <source>Edit profile</source>
+        <translation>Profili düzenle</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Edit %1</source>
+        <translation>%1 profilini düzenle</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Player %1</source>
+        <translation>%1. oyuncu</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <location line="+183"/>
+        <source>Name</source>
+        <translation>Ad</translation>
+    </message>
+    <message>
+        <location line="-178"/>
+        <location line="+187"/>
+        <source>Player name</source>
+        <translation>Oyuncu adı</translation>
+    </message>
+    <message>
+        <location line="-185"/>
+        <source>Games see this name. Leave it empty to stay “Player 1”.</source>
+        <translation>Oyunlar bu adı görür. Boş bırakırsanız “1. oyuncu” olur.</translation>
+    </message>
+    <message>
+        <location line="+86"/>
+        <source>On this console</source>
+        <translation>Bu konsolda</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>In games, if allowed</source>
+        <translation>Oyunlarda, izin verilirse</translation>
+    </message>
+    <message>
+        <location line="+75"/>
+        <source>Not set</source>
+        <translation>Ayarlanmadı</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>The name stays on this console. Games see the player name.</source>
+        <translation>Ad bu konsolda kalır. Oyunlar oyuncu adını görür.</translation>
     </message>
 </context>
 <context>
@@ -6341,6 +6396,49 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
+    <name>LookRow</name>
+    <message>
+        <location filename="../qml/LookRow.qml" line="+15"/>
+        <source>Avatar and colour</source>
+        <translation>Avatar ve renk</translation>
+    </message>
+</context>
+<context>
+    <name>LookSheet</name>
+    <message>
+        <location filename="../qml/LookSheet.qml" line="+32"/>
+        <source>Choose</source>
+        <translation>Seç</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Close</source>
+        <translation>Kapat</translation>
+    </message>
+    <message>
+        <location line="+164"/>
+        <source>%1, chosen</source>
+        <comment>Read aloud: an avatar or a colour</comment>
+        <translation>%1, seçili</translation>
+    </message>
+    <message>
+        <location line="+75"/>
+        <source>Avatar and colour</source>
+        <translation>Avatar ve renk</translation>
+    </message>
+    <message>
+        <location line="+104"/>
+        <source>Colour</source>
+        <translation>Renk</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Colour: %1</source>
+        <comment>Read aloud</comment>
+        <translation>Renk: %1</translation>
+    </message>
+</context>
+<context>
     <name>ManageConfirm</name>
     <message>
         <location filename="../qml/ManageConfirm.qml" line="+278"/>
@@ -6504,17 +6602,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManagedProfilePage</name>
     <message>
-        <location filename="../qml/ManagedProfilePage.qml" line="+87"/>
-        <source>Profile renamed.</source>
-        <translation>Profil yeniden adlandırıldı.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Profile renamed</source>
-        <translation>Profil yeniden adlandırıldı</translation>
-    </message>
-    <message>
-        <location line="+22"/>
+        <location filename="../qml/ManagedProfilePage.qml" line="+75"/>
         <source>PIN set</source>
         <translation>PIN ayarlı</translation>
     </message>
@@ -6525,11 +6613,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+8"/>
-        <source>Rename %1</source>
-        <translation>%1 profilini yeniden adlandır</translation>
+        <source>Edit profile</source>
+        <translation>Profili düzenle</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+12"/>
         <source>Delete %1</source>
         <translation>%1 profilini sil</translation>
     </message>
@@ -6588,17 +6676,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>MyProfilePane</name>
     <message>
-        <location filename="../qml/MyProfilePane.qml" line="+64"/>
-        <source>Profile renamed.</source>
-        <translation>Profil yeniden adlandırıldı.</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Profile renamed</source>
-        <translation>Profil yeniden adlandırıldı</translation>
-    </message>
-    <message>
-        <location line="+15"/>
+        <location filename="../qml/MyProfilePane.qml" line="+50"/>
         <source>PIN removed.</source>
         <translation>PIN kaldırıldı.</translation>
     </message>
@@ -6613,12 +6691,12 @@ Bu geri alınamaz.</translation>
         <translation>PIN</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>Rename %1</source>
-        <translation>%1 profilini yeniden adlandır</translation>
+        <location line="+7"/>
+        <source>Edit profile</source>
+        <translation>Profili düzenle</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+13"/>
         <source>Change my PIN</source>
         <translation>PIN&apos;imi değiştir</translation>
     </message>
@@ -7422,7 +7500,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Page</name>
     <message>
-        <location filename="../qml/Page.qml" line="+59"/>
+        <location filename="../qml/Page.qml" line="+63"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -8719,7 +8797,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileAddFlow</name>
     <message>
-        <location filename="../qml/ProfileAddFlow.qml" line="+47"/>
+        <location filename="../qml/ProfileAddFlow.qml" line="+49"/>
         <source>Choose a PIN for %1</source>
         <translation>%1 için bir PIN seçin</translation>
     </message>
@@ -8732,7 +8810,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileAddSheet</name>
     <message>
-        <location filename="../qml/ProfileAddSheet.qml" line="+21"/>
+        <location filename="../qml/ProfileAddSheet.qml" line="+26"/>
         <source>Add profile</source>
         <translation>Profil ekle</translation>
     </message>
@@ -8752,7 +8830,7 @@ Bu geri alınamaz.</translation>
         <translation>Önce bir ad girin.</translation>
     </message>
     <message>
-        <location line="+58"/>
+        <location line="+71"/>
         <location line="+2"/>
         <source>Name</source>
         <translation>Ad</translation>
@@ -8763,7 +8841,7 @@ Bu geri alınamaz.</translation>
         <translation>Ayarlanmadı</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+16"/>
         <source>Protect with a PIN</source>
         <translation>PIN ile koru</translation>
     </message>
@@ -8771,7 +8849,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfileCard</name>
     <message>
-        <location filename="../qml/ProfileCard.qml" line="+16"/>
+        <location filename="../qml/ProfileCard.qml" line="+20"/>
         <source>Guest</source>
         <translation>Misafir</translation>
     </message>
@@ -8781,7 +8859,7 @@ Bu geri alınamaz.</translation>
         <translation>%1, PIN korumalı</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+56"/>
         <source>Player %1</source>
         <translation>Oyuncu %1</translation>
     </message>
@@ -8792,14 +8870,70 @@ Bu geri alınamaz.</translation>
     </message>
 </context>
 <context>
-    <name>ProfileManageFlow</name>
+    <name>ProfileColors</name>
     <message>
-        <location filename="../qml/ProfileManageFlow.qml" line="+39"/>
-        <source>Profile name</source>
-        <translation>Profil adı</translation>
+        <location filename="../src/profiles/ProfileColors.h" line="+21"/>
+        <source>Red</source>
+        <translation>Kırmızı</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+1"/>
+        <source>Orange</source>
+        <translation>Turuncu</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Gold</source>
+        <translation>Altın</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Green</source>
+        <translation>Yeşil</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Teal</source>
+        <translation>Turkuaz</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Sky blue</source>
+        <translation>Gök mavisi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Blue</source>
+        <translation>Mavi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Violet</source>
+        <translation>Mor</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Pink</source>
+        <translation>Pembe</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Brown</source>
+        <translation>Kahverengi</translation>
+    </message>
+</context>
+<context>
+    <name>ProfileLooks</name>
+    <message>
+        <location filename="../qml/ProfileLooks.qml" line="+8"/>
+        <source>Your letter</source>
+        <translation>Harfiniz</translation>
+    </message>
+</context>
+<context>
+    <name>ProfileManageFlow</name>
+    <message>
+        <location filename="../qml/ProfileManageFlow.qml" line="+36"/>
         <source>Delete %1?</source>
         <translation>%1 silinsin mi?</translation>
     </message>
@@ -8822,7 +8956,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ProfilePaneBase</name>
     <message>
-        <location filename="../qml/ProfilePaneBase.qml" line="+40"/>
+        <location filename="../qml/ProfilePaneBase.qml" line="+39"/>
         <source>Admin</source>
         <translation>Yönetici</translation>
     </message>
@@ -8916,6 +9050,11 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+6"/>
+        <source>Could not save the change. Try again.</source>
+        <translation>Değişiklik kaydedilemedi. Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Details: %1</source>
         <translation>Ayrıntılar: %1</translation>
     </message>
@@ -8923,7 +9062,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Profiles</name>
     <message>
-        <location filename="../src/profiles/Profiles.cpp" line="+228"/>
+        <location filename="../src/profiles/Profiles.cpp" line="+231"/>
         <source>Guest</source>
         <translation>Misafir</translation>
     </message>
@@ -9547,7 +9686,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+345"/>
+        <location line="+346"/>
         <source>Coming soon</source>
         <translation>Yakında</translation>
     </message>
@@ -9555,7 +9694,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Setup</name>
     <message>
-        <location filename="../qml/Setup.qml" line="+77"/>
+        <location filename="../qml/Setup.qml" line="+83"/>
         <source>Select</source>
         <translation>Seç</translation>
     </message>
@@ -9571,7 +9710,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+111"/>
+        <location line="+124"/>
         <source>Enter a name first.</source>
         <translation>Önce bir ad girin.</translation>
     </message>
@@ -9581,13 +9720,13 @@ Bu geri alınamaz.</translation>
         <translation>Bir PIN seçin</translation>
     </message>
     <message>
-        <location line="+104"/>
+        <location line="+106"/>
         <source>Step %1 of %2</source>
         <translation>Adım %1 / %2</translation>
     </message>
     <message>
-        <location line="-66"/>
-        <location line="+115"/>
+        <location line="-68"/>
+        <location line="+124"/>
         <source>Welcome to RuyaOS</source>
         <translation>RuyaOS&apos;a hoş geldiniz</translation>
     </message>
@@ -9615,31 +9754,31 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+17"/>
         <location line="+64"/>
-        <location line="+94"/>
+        <location line="+163"/>
         <source>Press A to continue</source>
         <translation>Devam etmek için A&apos;ya basın</translation>
     </message>
     <message>
-        <location line="-327"/>
-        <location line="+220"/>
+        <location line="-405"/>
+        <location line="+229"/>
         <source>Network</source>
         <translation>Ağ</translation>
     </message>
     <message>
-        <location line="-381"/>
+        <location line="-405"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
     <message>
         <location line="+0"/>
         <location line="+1"/>
-        <location line="+7"/>
+        <location line="+9"/>
         <source>Skip</source>
         <translation>Atla</translation>
     </message>
     <message>
-        <location line="+151"/>
-        <location line="+86"/>
+        <location line="+164"/>
+        <location line="+95"/>
         <source>Connect a controller</source>
         <translation>Bir kontrolcü bağlayın</translation>
     </message>
@@ -9669,17 +9808,12 @@ Bu geri alınamaz.</translation>
         <translation>Ağ kurulumu daha sonra gelecek. Kablolu bağlantı herhangi bir kurulum olmadan çalışır.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+50"/>
         <source>Create your profile</source>
         <translation>Profilinizi oluşturun</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <source>You will be the admin of this console. Choose a name and a PIN of 4 to 6 digits.</source>
-        <translation>Bu konsolun yöneticisi siz olacaksınız. Bir ad ve 4 ila 6 haneli bir PIN seçin.</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+29"/>
         <source>Name</source>
         <translation>Ad</translation>
     </message>
@@ -9689,12 +9823,12 @@ Bu geri alınamaz.</translation>
         <translation>Ayarlanmadı</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+3"/>
         <source>Your name</source>
         <translation>Adınız</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+23"/>
         <source>Choose a PIN and finish</source>
         <translation>PIN seçin ve bitirin</translation>
     </message>
@@ -9704,18 +9838,23 @@ Bu geri alınamaz.</translation>
         <translation>Oluşturuluyor…</translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+68"/>
         <source>Could not set the time zone. You can change it later in Settings &gt; System.</source>
         <translation>Saat dilimi ayarlanamadı. Daha sonra Ayarlar &gt; Sistem&apos;den değiştirebilirsiniz.</translation>
     </message>
     <message>
-        <location line="-336"/>
-        <location line="+314"/>
+        <location line="-414"/>
+        <location line="+392"/>
         <source>You&apos;re all set</source>
         <translation>Her şey hazır</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="-92"/>
+        <source>You will be the admin of this console.</source>
+        <translation>Bu konsolun yöneticisi siz olacaksınız.</translation>
+    </message>
+    <message>
+        <location line="+102"/>
         <source>Welcome, %1.</source>
         <translation>Hoş geldiniz, %1.</translation>
     </message>
@@ -9754,7 +9893,7 @@ Bu geri alınamaz.</translation>
         <translation>Ekran yanıt vermedi, bu yüzden önceki çözünürlük geri geldi</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+74"/>
         <source>Wallpaper could not be loaded</source>
         <translation>Duvar kağıdı yüklenemedi</translation>
     </message>
@@ -9775,15 +9914,15 @@ Bu geri alınamaz.</translation>
         <translation>Oyna</translation>
     </message>
     <message>
-        <location line="-1231"/>
-        <location line="+969"/>
+        <location line="-1232"/>
+        <location line="+970"/>
         <location line="+267"/>
-        <location line="+1385"/>
+        <location line="+1386"/>
         <source>Resume</source>
         <translation>Devam et</translation>
     </message>
     <message>
-        <location line="-3198"/>
+        <location line="-3200"/>
         <source>go to sleep</source>
         <translation>uykuya geçme</translation>
     </message>
@@ -9814,7 +9953,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1241"/>
+        <location line="+1242"/>
         <source>App options</source>
         <translation>Uygulama seçenekleri</translation>
     </message>
@@ -9847,20 +9986,20 @@ Bu geri alınamaz.</translation>
         <translation>Aç</translation>
     </message>
     <message>
-        <location line="-1229"/>
-        <location line="+976"/>
+        <location line="-1230"/>
+        <location line="+977"/>
         <location line="+256"/>
         <source>Details</source>
         <translation>Ayrıntılar</translation>
     </message>
     <message>
-        <location line="-1794"/>
+        <location line="-1795"/>
         <source>Could not switch the audio output</source>
         <translation>Ses çıkışı değiştirilemedi</translation>
     </message>
     <message>
         <location line="+561"/>
-        <location line="+1237"/>
+        <location line="+1238"/>
         <source>Close app</source>
         <translation>Uygulamayı kapat</translation>
     </message>
@@ -9932,7 +10071,7 @@ Bu geri alınamaz.</translation>
         <translation>Son güncelleme geri alındı</translation>
     </message>
     <message>
-        <location line="+417"/>
+        <location line="+418"/>
         <source>No sound output</source>
         <translation>Ses çıkışı yok</translation>
     </message>
@@ -9979,7 +10118,7 @@ Bu geri alınamaz.</translation>
         <translation>İptal</translation>
     </message>
     <message>
-        <location line="-3073"/>
+        <location line="-3075"/>
         <source>Restarting in 2 minutes</source>
         <translation>2 dakikada yeniden başlıyor</translation>
     </message>
@@ -10001,13 +10140,13 @@ Bu geri alınamaz.</translation>
         <translation>Çalışan uygulama</translation>
     </message>
     <message>
-        <location line="+1170"/>
+        <location line="+1171"/>
         <source>Same game as the %1 version?</source>
         <comment>Options: link two installations; %1 the other one&apos;s source (.play, Flatpak, Steam)</comment>
         <translation>%1 sürümüyle aynı oyun mu?</translation>
     </message>
     <message>
-        <location line="+1327"/>
+        <location line="+1328"/>
         <location line="+12"/>
         <source>Sections</source>
         <translation>Bölümler</translation>
@@ -11718,7 +11857,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>WhosPlaying</name>
     <message>
-        <location filename="../qml/WhosPlaying.qml" line="+175"/>
+        <location filename="../qml/WhosPlaying.qml" line="+178"/>
         <location line="+349"/>
         <source>Guest</source>
         <translation>Misafir</translation>
@@ -11731,12 +11870,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+969"/>
+        <location line="+1058"/>
         <source>Not now</source>
         <translation>Şimdi değil</translation>
     </message>
     <message>
-        <location line="-968"/>
+        <location line="-1057"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -11806,32 +11945,32 @@ Bu geri alınamaz.</translation>
         <translation>Duraklatıldı · %1</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+80"/>
         <source>%1 wants to play</source>
         <translation>%1 oynamak istiyor</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+27"/>
         <source>Who&apos;s playing?</source>
         <translation>Kim oynuyor?</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+32"/>
         <source>Profiles</source>
         <translation>Profiller</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+48"/>
         <source>Waiting for the profiles service…</source>
         <translation>Profil hizmeti bekleniyor…</translation>
     </message>
     <message>
-        <location line="-88"/>
+        <location line="-108"/>
         <source>Turn on a controller to play</source>
         <translation>Oynamak için bir kontrolcü aç</translation>
     </message>
     <message>
-        <location line="+160"/>
+        <location line="+225"/>
         <source>Join in or switch to %1?</source>
         <translation>Katıl mı, %1 profiline geç mi?</translation>
     </message>
@@ -11841,7 +11980,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 bu kontrolcüye geçsin mi?</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+20"/>
         <source>%2 stops playing as %1.</source>
         <translation>%2 artık %1 olarak oynamaz.</translation>
     </message>
@@ -11851,7 +11990,7 @@ Bu geri alınamaz.</translation>
         <translation>Katıl: %1, %2 ile birlikte oynar. Geç: %1 1. oyuncu olur; %2 profilinin oyunları duraklatılıp saklanır.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
         <source>Join</source>
         <translation>Katıl</translation>
     </message>

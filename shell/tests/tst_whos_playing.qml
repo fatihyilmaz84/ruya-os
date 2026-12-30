@@ -692,26 +692,55 @@ Item {
         }
 
         // A settings pane's answer after a PIN pad comes under it: the prompt keeps the focus, then the pane has it on the row.
-        function test_a_settings_answer_under_it_data() {
-            return [{ tag: "a rename fails", pane: "paneMyProfile", from: "rowWho", row: "rowRenameMe",
-                      answer: p => p.restoreFocus() },
-                    { tag: "a rename is done", pane: "paneMyProfile", from: "rowWho", row: "rowRenameMe",
-                      answer: p => { p.renamedTo = p.me.name; p.runPendingFocus() } }]
-        }
-        function test_a_settings_answer_under_it(data) {
+        function test_a_settings_answer_under_it() {
             signIn()
             tc.shell.openPage("settings", { category: "myprofile" })
-            tryVerify(() => find(data.pane) !== null && find(data.row) !== null, 3000)
-            const pane = find(data.pane)
-            find(data.row).forceActiveFocus()
+            tryVerify(() => find("paneMyProfile") !== null && find("rowChangePin") !== null, 3000)
+            const pane = find("paneMyProfile")
+            find("rowChangePin").forceActiveFocus()
             pane.returnTo = focusItem()
-            find(data.from).forceActiveFocus()
+            find("rowWho").forceActiveFocus()
             askWith(host.pro)
-            data.answer(pane)
+            pane.restoreFocus()
             wait(50)
-            verifyKept(data.tag)
+            verifyKept("the answer came")
             notNow()
             tryVerify(() => pane.activeFocus && focusItem().visible && focusItem().enabled, 2000, "a row of the pane, not " + focusItem())
+            compare(tc.shell.focusRepairs, 0)
+        }
+
+        // A name that is refused, and an edit page that has to close, under it: neither takes the focus.
+        function test_edit_profile_under_it_data() {
+            return [{ tag: "a refusal", refused: true }, { tag: "the person is deleted", refused: false }]
+        }
+        function test_edit_profile_under_it(data) {
+            signIn()
+            tc.shell.openPage("settings", { category: "profiles" })
+            tryVerify(() => find("categoryList") !== null && find("categoryList").activeFocus, 3000)
+            tc.shell.openPage("managedProfile", { id: "p2" })
+            tryVerify(() => find("rowManagedEdit") !== null && find("rowManagedEdit").activeFocus, 3000)
+            tc.shell.openPage("editProfile", { id: "p2" })
+            tryVerify(() => find("rowEditLook") !== null && find("rowEditLook").activeFocus, 3000)
+            const page = find("page_editProfile")
+            Profiles.mockHoldTries(true)
+            page.change("name", { name: "Sam" })
+            const change = page.changes.request
+            verify(change > 0)
+            Profiles.mockHoldTries(false)
+            askWith(host.pro)
+            if (data.refused) {
+                Profiles.mockAnswerTry(change)
+                tryVerify(() => find("editProfileRefused_name").visible, 2000)
+            } else {
+                Profiles.deleteProfile("p1", "1234", "p2")
+                tryCompare(tc.shell, "currentPage", "settings")
+            }
+            verifyKept(data.tag)
+            notNow()
+            if (data.refused)
+                tryVerify(() => find("rowEditLook").activeFocus, 2000, "the row it was on, not " + focusItem())
+            else
+                tryVerify(() => inside(focusItem(), "page_settings"), 2000, "Settings, not " + focusItem())
             compare(tc.shell.focusRepairs, 0)
         }
 

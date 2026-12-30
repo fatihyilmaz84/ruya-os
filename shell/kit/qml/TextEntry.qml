@@ -5,7 +5,7 @@ import RuyaKit
 // Modal on-screen keyboard, fully controller-driven. Use it for every text input; never a
 // raw TextInput without it.
 //
-//   entry.open("Profile name", "", { maxLength: 24, mask: false, layout: "text", allowEmpty: false })
+//   entry.open("Name", "", { maxLength: 24, mask: false, layout: "text", allowEmpty: false, note: "" })
 //   onAccepted: text => ...      onCancelled: ...
 //
 // Controller (keys from ruya-inputd): D-pad moves over the keys (wraps within a row, moves
@@ -37,6 +37,8 @@ FocusScope {
     property int maxLength: 0             // 0 = unlimited
     // Done works on an empty field (a search whose empty answer is "everything": RUY-1634); a name or a value is never empty.
     property bool allowEmpty: false
+    // One sentence under the field: what the text is for, or what an empty field means (04 §5.19). "" for none.
+    property string note
     property bool shown: false
     // The keyboard's own scrim; off where the host already draws one (a FormSheet).
     property bool scrimShown: true
@@ -71,19 +73,21 @@ FocusScope {
         : [{ action: "accept", text: qsTr("Type") },
            { action: "back", text: backDeletes ? qsTr("Delete") : qsTr("Cancel") },
            { action: "done", text: qsTr("Done") }]
-    Accessible.description: backDeletes ? qsTr("Press Back to delete, Back on an empty field to cancel")
-                                        : qsTr("Press Back to cancel")
+    Accessible.description: (note !== "" ? note + " " : "")
+                            + (backDeletes ? qsTr("Press Back to delete, Back on an empty field to cancel")
+                                           : qsTr("Press Back to cancel"))
 
     // Internal: geometry, in design px (times du), and the fit (`naturalHeight`, `fit`, `du`).
     readonly property real keyUnit: 98
     readonly property real keyGap: 10
     readonly property real keyHeight: 84
     readonly property int keyRows: 5
+    readonly property real noteHeight: 30           // token-ok: the note's line, component-local, 04 §5.19
     readonly property real keysWidth: 10 * (keyUnit + keyGap) - keyGap
 
     // The keyboard's height at `u`, from the same numbers it is drawn with; `du` is `u` times what makes it fit.
     readonly property real naturalHeight: (title !== "" ? titleProbe.implicitHeight + Theme.spaceM * u : 0)
-        + (Theme.rowHeight + Theme.spaceM + keyRows * keyHeight + (keyRows - 1) * keyGap) * u
+        + (Theme.rowHeight + Theme.spaceM + (note !== "" ? noteHeight + Theme.spaceM : 0) + keyRows * keyHeight + (keyRows - 1) * keyGap) * u
     readonly property real fit: Math.min(Theme.bandFit(height, u, naturalHeight),
                                          u > 0 && width > 0 ? Math.max(0, (width - 96 * u) / (keysWidth * u)) : 1) // token-ok: 04 §5.15
     readonly property real du: u * fit
@@ -100,6 +104,7 @@ FocusScope {
         entry.titleTail = o.titleTail ?? ""
         entry.maxLength = o.maxLength ?? 0
         entry.allowEmpty = o.allowEmpty ?? false
+        entry.note = o.note ?? ""
         entry.mask = o.mask ?? false
         entry.layout = ["text", "email", "url"].includes(o.layout) ? o.layout : "text"
         entry.text = maxLength > 0 ? (initialText ?? "").slice(0, maxLength) : (initialText ?? "")
@@ -403,6 +408,22 @@ FocusScope {
                     }
                 }
             }
+        }
+
+        Text {
+            objectName: "entryNote"
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: entry.note !== ""
+            width: field.width
+            height: entry.noteHeight * entry.du
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: entry.note
+            color: Theme.text
+            font.pixelSize: Theme.typeCaption * entry.du
+            Accessible.ignored: true        // in the keyboard's own description
         }
 
         Column {

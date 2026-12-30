@@ -29,6 +29,10 @@ FocusScope {
     property real topBarFoot: 0
     readonly property real headRoom: Math.max(0, contentArea.y - topBarFoot)
     property real headOpacity: 1
+    // What stands before the title, `spaceM` from it and centred on its line (the person of Edit profile, 04 §5.19); null
+    // for none.
+    property Component titleLead: null
+    readonly property real leadRoom: titleLeadSlot.item ? titleLeadSlot.width + Theme.spaceM * u : 0
     // The full name of the focused cover card, for the line over the hint bar (04 §5.13): CoverGrid's `focusedName`.
     property string focusedName: ""
     property string focusedLead: ""         // what stands before it, and the end of that which is never cut (FocusedName)
@@ -159,7 +163,7 @@ FocusScope {
     // Measured here, not by `elide` on the Text: an eliding Text lays out on its first polish, so for a moment it has
     // no height and the content area (and the Store's rows on screen) start higher than they stay (T-377).
     // The width the drawn title is cut for, with room to spare: what FontMetrics measures is not always what is drawn.
-    readonly property real titleRoom: Math.max(0, page.width - 2 * page.marginX - Theme.spaceXs * page.u)
+    readonly property real titleRoom: Math.max(0, page.width - 2 * page.marginX - page.leadRoom - Theme.spaceXs * page.u)
     TextMetrics {
         id: wordsWidth
         font: heading.font
@@ -183,13 +187,22 @@ FocusScope {
     PageTitle {
         id: heading
         objectName: "pageTitle"
-        marginX: page.marginX
+        marginX: page.marginX + page.leadRoom
         marginY: page.marginY
         u: page.u
         visible: !page.ownScreen
         text: page.width > 0 ? titleFit.elidedText : page.title
         Accessible.role: Accessible.Heading
         Accessible.name: page.title            // whole, also where the words drawn are cut
+        opacity: page.headOpacity
+    }
+
+    Loader {
+        id: titleLeadSlot
+        x: page.marginX
+        anchors.verticalCenter: heading.verticalCenter
+        active: page.titleLead !== null && !page.ownScreen
+        sourceComponent: page.titleLead
         opacity: page.headOpacity
     }
 

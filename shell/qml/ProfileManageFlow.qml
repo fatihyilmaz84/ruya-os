@@ -1,48 +1,33 @@
 import QtQuick
 import RuyaShell
 
-// Steps behind "Rename" and "Delete" in Settings -> Profiles:
+// Steps behind "Delete" in Settings -> Manage profiles -> a person:
 //
-//   rename: name (TextEntry) -> working (no PIN: the signed-in profile changes it, RUY-74)
-//   delete: confirm (Cancel first) -> pin (the admin's) -> working
+//   confirm (Cancel first) -> pin (the admin's) -> working
 //
 // Back or Cancel at any step aborts (aborted()). The outcome arrives as
-// finished(kind, id, status, attemptsLeft, retryAfterSecs), kind "rename" or "delete".
+// finished(id, status, attemptsLeft, retryAfterSecs).
 QtObject {
     id: flow
 
     required property PinPad pad
-    required property TextEntry entry
     required property PowerConfirm confirm
 
-    property string step: "idle"        // idle | name | confirm | pin | working
+    property string step: "idle"        // idle | confirm | pin | working
     readonly property bool active: step !== "idle"
 
-    property string kind                // "rename" | "delete"
     property string actorId
     property bool actorHasPin: false
     property string targetId
     property string targetName
-    property string newName
-    property int request: 0             // the call that is awaited (Profiles.updateProfile's or deleteProfile's id)
+    property int request: 0             // the call that is awaited (Profiles.deleteProfile's id)
 
-    signal finished(string kind, string id, string status, int attemptsLeft, int retryAfterSecs)
+    signal finished(string id, string status, int attemptsLeft, int retryAfterSecs)
     signal aborted()
-
-    function startRename(id, currentName) {
-        if (active)
-            return
-        kind = "rename"
-        targetId = id
-        targetName = currentName
-        step = "name"
-        entry.open(qsTr("Profile name"), currentName, { maxLength: 32, layout: "text" })
-    }
 
     function startDelete(actor, hasPin, id, name) {
         if (active)
             return
-        kind = "delete"
         actorId = actor
         actorHasPin = hasPin
         targetId = id
@@ -72,26 +57,10 @@ QtObject {
         step = "idle"
         aborted()
     }
-    // Ends it from outside; the owner closes the keyboard, the question and the pad. An answer still to come is nobody's.
+    // Ends it from outside; the owner closes the question and the pad. An answer still to come is nobody's.
     function abandon() {
         if (active)
             abort()
-    }
-
-    property Connections entryEvents: Connections {
-        target: flow.entry
-
-        function onAccepted(text) {
-            if (flow.step !== "name")
-                return
-            flow.newName = text.trim()
-            flow.step = "working"
-            flow.request = Profiles.updateProfile(flow.targetId, { name: flow.newName })
-        }
-        function onCancelled() {
-            if (flow.step === "name")
-                flow.abort()
-        }
     }
 
     property Connections confirmEvents: Connections {
@@ -127,20 +96,11 @@ QtObject {
     property Connections serviceEvents: Connections {
         target: Profiles
 
-        function onUpdateFinished(id, status, requestId) {
-            if (requestId === flow.request)
-                flow.done("rename", id, status, 0, 0)
-        }
         function onDeleteFinished(id, status, attemptsLeft, retryAfterSecs, requestId) {
-            if (requestId === flow.request)
-                flow.done("delete", id, status, attemptsLeft, retryAfterSecs)
+            if (requestId !== flow.request || flow.step !== "working" || id !== flow.targetId)
+                return
+            flow.step = "idle"
+            flow.finished(id, status, attemptsLeft, retryAfterSecs)
         }
-    }
-
-    function done(which, id, status, attemptsLeft, retryAfterSecs) {
-        if (step !== "working" || which !== kind || id !== targetId)
-            return
-        step = "idle"
-        finished(which, id, status, attemptsLeft, retryAfterSecs)
     }
 }

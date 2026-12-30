@@ -46,7 +46,7 @@ Item {
         anchors.fill: avatar
         radius: avatar.radius
         u: card.u
-        ringWidth: 6 // token-ok: the focus ring of the profile card, 04 §5
+        ringWidth: Theme.personRingWidth
         shown: card.focused
         edge: !avatar.guest && avatar.picture.toString() !== ""
     }

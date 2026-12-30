@@ -26,7 +26,6 @@ Item {
         id: manageFlowComponent
         ProfileManageFlow {
             pad: PinPad {}
-            entry: TextEntry {}
             confirm: PowerConfirm {}
         }
     }
@@ -101,7 +100,7 @@ Item {
             return [{ tag: "set a PIN", component: changeFlowComponent, spy: pinSpy, first: "4321", second: "abc",
                       set: { profileId: "p2" }, awaited: "setting", status: "invalid", at: 0 },
                     { tag: "delete", component: manageFlowComponent, spy: deleteSpy, first: "0000", second: "1234",
-                      set: { kind: "delete", actorId: "p1", targetId: "p2" }, awaited: "working", status: "ok", at: 2 }]
+                      set: { actorId: "p1", targetId: "p2" }, awaited: "working", status: "ok", at: 1 }]
         }
         function test_a_late_answer_is_not_the_newer_calls(data) {
             Profiles.switchTo("p1", "1234")
@@ -294,7 +293,7 @@ Item {
             compare(find("rowNewName").kind, "page")
             compare(find("profileRow_p1").kind, "item", "your own row opens nothing")
             compare(find("profileRow_p2").kind, "page", "another profile's row opens its page")
-            verify(find("rowRename") === null && find("rowDelete") === null, "Rename and Delete are not on the list")
+            verify(find("rowManagedEdit") === null && find("rowDelete") === null, "Edit profile and Delete are not on the list")
         }
 
         function nameRowValue() { return findChild(find("rowNewName"), "value").text }
@@ -504,7 +503,7 @@ Item {
             tryVerify(() => find("profileNameEntry").shown)
             typeName("Kid")
             tryVerify(() => !find("profileNameEntry").shown)
-            verify(find("rowNewPin").activeFocus, "the focus goes on to the next row")
+            verify(find("rowNewLook").activeFocus, "the focus goes on to the next row")
             compare(nameRowValue(), "Kid")
 
             createProfile()                               // Standard, no PIN: only the admin PIN is asked
@@ -535,7 +534,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => find("profileNameEntry").shown)
             typeName("Mia")
-            verify(find("rowNewPin").activeFocus)
+            goToRow("rowNewPin")
             keyClick(Qt.Key_Return)                       // protect with a PIN
             verify(find("rowNewPin").checked)
             createProfile()
@@ -631,7 +630,8 @@ Item {
             openMyProfilePane()
             verify(find("category_profiles") === null, "Manage profiles is not listed for a standard profile")
             compare(find("rowWho").kind, "info")
-            compare(find("rowRenameMe").kind, "action")
+            compare(find("rowEditMe").kind, "page")
+            compare(findChild(find("rowEditMe"), "label").text, "Edit profile")
             compare(find("rowActivity").kind, "page")
             compare(findChild(find("rowWho"), "label").text, "Ada")
             compare(findChild(find("rowWho"), "value").text, "Standard")
@@ -796,22 +796,17 @@ Item {
             compare(find("paneMyProfile").pinFlow.oldPin, "1234")
         }
 
-        // The rename keyboard, the question and the pad of a deletion end the same way.
-        function test_rename_and_delete_end_with_the_person_data() {
-            return [{ tag: "rename", step: "name" }, { tag: "the question", step: "confirm" }, { tag: "the PIN", step: "pin" }]
+        // The question and the pad of a deletion end the same way.
+        function test_delete_ends_with_the_person_data() {
+            return [{ tag: "the question", step: "confirm" }, { tag: "the PIN", step: "pin" }]
         }
-        function test_rename_and_delete_end_with_the_person(data) {
+        function test_delete_ends_with_the_person(data) {
             startShell()
             Profiles.mockSetRole("p3", "admin")
             tryVerify(() => Profiles.profiles[2].role === "admin")
             signIn("p1", "1234")
             openProfilesPane()
-            if (data.step === "name") {
-                openProfilePage("p2")
-                keyClick(Qt.Key_Return)
-            } else {
-                openConfirmFor("p2", true)
-            }
+            openConfirmFor("p2", true)
             const flow = find("managedProfileBody").manageFlow
             if (data.step === "pin") {
                 keyClick(Qt.Key_Right)
@@ -821,7 +816,7 @@ Item {
             compare(flow.step, data.step)
             Profiles.switchTo("p3", "")             // an admin too: the page stays open
             tryVerify(() => !flow.active, 2000)
-            for (const name of ["managedProfilePinPad", "managedProfileDeleteConfirm", "managedProfileRenameEntry"])
+            for (const name of ["managedProfilePinPad", "managedProfileDeleteConfirm"])
                 verify(!find(name).shown, name)
             wait(20)
             compare(deleteSpy.count, 0)
@@ -864,19 +859,19 @@ Item {
             tryVerify(() => find("rowChangePin").activeFocus, 2000, "focus is not lost when the focused row disappears")
         }
 
-        // ---- rename and delete ----
+        // ---- a profile's page and delete ----
 
         function selectRow(id) {
             goToRow("profileRow_" + id)
             keyClick(Qt.Key_Return)
         }
 
-        // A on another profile's row: its page opens with Rename focused (RUY-715). Its modals have
+        // A on another profile's row: its page opens with Edit profile focused (RUY-715). Its modals have
         // their own names ("managedProfile...").
         function openProfilePage(id) {
             selectRow(id)
             tryCompare(tc.shell, "currentPage", "managedProfile")
-            tryVerify(() => find("rowRename").activeFocus, 2000, "Rename is focused first")
+            tryVerify(() => find("rowManagedEdit").activeFocus, 2000, "Edit profile is focused first")
             tc.padName = "managedProfilePinPad"
         }
 
@@ -902,9 +897,9 @@ Item {
 
         function focusName() { return Window.activeFocusItem ? Window.activeFocusItem.objectName : "none" }
 
-        // RUY-715: A on another profile opens its page: the profile as a fact, then Rename and Delete,
+        // RUY-715: A on another profile opens its page: the profile as a fact, then Edit profile and Delete,
         // focused in that order; Back returns to the profile's row.
-        function test_profile_page_opens_with_rename_then_delete() {
+        function test_profile_page_opens_with_edit_then_delete() {
             startShell()
             signIn("p1", "1234")
             openProfilesPane()
@@ -913,18 +908,18 @@ Item {
             compare(findChild(find("rowManagedWho"), "value").text, "No PIN")
             verify(!find("page_managedProfile").isLastAdmin)
             compare(find("page_managedProfile").title, "Ada")
-            compare(find("rowRename").kind, "action")
+            compare(find("rowManagedEdit").kind, "page")
             compare(find("rowDelete").kind, "action")
-            compare(findChild(find("rowRename"), "label").text, "Rename Ada")
+            compare(findChild(find("rowManagedEdit"), "label").text, "Edit profile")
             compare(findChild(find("rowDelete"), "label").text, "Delete Ada")
-            verify(find("rowRename").activeFocus)
+            verify(find("rowManagedEdit").activeFocus)
             keyClick(Qt.Key_Down)
-            tryVerify(() => find("rowDelete").activeFocus, 2000, "Delete follows Rename")
+            tryVerify(() => find("rowDelete").activeFocus, 2000, "Delete follows Edit profile")
             keyClick(Qt.Key_Up)
-            tryVerify(() => find("rowRename").activeFocus)
+            tryVerify(() => find("rowManagedEdit").activeFocus)
             backToRow("p2")
             verify(find("paneProfiles").activeFocus, "the list has the focus again")
-            tryVerify(() => find("rowRename") === null, 3000, "the page is gone")
+            tryVerify(() => find("rowManagedEdit") === null, 3000, "the page is gone")
         }
 
         // RUY-722: a PIN shows in the fact row's value; a second admin can be deleted.
@@ -953,26 +948,26 @@ Item {
             tryVerify(() => find("profileRow_p2").activeFocus, 2000)
             keyClick(Qt.Key_Down)
             tryVerify(() => find("profileRow_p3").activeFocus)
-            tryVerify(() => find("rowRename") === null, 3000, "the first page is gone")
+            tryVerify(() => find("rowManagedEdit") === null, 3000, "the first page is gone")
             openProfilePage("p3")
             compare(findChild(find("rowManagedWho"), "label").text, "Guest")
             compare(findChild(find("rowManagedWho"), "value").text, "No PIN")
         }
 
         // Your own profile opens nothing from the list (it says where it is), and a page forced open
-        // for it (a deep link) offers neither Rename nor Delete.
+        // for it (a deep link) offers neither Edit profile nor Delete.
         function test_own_profile_row_opens_nothing_and_its_page_offers_nothing() {
             startShell()
             signIn("p1", "1234")
             openProfilesPane()
             selectRow("p1")
             compare(tc.shell.currentPage, "settings", "no page opened")
-            verify(find("rowRename") === null)
+            verify(find("rowManagedEdit") === null)
             tryVerify(() => find("profilesMessage").text.indexOf("My profile") >= 0, 2000, "the pane says where")
             tryVerify(() => find("profileRow_p1").activeFocus, 2000, "focus stays on the row")
             tc.shell.openPage("managedProfile", { id: "p1" })
             tryCompare(tc.shell, "currentPage", "managedProfile")
-            verify(!find("rowRename").visible, "your own profile is not renamed here")
+            verify(!find("rowManagedEdit").visible, "your own profile is not edited from here")
             verify(!find("rowDelete").visible, "nor deleted")
         }
 
@@ -1001,78 +996,6 @@ Item {
             tryVerify(() => find("profileRow_p2") === null)
             tryVerify(() => find("profileRow_p3") !== null && find("profileRow_p3").activeFocus, 2000,
                       "focus goes to the next row: " + focusName())
-        }
-
-        function test_rename_other() {
-            startShell()
-            signIn("p1", "1234")
-            openProfilesPane()
-            openProfilePage("p2")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("managedProfileRenameEntry").shown)
-            compare(find("managedProfileRenameEntry").text, "Ada", "pre-filled with the current name")
-            typeName("m", "managedProfileRenameEntry")
-            tryVerify(() => Profiles.profiles[1].name === "Adam", 3000)
-            verify(!find("managedProfilePinPad").shown, "no PIN (owner, 2026-12-27)")
-            tryVerify(() => find("rowRename").activeFocus, 2000, "the page stays, focus back on Rename: " + focusName())
-            compare(tc.shell.currentPage, "managedProfile")
-            compare(findChild(find("rowManagedWho"), "label").text, "Standard")
-            compare(find("page_managedProfile").title, "Adam")
-            compare(findChild(find("rowRename"), "label").text, "Rename Adam")
-            tryVerify(() => find("managedProfileMessage").text === "Profile renamed.")
-            backToRow("p2")
-            compare(findChild(find("profileRow_p2"), "label").text, "Adam")
-        }
-
-        // The answer to another change of the same profile (here one that is refused) is not the rename's.
-        function test_a_rename_takes_only_its_own_answer() {
-            startShell()
-            signIn("p1", "1234")
-            openProfilesPane()
-            openProfilePage("p2")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("managedProfileRenameEntry").shown)
-            Profiles.mockHoldTries(true)
-            typeName("m", "managedProfileRenameEntry")
-            const other = Profiles.updateProfile("p2", { name: "Sam" })
-            const count = updateSpy.count
-            Profiles.mockAnswerTry(other)
-            tryCompare(updateSpy, "count", count + 1)
-            compare(updateSpy.signalArguments[count][1], "name-taken")
-            compare(updateSpy.signalArguments[count][2], other)
-            compare(find("managedProfileMessage").text, "", "nothing is said yet")
-            Profiles.mockHoldTries(false)
-            Profiles.mockAnswerTry(other - 1)
-            tryVerify(() => find("managedProfileMessage").text === "Profile renamed.")
-        }
-
-        // Someone else has the name: the old one stays, the row has the focus and a sentence says why.
-        function test_rename_to_a_taken_name() {
-            startShell()
-            signIn("p1", "1234")
-            Profiles.mockSetName("p3", "adam")
-            openProfilesPane()
-            openProfilePage("p2")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("managedProfileRenameEntry").shown)
-            typeName("m", "managedProfileRenameEntry")
-            tryVerify(() => find("managedProfileMessage").text === "Someone here is already called Adam.", 2000)
-            verify(find("rowRename").activeFocus, "the focus is on Rename: " + focusName())
-            compare(Profiles.profiles[1].name, "Ada")
-        }
-
-        function test_rename_self_standard() {
-            startShell()
-            signIn("p2", "")
-            openMyProfilePane()
-            goToRow("rowRenameMe")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("myProfileRenameEntry").shown)
-            typeName("m", "myProfileRenameEntry")
-            tryVerify(() => Profiles.profiles[1].name === "Adam", 3000)   // Ada has no PIN: none asked
-            verify(!find("myProfilePinPad").shown)
-            tryVerify(() => find("rowRenameMe").activeFocus, 2000, "focus is back on Rename")
-            compare(findChild(find("rowWho"), "label").text, "Adam", "the identity row shows the new name")
         }
 
         function test_delete_cancel() {
@@ -1112,9 +1035,9 @@ Item {
             startShell()
             signIn("p1", "1234")
             openProfilesPane()
-            selectRow("p1")                               // the active profile: renamed and PIN'd under My profile
+            selectRow("p1")                               // the active profile: edited and PIN'd under My profile
             compare(tc.shell.currentPage, "settings", "your own profile opens no page")
-            verify(find("rowRename") === null && find("rowDelete") === null)
+            verify(find("rowManagedEdit") === null && find("rowDelete") === null)
             verify(find("profilesMessage").text.indexOf("My profile") >= 0, "and the pane says where")
             tryVerify(() => find("profileRow_p1").activeFocus, 2000, "focus stays on the row")
             keyClick(Qt.Key_Down)
@@ -1124,21 +1047,19 @@ Item {
             tryVerify(() => find("rowDelete").visible)
         }
 
-        // RUY-685: a kept guest-role profile (mock p3, "Sam") is renamed and deleted like any other.
+        // RUY-685: a kept guest-role profile (mock p3, "Sam") is edited and deleted like any other.
         function test_guest_role_profile_is_managed() {
             startShell()
             signIn("p1", "1234")
             openProfilesPane()
             compare(Profiles.profiles.find(p => p.id === "p3").role, "guest")
             openProfilePage("p3")
-            tryVerify(() => find("rowRename").visible && find("rowDelete").visible, 2000, "both rows are offered")
-            verify(find("rowRename").enabled && find("rowDelete").enabled)
+            tryVerify(() => find("rowManagedEdit").visible && find("rowDelete").visible, 2000, "both rows are offered")
+            verify(find("rowManagedEdit").enabled && find("rowDelete").enabled)
             keyClick(Qt.Key_Return)
-            tryVerify(() => find("managedProfileRenameEntry").shown)
-            compare(find("managedProfileRenameEntry").text, "Sam", "pre-filled with the current name")
-            typeName("x", "managedProfileRenameEntry")
-            tryVerify(() => Profiles.profiles.find(p => p.id === "p3").name === "Samx", 3000)
-            tryVerify(() => find("rowRename").activeFocus, 2000, "focus is back on Rename")
+            tryVerify(() => find("rowEditLook") !== null && find("rowEditLook").activeFocus, 2000, "Edit profile opens")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowManagedEdit").activeFocus, 2000, "focus is back on Edit profile")
             keyClick(Qt.Key_Down)
             tryVerify(() => find("rowDelete").activeFocus)
             keyClick(Qt.Key_Return)
@@ -1192,10 +1113,10 @@ Item {
             startShell()
             signIn("p1", "1234")
             openSettingsList()
-            // My profile: who I am, rename me, the PIN row (an admin keeps theirs), Activity.
-            compare(rowNames(find("paneMyProfile")), ["rowWho", "rowRenameMe", "rowChangePin", "rowActivity"])
+            // My profile: who I am, Edit profile, the PIN row (an admin keeps theirs), Activity.
+            compare(rowNames(find("paneMyProfile")), ["rowWho", "rowEditMe", "rowChangePin", "rowActivity"])
             keyClick(Qt.Key_Down)
-            // Manage profiles: the list, Add profile; Rename / Delete only for a selected other profile.
+            // Manage profiles: the list, Add profile; Edit profile / Delete only on another profile's page.
             compare(rowNames(find("paneProfiles")), ["profileRow_p1", "profileRow_p2", "profileRow_p3", "rowAdd"])
             compare(find("paneMyProfile").pad, null, "the modals are built on the first one opened (T-349)")
             find("paneMyProfile").beginModal()           // what the first modal a pane opens does
@@ -1212,7 +1133,7 @@ Item {
             compare(find("categoryList").count, 14)   // Home since RUY-1883
             compare(categoryKeys()[0], "category_myprofile")
             compare(categoryKeys()[1], "category_network", "the next category follows My profile at once")
-            compare(rowNames(find("paneMyProfile")), ["rowWho", "rowRenameMe", "rowChangePin", "rowActivity"])
+            compare(rowNames(find("paneMyProfile")), ["rowWho", "rowEditMe", "rowChangePin", "rowActivity"])
         }
 
         function test_guest_has_a_small_my_profile() {
@@ -1220,7 +1141,7 @@ Item {
             signIn("p3", "")
             openSettingsList()
             verify(find("category_profiles") === null, "no Manage profiles for a guest")
-            compare(rowNames(find("paneMyProfile")), ["rowWho", "rowActivity"], "a guest cannot rename or set a PIN")
+            compare(rowNames(find("paneMyProfile")), ["rowWho", "rowActivity"], "a guest cannot edit the profile or set a PIN")
             compare(findChild(find("rowWho"), "value").text, "Guest")
         }
 
@@ -1307,23 +1228,6 @@ Item {
             compare(find("categoryList").currentItem.objectName, "category_network")
             compare(find("categoryList").currentIndex, find("page_settings").categories.findIndex(c => c.key === "network"))
             verify(find("paneNetwork").visible)
-        }
-
-        function test_rename_self_as_admin_under_my_profile() {
-            startShell()
-            signIn("p1", "1234")
-            openMyProfilePane()
-            tryVerify(() => find("rowWho").activeFocus, 2000, "the pane opens on the identity row")
-            keyClick(Qt.Key_Down)
-            tryVerify(() => find("rowRenameMe").activeFocus)
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("myProfileRenameEntry").shown)
-            typeName("2", "myProfileRenameEntry")
-            tryVerify(() => Profiles.profiles[0].name === "Player One2", 3000)
-            verify(!find("myProfilePinPad").shown, "an admin's own name neither")
-            tryVerify(() => find("rowRenameMe").activeFocus, 2000, "focus is back on Rename")
-            compare(findChild(find("rowWho"), "label").text, "Player One2")
-            tryVerify(() => find("myProfileMessage").text === "Profile renamed.")
         }
 
         // A second admin: Manage profiles offers Delete for it while another admin (the signed-in
@@ -1454,7 +1358,7 @@ Item {
                 grabImage(tc.shell).save(dir + "26-profile-list-" + tag + ".png")
                 keyClick(Qt.Key_Return)
                 tryCompare(tc.shell, "currentPage", "managedProfile")
-                tryVerify(() => find("rowRename").activeFocus, 2000)
+                tryVerify(() => find("rowManagedEdit").activeFocus, 2000)
                 wait(600)
                 grabImage(tc.shell).save(dir + "26-profile-page-" + tag + ".png")
             } finally {

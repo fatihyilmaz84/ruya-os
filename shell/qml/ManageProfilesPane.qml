@@ -3,8 +3,8 @@ import QtQuick
 import RuyaShell
 
 // Settings -> Manage profiles (T-315, admins only): who exists, a page for each other profile with
-// Rename / Delete (RUY-715), Add profile. Everything goes through org.ruyaos.Profiles1. Your own name and PIN are in
-// MyProfilePane.qml; the shared parts (PIN pad, rename/delete flow, focus return) in ProfilePaneBase.qml.
+// Edit profile / Delete (RUY-715), Add profile. Everything goes through org.ruyaos.Profiles1. Your own profile is in
+// MyProfilePane.qml; the shared parts (PIN pad, delete flow, focus return) in ProfilePaneBase.qml.
 //
 // Accept on another profile's row (a page row) opens its page, ManagedProfilePage (profileRequested);
 // Back there returns to this row. Accept on your own row opens nothing: it says it is under My profile.
@@ -13,7 +13,7 @@ import RuyaShell
 // Adding: "Add profile" opens a popup, ProfileAddSheet.qml (04 §5.15).
 //
 // Where later work lands: a profile's role (T-211) and parental controls (T-212) are set with
-// further rows on the profile's page, beside Rename / Delete.
+// further rows on the profile's page, beside Edit profile / Delete.
 ProfilePaneBase {
     id: pane
 
@@ -78,7 +78,7 @@ ProfilePaneBase {
         }
     }
 
-    // Ids only: a row keeps its focus when the list is told again (over D-Bus after every rename and Add profile).
+    // Ids only: a row keeps its focus when the list is told again (over D-Bus after every change of a profile and Add profile).
     IdModel { id: profileIds }
     function syncRows() {
         profileIds.sync(Profiles.profiles.map(p => p.id))
