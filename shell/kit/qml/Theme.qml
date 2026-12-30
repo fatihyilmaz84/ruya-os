@@ -122,6 +122,8 @@ QtObject {
     readonly property color inkLight: Themes.byKey("dreamglass").text
     readonly property color inkLightWarning: Themes.byKey("dreamglass").warningText
     readonly property color inkDark: Themes.byKey("daylight").text
+    // A temporary guest's disc (04 §5.19): one grey on every theme, `inkLight` on it.
+    readonly property color guestGrey: "#5a6478"
     // Hints over a game are drawn dark on every theme (04 §5.14): the hint shade's three stops, the words and the glyphs' discs in
     // `inkLight`, what is drawn on a disc in the shade's own ground.
     readonly property color hintShadeDark: Themes.byKey("dreamglass").background
@@ -248,12 +250,12 @@ QtObject {
     function shadeTop(height, u) { return bandBottom(height, u) - shadeRise(u) }
     // Internal (the kit and the shell's PIN pad): a part centred on the screen that may not fit the band draws in
     // `u * bandFit(..)` (`part`: its height at `u`; never up, exactly 1 when it fits, never under 0; 1 while `height`
-    // or `part` is 0) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the centred part already lies
+    // or `part` is 0; `fixed`: the height of what it holds that does not shrink, not in `part`) and moves by `bandShift(..)` (`part`: its drawn height; 0 when the centred part already lies
     // inside, or while `height` is 0).
-    function bandFit(height, u, part) {
+    function bandFit(height, u, part, fixed) {
         if (!(height > 0) || !(part > 0))
             return 1
-        return Math.max(0, Math.min(1, (bandBottom(height, u) - bandTop(height)) / part))
+        return Math.max(0, Math.min(1, (bandBottom(height, u) - bandTop(height) - (fixed ?? 0)) / part))
     }
     function bandShift(height, u, part) {
         if (!(height > 0))

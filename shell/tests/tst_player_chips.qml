@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "Discs.js" as Discs
 
 // Who plays is visible (RUY-629, 04 section 5 "Player chip"): the top bar shows player 1's chip with the name, then
 // each other player's chip, over the open Ruya Hub too (RUY-2033). Players are seated through the mock Input service (nothing in the shell
@@ -120,6 +121,24 @@ Item {
             compare(find("activeProfileName").text, "Ada")
         }
 
+        // 04 5.19 (RUY-2481): a temporary guest's chip is the grey person, its glyph clear of the number dot, over
+        // the Hub too; a profile's chip takes a new picture in place.
+        function test_a_guest_chip_is_the_grey_person() {
+            openShell()
+            join(host.extra, newGuest())
+            tryVerify(() => find("playerChip_2") !== null, 2000, "the guest's chip")
+            openHub()
+            const disc = findChild(find("playerChip_2"), "playerAvatar")
+            const glyph = findChild(disc, "personGlyph")
+            verify(glyph.visible && !findChild(disc, "personInitial").visible)
+            verify(Qt.colorEqual(disc.color, "#5a6478"), disc.color)
+            compare(disc.contentShift, 3 * u(), "clear of the dot, half its overhang")
+            const own = findChild(find("playerChip_1"), "playerAvatar")
+            verify(!own.guest)
+            Profiles.mockSetAvatar("p2", "rocket")
+            tryVerify(() => String(findChild(own, "personPicture").source).endsWith("/avatars/rocket.png"), 2000)
+        }
+
         function test_two_players_show_two_chips_over_the_hub_too() {
             openShell()
             join(host.xbox, "p1")
@@ -214,11 +233,15 @@ Item {
             // The Repeaters rebuild their chips when the seats change: find them afresh each time.
             const bar = () => find("playerChip_2")
             tryVerify(() => bar() !== null, 2000)
-            compare(findChild(bar(), "playerAvatar").opacity, 1.0)
+            compare(findChild(bar(), "playerAvatar").color.a, 1.0)
             verify(!findChild(bar(), "playerHeldGlyph").visible)
             Input.mockRemoveDevice(host.xbox)
             tryVerify(() => bar() !== null && bar().held, 2000, "the top bar's chip is held")
-            compare(findChild(bar(), "playerAvatar").opacity, 0.5)
+            const held = findChild(bar(), "playerAvatar")
+            compare(held.color.a.toFixed(2), "0.50", "the colour at half strength")
+            compare(findChild(held, "personPicture").opacity, 0.5)
+            compare(findChild(held, "personInitial").opacity, 1.0, "the letter stays full")
+            verify(Qt.colorEqual(findChild(held, "personInitial").color, Theme.text))
             verify(findChild(bar(), "playerHeldGlyph").visible, "the glyph in the dot")
             verify(!findChild(bar(), "playerDigit").visible, "in place of the number")
             compare(bar().Accessible.name, "Player One, player 2, held")
@@ -227,7 +250,7 @@ Item {
             verify(!find("playerChip_1").held)
             Input.mockAddDevice({ id: host.xbox, family: "xbox" })
             tryVerify(() => bar() !== null && !bar().held, 2000, "the pad is back")
-            compare(findChild(bar(), "playerAvatar").opacity, 1.0)
+            compare(findChild(bar(), "playerAvatar").color.a, 1.0)
             verify(findChild(bar(), "playerDigit").visible)
             verify(!findChild(bar(), "playerHeldGlyph").visible)
             compare(bar().Accessible.name, "Player One, player 2")
@@ -256,9 +279,39 @@ Item {
             compare(Profiles.activeProfile, "p2", "the signed-in profile is unchanged")
         }
 
+        // Two chips in Daylight, with pictures and with the letter (04 §5.19).
+        function daylightChipShots() {
+            for (const lang of ["en", "tr"]) {
+                for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
+                    init()
+                    DeviceSettings.language = lang
+                    DeviceSettings.theme = "daylight"
+                    tryCompare(Theme, "mix", 1, 3000)
+                    Profiles.mockSetAvatar("p2", "rocket")
+                    openShell(size[0], size[1])
+                    join(host.xbox, "p1")
+                    tryVerify(() => find("playerChip_2") !== null, 2000)
+                    wait(500)
+                    Discs.settle(tc, tc.shell, "players-daylight-home2")
+                    grabImage(tc.shell).save(shotsDir + "/players-daylight-" + lang + "-" + size[2] + "-home2.png")
+                    Profiles.mockSetAvatar("p1", "fox")
+                    openHub()
+                    join(host.pro, newGuest())
+                    tryVerify(() => find("playerChip_3") !== null, 2000)
+                    wait(500)
+                    Discs.settle(tc, tc.shell, "players-daylight-hub3")
+                    grabImage(tc.shell).save(shotsDir + "/players-daylight-" + lang + "-" + size[2] + "-hub3.png")
+                    tc.shell.destroy()
+                    wait(50)
+                }
+            }
+            DeviceSettings.theme = "dreamglass"
+        }
+
         function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
+            daylightChipShots()
             for (const lang of ["en", "tr"]) {
                 for (const size of [[1920, 1080, "1080"], [1280, 720, "720"]]) {
                     init()
@@ -268,11 +321,13 @@ Item {
                     tryVerify(() => find("playerChip_2") !== null, 2000)
                     wait(400)
                     const tag = "players-" + lang + "-" + size[2]
+                    Discs.settle(tc, tc.shell, tag + "-home2.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-home2.png")
                     Input.mockSeatHoldMs(60000)
                     Input.mockRemoveDevice(host.xbox)
                     tryVerify(() => find("playerChip_2") !== null && find("playerChip_2").held, 2000)
                     wait(300)
+                    Discs.settle(tc, tc.shell, tag + "-held.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-held.png")
                     Input.mockAddDevice({ id: host.xbox, family: "xbox" })
                     tryVerify(() => !find("playerChip_2").held, 2000)
@@ -282,16 +337,19 @@ Item {
                     tryVerify(() => Input.players.length === 3, 2000)
                     openHub()
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-hub3.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub3.png")
                     Input.mockRemoveDevice(host.pro)
                     tryVerify(() => find("playerChip_3") !== null && find("playerChip_3").held, 2000)
                     wait(300)
+                    Discs.settle(tc, tc.shell, tag + "-hub3-held.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub3-held.png")
                     Input.mockAddDevice({ id: host.pro, family: "switch" })
                     tryVerify(() => find("playerChip_3") !== null && !find("playerChip_3").held, 2000)
                     join(host.extra, newGuest())
                     tryVerify(() => find("playerChip_4") !== null, 2000)
                     wait(500)
+                    Discs.settle(tc, tc.shell, tag + "-hub4.png")
                     grabImage(tc.shell).save(shotsDir + "/" + tag + "-hub4.png")
                     tc.shell.destroy()
                     wait(50)

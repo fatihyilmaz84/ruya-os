@@ -23,7 +23,6 @@ struct ProfileInfo
 struct GuestInfo
 {
     QString id;
-    QString avatar; // its colour, "#rrggbb"
     int number = 0; // 1, 2 or 3
 };
 
@@ -42,15 +41,16 @@ public:
     virtual void switchTo(const QString &id, const QString &pin) = 0;
     virtual void lock() = 0;
     // Mirror CreateProfile / SetPin of the contract (status strings: see the XML). `profile` has the
-    // contract's keys: name, role, player_name, avatar, color. The answers of createProfile and updateProfile carry
+    // contract's keys: name, role, player_name, avatar, color. The answers of these four calls, createProfile to
+    // deleteProfile, carry
     // `requestId` and never come inside the call (the caller does not have the id yet).
     virtual void createProfile(int requestId, const QString &adminId, const QString &adminPin, const QVariantMap &profile,
                                const QString &pin) = 0;
-    virtual void setPin(const QString &id, const QString &oldPin, const QString &newPin) = 0;
+    virtual void setPin(int requestId, const QString &id, const QString &oldPin, const QString &newPin) = 0;
     // Mirror UpdateProfile / DeleteProfile of the contract. `changes` has the contract's keys: name,
     // player_name, avatar, color.
     virtual void updateProfile(int requestId, const QString &id, const QVariantMap &changes) = 0;
-    virtual void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id) = 0;
+    virtual void deleteProfile(int requestId, const QString &adminId, const QString &adminPin, const QString &id) = 0;
     // Mirrors VerifyAdmin: checks the admin's PIN and changes nothing. The answer carries `tryId` and never comes
     // inside this call (the caller does not have the id yet). The same for verifyPin.
     virtual void verifyAdmin(int tryId, const QString &adminId, const QString &adminPin) = 0;

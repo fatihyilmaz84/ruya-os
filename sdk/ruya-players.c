@@ -31,13 +31,9 @@ static void alone(ruya_players *players, uint32_t revision, int source)
 #define ASK_COSTS_MS 1000   /* three asks at once, then one a second: the console's budget is SaveDone's and the ROMs' too */
 #define CREDIT_MS (3 * ASK_COSTS_MS)
 #define ANSWER_MS 20000     /* the console itself gives up after 10 s on a service behind it that hangs */
-#define FIRST_RETRY_MS 1000 /* after an error; then twice as long each time */
-#define LAST_RETRY_MS 30000
 
 /* Under the bus's lock. */
 static ruya_players shown; /* what the games' threads read; only the library's thread changes it */
-static int begun;          /* the thread was told to ask */
-static int64_t begin_at;   /* it could not start: not again before this time */
 
 /* The thread's own. */
 static ruya_players next;
@@ -47,7 +43,7 @@ static ruya_bus_call call;
 /* One timer for the pace, a retry, and an answer that does not come. */
 static ruya_bus_timer timer;
 static int changed; /* the console said so while the call was on its way, whose answer may be older */
-static int64_t retry_ms = FIRST_RETRY_MS;
+static ruya_bus_retry again;
 static int64_t credit = CREDIT_MS, credit_at;
 
 /* Shows `next`, when a game would see a difference. */
@@ -193,12 +189,6 @@ static void ask(void *unused)
     ruya_bus_later(&timer, ANSWER_MS, on_late, NULL);
 }
 
-static void ask_after_an_error(void)
-{
-    ruya_bus_later(&timer, retry_ms, ask, NULL);
-    retry_ms = retry_ms * 2 < LAST_RETRY_MS ? retry_ms * 2 : LAST_RETRY_MS;
-}
-
 static void on_late(void *unused)
 {
     (void)unused;
@@ -209,7 +199,7 @@ static void on_late(void *unused)
     ruya_bus_say("GetPlayers: no answer");
     ruya_bus_drop(&call);
     forget_persons(); /* the answer that we shall not see may have left a seat out */
-    ask_after_an_error();
+    ruya_bus_retry_later(&again, -ETIMEDOUT, &timer, ask);
 }
 
 static void on_players(void *unused, int err, sd_bus_message *m)
@@ -222,17 +212,14 @@ static void on_players(void *unused, int err, sd_bus_message *m)
     }
     if (err == 0) {
         show();
-        retry_ms = FIRST_RETRY_MS;
+        ruya_bus_worked(&again);
         if (changed)
             ask(NULL);
         else
             ruya_bus_never(&timer);
-    } else if ((err == -ENOSYS || err == -EPERM) && shown.source != RUYA_PLAYERS_CONSOLE) {
-        ruya_bus_never(&timer); /* no console for this program, until another service comes: on_left, on_came */
+    } else if (!ruya_bus_retry_later(&again, err, &timer, ask)) {
         alone(&next, 0, RUYA_PLAYERS_NO_CONSOLE);
         show();
-    } else {
-        ask_after_an_error();
     }
 }
 
@@ -254,7 +241,7 @@ static void on_left(void)
 {
     ruya_bus_drop(&call);
     forget_persons();
-    retry_ms = FIRST_RETRY_MS;
+    ruya_bus_retry_soon(&again);
     ask(NULL);
 }
 
@@ -287,8 +274,8 @@ static void begin(void *unused)
 
 int ruya_players_update(ruya_players *players)
 {
-    static ruya_bus_step step;
-    int start, news;
+    static ruya_bus_beginning beginning;
+    int news;
     if (!players)
         return -EINVAL;
     if (ruya_bus_forked()) { /* the lock may be held for ever */
@@ -302,15 +289,8 @@ int ruya_players_update(ruya_players *players)
     news = players->revision != shown.revision;
     if (news)
         *players = shown;
-    start = !begun && ruya_bus_clock() >= begin_at;
-    begun |= start;
     ruya_bus_unlock();
-    if (start && ruya_bus_post(&step, begin, NULL) < 0) { /* no memory or no fd, which may pass */
-        ruya_bus_lock();
-        begun = 0;
-        begin_at = ruya_bus_clock() + FIRST_RETRY_MS;
-        ruya_bus_unlock();
-    }
+    ruya_bus_begin(&beginning, begin);
     return news;
 }
 #else

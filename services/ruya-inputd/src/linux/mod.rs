@@ -28,10 +28,10 @@ use crate::battery;
 use crate::book::{Book, DirStore};
 use crate::caps::{self, Part, Probe};
 use crate::dbus::{first_look, instance, serve, DynBackend, Look, Opened, Shared};
-use crate::dualsense::{self, Address};
 use crate::identity::{self, Hardware};
 use crate::mapping::{KeyEvent, NavKey};
 use crate::marks::Marks;
+use crate::matched::{self, Address, Kind};
 use crate::nodes::{Ignored, Node};
 use crate::origin::{self, ORIGIN_PROPERTY, OWN_DIR};
 use crate::owners::Owners;
@@ -53,7 +53,7 @@ const FIRST_LOOK: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_millis(500);
 /// The tick while a button test runs: held-back axis values go out within half their interval.
 const TEST_TICK: Duration = Duration::from_millis(16);
-/// The tick while a virtual DualSense is on its way: it is looked at again, or replaced in time.
+/// The tick while a matched virtual pad is on its way: it is looked at again, or replaced in time.
 const SETTLING_TICK: Duration = Duration::from_millis(20);
 const NAV_NAME: &str = "RuyaOS Navigation";
 const STATE_DIR: &str = "/var/lib/ruya-input";
@@ -142,7 +142,7 @@ enum FfCall {
         id: VirtualId,
         effect: i16,
     },
-    /// An app set a virtual DualSense's motors: the newest level waits in `level`.
+    /// An app set a matched virtual pad's motors: the newest level waits in `level`.
     Motors {
         id: VirtualId,
         level: Arc<Latest>,
@@ -153,7 +153,7 @@ enum FfCall {
 enum Wake {
     /// A new event node (udev has processed it, its ACL is set).
     Scan,
-    /// A virtual DualSense was made: from now on the loop ticks fast.
+    /// A matched virtual pad was made: from now on the loop ticks fast.
     Tick,
     /// The sensors of a physical pad are wanted: the loop starts their thread, which needs the router.
     Sensors {
@@ -170,8 +170,7 @@ enum Handle {
     },
     Uhid {
         port: Arc<UhidPort>,
-        /// The next report's number.
-        seq: u8,
+        device: Arc<matched::Device>,
     },
 }
 
@@ -217,17 +216,23 @@ impl LinuxBackend {
 
     /// Asks the kernel for the device and returns: its driver starts in the kernel's time, with the
     /// answers of the pad's own thread. It needs no marker (`ruya_pads::uhid`).
-    fn make_dualsense(&mut self, spec: &VirtualSpec, address: Address) -> io::Result<Created> {
+    fn make_matched(
+        &mut self,
+        spec: &VirtualSpec,
+        kind: Kind,
+        address: Address,
+    ) -> io::Result<Created> {
         let port = Arc::new(UhidPort::open()?);
-        uhid::create(&*port, &spec.phys, &address)?;
+        let device = Arc::new(matched::Device::new(kind, address, Instant::now()));
+        uhid::create(&*port, &spec.phys, &device)?;
         let (id, alive) = self.keep(Handle::Uhid {
             port: port.clone(),
-            seq: 0,
+            device: device.clone(),
         });
         let ff = self.ff.clone();
         thread::spawn(move || {
             let latest = Arc::new(Latest::default());
-            uhid::serve(&*port, &address, &alive, |level| {
+            uhid::serve(&*port, &device, &alive, |level| {
                 if latest.put(level) {
                     let level = latest.clone();
                     let _ = ff.send(FfCall::Motors { id, level });
@@ -325,7 +330,7 @@ impl Backend for LinuxBackend {
     fn create_virtual(&mut self, _pad: PadKey, spec: &VirtualSpec) -> Result<Created, String> {
         match spec.made {
             Made::Xbox360 => self.make_xbox(spec),
-            Made::DualSense(address) => self.make_dualsense(spec, address),
+            Made::Matched(kind, address) => self.make_matched(spec, kind, address),
         }
         .map_err(|e| e.to_string())
     }
@@ -354,26 +359,34 @@ impl Backend for LinuxBackend {
     }
 
     fn write_matched(&mut self, id: VirtualId, state: &PadState, sensors: &Sensors, micros: u64) {
-        if let Some(Handle::Uhid { port, seq }) = self.pads.get_mut(&id).map(|v| &mut v.handle) {
-            let report = dualsense::report(state, sensors, *seq, micros);
-            *seq = seq.wrapping_add(1);
-            if let Err(err) = uhid::input(&**port, &report) {
+        if let Some(Handle::Uhid { port, device }) = self.pads.get(&id).map(|v| &v.handle) {
+            let said = device.say(state, sensors, micros, Instant::now(), |r| {
+                uhid::input(&**port, r)
+            });
+            if let Err(err) = said {
                 eprintln!("ruya-inputd: writing to virtual pad {id} failed: {err}");
             }
         }
     }
 
     fn shows(&mut self, id: VirtualId, node: &str, state: &PadState) -> bool {
+        let Some(Handle::Uhid { device, .. }) = self.pads.get(&id).map(|v| &v.handle) else {
+            return false;
+        };
+        let kind = device.kind;
         self.write_matched(id, state, &Sensors::REST, 0);
         // The kernel handed the report on before the write returned.
         let Ok(file) = sys::open_nonblocking(node) else {
             return false;
         };
-        let shown = dualsense::STICK_AXES.map(|a| sys::abs_info(&file, a).ok().map(|i| i.value));
+        let shown = matched::STICK_AXES.map(|a| sys::abs_info(&file, a).ok().map(|i| i.value));
         // The kernel takes 8 to 16 ms to close a node nobody else has open (RUY-2442): not here, where
         // the router waits.
         thread::spawn(move || drop(file));
-        shown == dualsense::sticks(state).map(Some)
+        let [Some(x), Some(y), Some(rx), Some(ry)] = shown else {
+            return false;
+        };
+        kind.shows(state, [x, y, rx, ry])
     }
 
     fn uhid_node(&mut self, devpath: &str) -> Option<UhidNode> {
@@ -382,7 +395,7 @@ impl Backend for LinuxBackend {
         let bits = |file: &str| std::fs::read_to_string(input.join(file)).unwrap_or_default();
         Some(UhidNode {
             address: device.address().to_owned(),
-            part: dualsense::part_of(
+            part: matched::part_of(
                 &bits("capabilities/key"),
                 &bits("capabilities/abs"),
                 &bits("properties"),

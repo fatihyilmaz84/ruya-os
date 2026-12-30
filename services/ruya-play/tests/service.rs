@@ -142,28 +142,42 @@ fn the_flatpak_commit_lays_out_signs_and_installs() {
             "flatpak remote-add",
             "flatpak remote-modify",
             "flatpak build-finish",
+            "ostree show",
             "flatpak build-export",
             "flatpak list",
             "flatpak install",
             "flatpak install",
         ]
     );
-    assert_eq!(calls[9], commit::list_runtimes());
-    let export = &calls[8];
+    assert_eq!(calls[10], commit::list_runtimes());
+    // The key's date is fixed in the past, never the clock's (RUY-2502): gpg refuses a key dated
+    // after the clock. No other command is given a time.
+    let dated = |c: &Vec<String>| c.iter().any(|a| a == "--faked-system-time");
+    assert!(
+        calls[1]
+            .windows(2)
+            .any(|w| w[0] == "--faked-system-time" && w[1] == "20200101T000000!"),
+        "{:?}",
+        calls[1]
+    );
+    assert_eq!(calls.iter().filter(|c| dated(c)).count(), 1, "{calls:?}");
+    let export = &calls[9];
     assert!(export.contains(&format!("--gpg-sign={FPR}")), "{export:?}");
+    // No head in the repo yet: the commit takes the clock's date.
+    assert!(!export.iter().any(|a| a.starts_with("--timestamp")));
     // A native app: the runtime only, no 32-bit extension (RUY-999).
     assert_eq!(
-        calls[10],
+        calls[11],
         commit::install_platform(commit::platform_refs("native"))
     );
     assert_eq!(
-        &calls[10][calls[10].len() - 2..],
+        &calls[11][calls[11].len() - 2..],
         &[
             commit::PLATFORM_REMOTE.to_string(),
             "runtime/org.freedesktop.Platform/x86_64/26.08".to_string()
         ]
     );
-    let install = &calls[11];
+    let install = &calls[12];
     assert!(install.contains(&"--or-update".to_string()));
     assert!(install.contains(&"--system".to_string()));
     assert!(install.contains(&commit::REMOTE.to_string()));
@@ -182,6 +196,41 @@ fn the_flatpak_commit_lays_out_signs_and_installs() {
         runner.calls.lock().unwrap().clone()
     };
     assert!(again.is_empty(), "the key was made again: {again:?}");
+}
+
+/// RUY-2502: a head committed while the clock was ahead. The next commit keeps its date, or
+/// Flatpak would refuse the update as older than what is deployed.
+#[test]
+fn a_commit_keeps_the_date_of_a_head_that_is_ahead_of_the_clock() {
+    let state = tempfile::tempdir().unwrap();
+    let runner = Arc::new(FakeRunner::default());
+    *runner.head_date.lock().unwrap() = Some("2999-01-02 03:04:05 +0000".into());
+    let (mut h, seen) = with_flatpak(state.path().to_path_buf(), runner.clone());
+    let r = h.install();
+    assert_eq!(r.status, JobStatus::Ok, "{:?}", r.problems);
+    assert_eq!(seen.lock().unwrap().as_slice(), &[Ok(())]);
+    let calls = runner.calls.lock().unwrap().clone();
+    let show = calls.iter().find(|c| c[1] == "show").unwrap();
+    let rev = show.last().unwrap();
+    assert!(
+        rev.starts_with("app/play.") && rev.ends_with("/x86_64/stable"),
+        "the app's own head is read: {rev}"
+    );
+    let export = calls.iter().find(|c| c[1] == "build-export").unwrap();
+    assert!(
+        export.contains(&"--timestamp=2999-01-02T03:04:05Z".to_string()),
+        "{export:?}"
+    );
+}
+
+#[test]
+fn only_a_date_after_the_clock_is_kept() {
+    let shown = "commit 0\nParent:  1\nDate:  2027-12-29 22:10:12 +0000\n\n    Date:  no\n";
+    let at = |now| commit::later_date(shown, now);
+    // 2027-12-29T22:10:12Z is 1830118212.
+    assert_eq!(at(1_830_118_211).as_deref(), Some("2027-12-29T22:10:12Z"));
+    assert_eq!(at(1_830_118_212), None);
+    assert_eq!(commit::later_date("commit 0\n", 0), None);
 }
 
 #[cfg(unix)]

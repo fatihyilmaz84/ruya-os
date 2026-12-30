@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 ruya-ids = { path = "../ruya-ids" }  # the one profile-id rule: a record with another id is left out
 
 [dev-dependencies]

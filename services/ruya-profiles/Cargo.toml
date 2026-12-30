@@ -16,7 +16,7 @@ argon2 = "0.5"
 password-hash = { version = "0.5", features = ["getrandom"] }  # OsRng for salts
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-lite = "2"  # block_on for the bus connection
 ruya-bus = { path = "../ruya-bus" }  # serving Profiles1 on the system or session bus, the one way (RUY-1153)
 

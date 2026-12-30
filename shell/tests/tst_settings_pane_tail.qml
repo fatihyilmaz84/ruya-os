@@ -5,6 +5,8 @@ import RuyaShell
 // SettingsPane scrolling to the last stop (RUY-1907). Rows after the last row that can hold the focus (a group label and its
 // note: the credits of an app's Settings) can be brought into view by nothing but that stop, so the pane shows all of them
 // with it when they fit, with the row above first; when they do not fit, the focused row stays whole and in view.
+// And a pane too low for the row above, the focused row and what lies under it (RUY-2454): a note comes with its row before the
+// row above does, the heading of the next rows does not.
 Item {
     id: host
     width: 800
@@ -37,6 +39,21 @@ Item {
         }
     }
 
+    SettingsPane {
+        id: lowPane
+        width: 800
+        height: 360
+        u: 1
+
+        SettingRow { objectName: "above"; kind: "info"; label: "Above"; value: "1" }
+        SettingRow { objectName: "beforeHeading"; kind: "info"; label: "Before the heading"; value: "2" }
+        GroupLabel { objectName: "heading"; text: "Heading" }
+        SettingRow { objectName: "underHeading"; kind: "info"; label: "Under the heading"; value: "3" }
+        SettingRow { objectName: "noted"; kind: "info"; label: "Noted"; value: "4" }
+        SettingNote { objectName: "note"; text: "What the row above it means." }
+        SettingRow { objectName: "last"; kind: "info"; label: "Last"; value: "5" }
+    }
+
     TestCase {
         id: tc
         name: "SettingsPaneTail"
@@ -51,10 +68,11 @@ Item {
         function row(n) { return findChild(pane, "fact" + n) }
 
         // The bottom of an item in the pane's viewport, and whether it lies inside.
-        function inView(item) {
-            const top = item.mapToItem(pane.viewport, 0, 0).y
-            const bottom = item.mapToItem(pane.viewport, 0, item.height).y
-            return top >= -0.5 && bottom <= pane.viewport.height + 0.5
+        function inView(item, within) {
+            const view = (within ?? pane).viewport
+            const top = item.mapToItem(view, 0, 0).y
+            const bottom = item.mapToItem(view, 0, item.height).y
+            return top >= -0.5 && bottom <= view.height + 0.5
         }
 
         // A pane that holds exactly fact 4 to the label under the last fact: the one-row look-ahead puts the label last in view and
@@ -100,6 +118,32 @@ Item {
             pane.height = 150
             walkToTheEnd()
             tryVerify(() => inView(row(8)), 2000, "the last fact is in view")
+        }
+
+        // Down from `above` to `row` in a pane that holds `row` with either neighbour and not with both.
+        function stepInALowPane(above, row, under) {
+            const a = findChild(lowPane, above)
+            const r = findChild(lowPane, row)
+            const n = findChild(lowPane, under)
+            tryVerify(() => a.height > 0 && r.y > a.y && n.y > r.y)
+            lowPane.height = Math.max(r.y + r.height - a.y, n.y + n.height - r.y) + 2
+            verify(n.y + n.height - a.y > lowPane.height, "all three do not fit")
+            lowPane.forceActiveFocus()
+            a.forceActiveFocus()
+            lowPane.ensureFocusedVisible()
+            keyClick(Qt.Key_Down)
+            verify(r.activeFocus)
+            verify(inView(r, lowPane), "the focused row is whole in view")
+        }
+
+        function test_a_low_pane_shows_the_note_of_the_focused_row() {
+            stepInALowPane("underHeading", "noted", "note")
+            verify(inView(findChild(lowPane, "note"), lowPane), "with its note")
+        }
+
+        function test_a_low_pane_keeps_the_row_above_over_the_next_heading() {
+            stepInALowPane("above", "beforeHeading", "heading")
+            verify(inView(findChild(lowPane, "above"), lowPane), "with the row above")
         }
     }
 }

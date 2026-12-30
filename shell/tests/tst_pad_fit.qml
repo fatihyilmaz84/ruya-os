@@ -107,8 +107,8 @@ Item {
             const keys = findChild(pad, "pinKeys")
             const column = keys.parent
             tryVerify(() => column.height > 0 && findChild(pad, "pinPadLine").visible)
-            tryVerify(() => Math.abs(column.height - pad.naturalHeight * pad.fit) < 1, 1000,
-                      "the pad is as high as it says: " + column.height + " vs " + pad.naturalHeight * pad.fit)
+            tryVerify(() => Math.abs(column.height - pad.keysHeight) < 1, 1000,
+                      "the pad is as high as it says: " + column.height + " vs " + pad.keysHeight)
             for (const name of ["pinPadLine", "pinTitle", "pinDots", "pinMessage", "pinKeys"])
                 checkInside(screen, findChild(pad, name), name)
             // Three keys to a row at every size.
@@ -127,6 +127,33 @@ Item {
             pad.lockSecs = 0
             compare(findChild(pad, "pinMessage").text, "")
             compare(keys.mapToItem(screen, 0, 0).y, y)
+        }
+
+        // RUY-2495: at the default safe area the pad is never smaller at 200 % than at 100 % (04 §5.15), also with the pad
+        // line of "Who's playing?", and the message reserves one line at these windows.
+        function test_the_pad_at_200_is_not_smaller_than_at_100_data() {
+            const rows = []
+            for (const h of [1080, 720])
+                for (const lang of ["en", "tr"])
+                    for (const device of [host.dualSense, ""])
+                        rows.push({ tag: h + "p, " + lang + (device ? ", pad line" : ""), h: h, lang: lang, device: device })
+            return rows
+        }
+        // The unit the player's pad draws in at this UI size, its message on one reserved line.
+        function unitAt(data, size) {
+            const screen = screenOf(pinScreen, data.h, size)
+            const pad = screen.part
+            pad.verifyPlayer({ id: "p1", name: "Player One" }, data.device)
+            tryCompare(pad, "opacity", 1)
+            compare(pad.messageLines, 1, size + " %")
+            return pad.du
+        }
+        function test_the_pad_at_200_is_not_smaller_than_at_100(data) {
+            DeviceSettings.language = data.lang
+            const at100 = unitAt(data, 100)
+            fuzzyCompare(at100, data.h / 1080, 0.000001, "100 % is not fitted")
+            const at200 = unitAt(data, 200)
+            verify(at200 >= at100, "at 200 %: " + (at200 / at100) + " of the 100 % size")
         }
 
         // GridView counts its columns by dividing: at these fitted sizes 3 * w / w fell just under 3 (rows of two keys).

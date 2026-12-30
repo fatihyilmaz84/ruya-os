@@ -1,6 +1,6 @@
-//! `/dev/uhid` (linux/uhid.h) for the virtual DualSense (RUY-2302): the events that go over it and
-//! the loop that answers the kernel for one pad. The bytes and the rules are here, behind `Port`, so
-//! they are tested on any host; opening, polling and the threads are in `linux`.
+//! `/dev/uhid` (linux/uhid.h) for the pads that match a controller (`matched`, RUY-2302): the events
+//! that go over it and the loop that answers the kernel for one pad. The bytes and the rules are here,
+//! behind `Port`, so they are tested on any host; opening, polling and the threads are in `linux`.
 //!
 //! The kernel asks while its driver starts (it gives up after 5 s, and its queue holds 32 events) and
 //! may ask at any time later, also while the pad is held. So `serve` runs on a thread of its own and
@@ -9,8 +9,9 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use crate::dualsense::{self, Address, Motors};
+use crate::matched::{Device, Motors};
 use crate::pad::VIRTUAL_BUS_USB;
 use crate::udev::u32_at;
 
@@ -30,10 +31,13 @@ const EIO: u16 = 5;
 const DATA_MAX: usize = 4096;
 pub const EVENT_LEN: usize = 4376;
 
+/// How long the loop waits at most before it looks whether its pad is still there.
+const LOOK: Duration = Duration::from_millis(200);
+
 /// An open `/dev/uhid`: one call is one event.
 pub trait Port: Send + Sync {
-    /// Waits a short while for an event of the kernel and reads it; 0 when there was none.
-    fn receive(&self, event: &mut [u8]) -> io::Result<usize>;
+    /// Waits up to `wait` for an event of the kernel and reads it; 0 when there was none.
+    fn receive(&self, event: &mut [u8], wait: Duration) -> io::Result<usize>;
     fn send(&self, event: &[u8]) -> io::Result<()>;
 }
 
@@ -82,17 +86,17 @@ fn text(out: &mut Vec<u8>, text: &str, len: usize) {
     out.resize(end, 0);
 }
 
-/// Makes the DualSense with this phys (`ruya-input/pad<n>`: `HID_PHYS`, by which the udev rules and
-/// `ruya_pads::uhid` know it) and address.
-pub fn create(port: &dyn Port, phys: &str, address: &Address) -> io::Result<()> {
-    let descriptor = dualsense::descriptor();
+/// Makes the pad with this phys (`ruya-input/pad<n>`: `HID_PHYS`, by which the udev rules and
+/// `ruya_pads::uhid` know it).
+pub fn create(port: &dyn Port, phys: &str, device: &Device) -> io::Result<()> {
+    let (ids, descriptor) = (device.kind.ids(), device.kind.descriptor());
     let mut ev = CREATE2.to_ne_bytes().to_vec();
-    text(&mut ev, dualsense::NAME, 128);
+    text(&mut ev, ids.name, 128);
     text(&mut ev, phys, 64);
-    text(&mut ev, &address.to_string(), 64);
+    text(&mut ev, &device.address().to_string(), 64);
     ev.extend((descriptor.len() as u16).to_ne_bytes());
     ev.extend(VIRTUAL_BUS_USB.to_ne_bytes());
-    for id in [dualsense::VENDOR, dualsense::PRODUCT, dualsense::VERSION, 0] {
+    for id in [ids.vendor, ids.product, ids.version, 0] {
         ev.extend(u32::from(id).to_ne_bytes()); // the last is the country
     }
     ev.extend(descriptor);
@@ -129,22 +133,18 @@ fn set_report_reply(request: u32) -> Vec<u8> {
     ev
 }
 
-/// Answers the kernel for the pad with `address` until `alive` is false or the port fails; every
-/// level an app sets for the motors goes to `motors`.
-pub fn serve(
-    port: &dyn Port,
-    address: &Address,
-    alive: &AtomicBool,
-    mut motors: impl FnMut(Motors),
-) {
+/// Answers the kernel for the pad `device` until `alive` is false or the port fails; every
+/// level an app sets for the motors goes to `motors`. A pad that speaks of itself does it here too.
+pub fn serve(port: &dyn Port, device: &Device, alive: &AtomicBool, mut motors: impl FnMut(Motors)) {
     let mut buf = vec![0u8; EVENT_LEN];
     while alive.load(Ordering::Relaxed) {
-        let Ok(n) = port.receive(&mut buf) else {
+        let next = device.beat(Instant::now(), |report| input(port, report));
+        let Ok(n) = port.receive(&mut buf, next.map_or(LOOK, |next| next.min(LOOK))) else {
             return;
         };
         let reply = match parse(&buf[..n]) {
             Event::Output(report) => {
-                if let Some(level) = dualsense::motors(report) {
+                if let Some(level) = device.told(report, |answer| input(port, answer)) {
                     motors(level);
                 }
                 continue;
@@ -155,7 +155,7 @@ pub fn serve(
                 kind,
             } => {
                 let answer = (kind == FEATURE_REPORT)
-                    .then(|| dualsense::feature(number, address))
+                    .then(|| device.feature(number))
                     .flatten();
                 get_report_reply(request, answer.as_deref())
             }
@@ -190,6 +190,7 @@ impl Latest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::matched::{Address, Kind};
     use std::collections::VecDeque;
 
     /// A fake uhid: hands out the scripted events, then ends the loop as a closed device does.
@@ -197,6 +198,8 @@ mod tests {
     struct Fake {
         events: Mutex<VecDeque<Vec<u8>>>,
         sent: Mutex<Vec<Vec<u8>>>,
+        /// How long each receive may wait.
+        waits: Mutex<Vec<Duration>>,
     }
 
     impl Fake {
@@ -213,7 +216,8 @@ mod tests {
     }
 
     impl Port for Fake {
-        fn receive(&self, event: &mut [u8]) -> io::Result<usize> {
+        fn receive(&self, event: &mut [u8], wait: Duration) -> io::Result<usize> {
+            self.waits.lock().unwrap().push(wait);
             let next = self.events.lock().unwrap().pop_front();
             let next = next.ok_or(io::ErrorKind::BrokenPipe)?;
             event[..next.len()].copy_from_slice(&next);
@@ -253,22 +257,23 @@ mod tests {
         output(&r)
     }
 
+    fn dualsense(count: u32) -> Device {
+        Device::new(Kind::DualSense, Address::made(1, count), Instant::now())
+    }
+
     fn run(events: Vec<Vec<u8>>) -> (Vec<Vec<u8>>, Vec<Motors>) {
         let port = Fake::with(events);
         let mut levels = Vec::new();
-        serve(
-            &port,
-            &Address::made(1, 7),
-            &AtomicBool::new(true),
-            |level| levels.push(level),
-        );
+        serve(&port, &dualsense(7), &AtomicBool::new(true), |level| {
+            levels.push(level)
+        });
         (port.sent(), levels)
     }
 
     #[test]
     fn create_names_the_pad_its_phys_and_its_address() {
         let port = Fake::default();
-        create(&port, "ruya-input/pad1", &Address::made(1, 7)).expect("sent");
+        create(&port, "ruya-input/pad1", &dualsense(7)).expect("sent");
         let ev = port.sent().remove(0);
         let field = |at: usize, len: usize| {
             let f = &ev[at..at + len];
@@ -279,7 +284,7 @@ mod tests {
         assert_eq!(field(4, 128), "DualSense Wireless Controller");
         assert_eq!(field(132, 64), "ruya-input/pad1");
         assert_eq!(field(196, 64), "02:52:01:00:00:07");
-        let d = dualsense::descriptor();
+        let d = Kind::DualSense.descriptor();
         assert_eq!(ev[260..262], (d.len() as u16).to_ne_bytes());
         assert_eq!(ev[262..264], 3u16.to_ne_bytes(), "the USB bus");
         let ids: Vec<u32> = (0..4).map(|n| u32_at(&ev, 264 + 4 * n).unwrap()).collect();
@@ -319,10 +324,7 @@ mod tests {
                 (reply, Some(15), EIO, 0),
             ]
         );
-        assert_eq!(
-            sent[0][12..],
-            dualsense::feature(9, &Address::made(1, 7)).unwrap()
-        );
+        assert_eq!(sent[0][12..], dualsense(7).feature(9).unwrap());
     }
 
     #[test]
@@ -368,9 +370,68 @@ mod tests {
 
     #[test]
     fn the_loop_ends_with_its_pad() {
-        let port = Fake::with(vec![get_report(1, 5, 0)]);
-        serve(&port, &Address::made(1, 1), &AtomicBool::new(false), |_| {});
-        assert!(port.sent().is_empty());
+        let long_ago = Instant::now() - Duration::from_millis(100);
+        for kind in [Kind::DualSense, Kind::SwitchPro] {
+            let port = Fake::with(vec![get_report(1, 5, 0)]);
+            let device = Device::new(kind, Address::made(1, 1), long_ago);
+            serve(&port, &device, &AtomicBool::new(false), |_| {});
+            // Nor a report that was due.
+            assert!(port.sent().is_empty(), "{kind:?}");
+        }
+    }
+
+    /// The input reports that were sent, but the ones a slow test lets the pad say of itself.
+    fn answers(sent: &[Vec<u8>]) -> Vec<&[u8]> {
+        assert!(sent.iter().all(|ev| ev[..4] == INPUT2.to_ne_bytes()));
+        let reports = sent.iter().map(|ev| &ev[6..]);
+        reports.filter(|r| r[0] != 0x30).collect()
+    }
+
+    #[test]
+    fn a_switch_pro_answers_commands_with_input_reports_and_has_no_feature_reports() {
+        let device = Device::new(Kind::SwitchPro, Address::made(1, 7), Instant::now());
+        let mut lights = [0u8; 12];
+        (lights[0], lights[10], lights[11]) = (1, 0x30, 1);
+        let mut rumble = [0u8; 10];
+        rumble[0] = 0x10;
+        rumble[2..].copy_from_slice(&[0, 0xc9, 0x40, 0x72, 0, 1, 0x40, 0x40]);
+        let port = Fake::with(vec![
+            output(&[0x80, 0x02]),
+            output(&lights),
+            output(&rumble),
+        ]);
+        let mut levels = Vec::new();
+        let level = |level| levels.push(level);
+        serve(&port, &device, &AtomicBool::new(true), level);
+        let sent = port.sent();
+        let said = answers(&sent);
+        assert_eq!(said.len(), 2, "a rumble has no answer");
+        assert_eq!((said[0].len(), &said[0][..2]), (64, &[0x81, 0x02][..]));
+        assert_eq!((said[1][0], &said[1][13..15]), (0x21, &[0x80, 0x30][..]));
+        let (strong, weak) = (255, 0);
+        assert_eq!(levels, [Motors { strong, weak }]);
+        assert_eq!(device.feature(9), None);
+    }
+
+    #[test]
+    fn a_switch_pro_speaks_of_itself_and_the_loop_wakes_for_it_in_time() {
+        let run = |kind| {
+            let port = Fake::with(vec![event(2, &[])]);
+            let long_ago = Instant::now() - Duration::from_millis(100);
+            let device = Device::new(kind, Address::made(1, 7), long_ago);
+            serve(&port, &device, &AtomicBool::new(true), |_| {});
+            let waits = port.waits.lock().unwrap().clone();
+            (port.sent(), waits)
+        };
+        let (sent, waits) = run(Kind::SwitchPro);
+        assert!(!sent.is_empty() && answers(&sent).is_empty());
+        assert!(
+            waits.iter().all(|&w| w <= Duration::from_millis(16)),
+            "{waits:?}"
+        );
+        let (sent, waits) = run(Kind::DualSense);
+        assert!(sent.is_empty());
+        assert!(waits.iter().all(|&w| w == LOOK));
     }
 
     #[test]

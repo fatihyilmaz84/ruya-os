@@ -24,7 +24,7 @@ QtObject {
     property string targetId
     property string targetName
     property string newName
-    property int request: 0             // the rename that is awaited (Profiles.updateProfile's id)
+    property int request: 0             // the call that is awaited (Profiles.updateProfile's or deleteProfile's id)
 
     signal finished(string kind, string id, string status, int attemptsLeft, int retryAfterSecs)
     signal aborted()
@@ -65,7 +65,7 @@ QtObject {
 
     function apply(pin) {
         step = "working"
-        Profiles.deleteProfile(actorId, pin, targetId)
+        request = Profiles.deleteProfile(actorId, pin, targetId)
     }
 
     function abort() {
@@ -131,8 +131,9 @@ QtObject {
             if (requestId === flow.request)
                 flow.done("rename", id, status, 0, 0)
         }
-        function onDeleteFinished(id, status, attemptsLeft, retryAfterSecs) {
-            flow.done("delete", id, status, attemptsLeft, retryAfterSecs)
+        function onDeleteFinished(id, status, attemptsLeft, retryAfterSecs, requestId) {
+            if (requestId === flow.request)
+                flow.done("delete", id, status, attemptsLeft, retryAfterSecs)
         }
     }
 

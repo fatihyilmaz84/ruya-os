@@ -156,8 +156,8 @@ Item {
             compare(findChild(card, "profileCardName").text, "Guest")
             verify(!findChild(card, "profileCardPlayer").visible, "no badge")
             compare(list.itemAtIndex(2).x < card.x, true, "after the profiles")
-            compare(list.itemAtIndex(1).modelData.name, "Ada")
-            compare(list.itemAtIndex(2).modelData.id, "p3")
+            compare(list.itemAtIndex(1).person.name, "Ada")
+            compare(list.itemAtIndex(2).person.id, "p3")
             compare(card.isGuest, true)
             verify(!list.itemAtIndex(1).isGuest)
         }

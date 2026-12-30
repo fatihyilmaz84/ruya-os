@@ -8,7 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ruya-profiles-client = { path = "../ruya-profiles-client" }  # what is read after a signal
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-lite = "2"
 async-io = "2"  # the retry timer while Profiles1 does not answer
 

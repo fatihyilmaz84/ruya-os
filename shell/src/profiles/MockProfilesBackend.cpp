@@ -2,6 +2,7 @@
 
 #include "ProfileRecords.h"
 
+#include "ProfileAvatars.h"
 #include "ProfileColors.h"
 
 #include <QChar>
@@ -16,9 +17,6 @@ constexpr int MaxLockoutSecs = 3600;
 constexpr int MaxNameChars = 32;
 constexpr int MaxPlayerNameChars = 16;
 constexpr int MaxGuests = 3; // service.rs MAX_GUESTS
-
-// Stand-ins: the image's set comes with its pictures (RUY-2359).
-const QStringList MockAvatars = {QStringLiteral("robot"), QStringLiteral("rocket")};
 
 // 4-6 ASCII digits (pin.rs::is_valid).
 bool isValidPin(const QString &pin)
@@ -79,6 +77,14 @@ QString firstFree(const QStringList &all, const QStringList &used)
 {
     const auto free = std::find_if(all.cbegin(), all.cend(), [&](const QString &id) { return !used.contains(id); });
     return free == all.cend() ? all.constFirst() : *free;
+}
+
+QStringList avatarIds()
+{
+    QStringList ids;
+    for (const ruya::ProfileAvatar &a : ruya::ProfileAvatars)
+        ids.append(QLatin1String(a.id));
+    return ids;
 }
 
 QStringList colorIds()
@@ -144,7 +150,7 @@ bool MockProfilesBackend::applyChoices(const QVariantMap &fields, ProfileInfo &i
             info.name = value.trimmed();
         else if (key == QLatin1String("player_name") && isValidName(value.trimmed(), 0, MaxPlayerNameChars))
             info.playerName = value.trimmed();
-        else if (key == QLatin1String("avatar") && (value.isEmpty() || MockAvatars.contains(value)))
+        else if (key == QLatin1String("avatar") && (value.isEmpty() || avatarIds().contains(value)))
             info.avatar = value;
         else if (key == QLatin1String("color") && ruya::isProfileColor(value))
             info.color = value;
@@ -364,7 +370,7 @@ void MockProfilesBackend::createProfile(int requestId, const QString &adminId, c
         colors.append(e.info.color);
     }
     if (!fields.contains(QStringLiteral("avatar")))
-        created.info.avatar = firstFree(MockAvatars, avatars);
+        created.info.avatar = firstFree(avatarIds(), avatars);
     if (!fields.contains(QStringLiteral("color")))
         created.info.color = firstFree(colorIds(), colors);
     created.info.id = QStringLiteral("p%1").arg(m_nextId++);
@@ -374,13 +380,13 @@ void MockProfilesBackend::createProfile(int requestId, const QString &adminId, c
     reply(QStringLiteral("ok"), created.info.id);
 }
 
-void MockProfilesBackend::setPin(const QString &id, const QString &oldPin, const QString &newPin)
+void MockProfilesBackend::setPin(int requestId, const QString &id, const QString &oldPin, const QString &newPin)
 {
-    auto reply = [this, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
-        QTimer::singleShot(0, this, [this, id, status, attemptsLeft, retryAfterSecs] {
+    auto reply = [this, requestId, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
+        answerTry(requestId, [this, requestId, id, status, attemptsLeft, retryAfterSecs] {
             if (status == QLatin1String("ok"))
                 publishList();
-            emit setPinFinished(id, status, attemptsLeft, retryAfterSecs);
+            emit setPinFinished(id, status, attemptsLeft, retryAfterSecs, requestId);
         });
     };
 
@@ -422,6 +428,14 @@ void MockProfilesBackend::setName(const QString &id, const QString &name)
     }
 }
 
+void MockProfilesBackend::setAvatar(const QString &id, const QString &avatar)
+{
+    if (Entry *entry = find(id)) {
+        entry->info.avatar = avatar;
+        publishList();
+    }
+}
+
 void MockProfilesBackend::updateProfile(int requestId, const QString &id, const QVariantMap &changes)
 {
     auto reply = [this, requestId, id](const QString &status) {
@@ -450,13 +464,13 @@ void MockProfilesBackend::updateProfile(int requestId, const QString &id, const 
     reply(QStringLiteral("ok"));
 }
 
-void MockProfilesBackend::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
+void MockProfilesBackend::deleteProfile(int requestId, const QString &adminId, const QString &adminPin, const QString &id)
 {
-    auto reply = [this, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
-        QTimer::singleShot(0, this, [this, id, status, attemptsLeft, retryAfterSecs] {
+    auto reply = [this, requestId, id](const QString &status, int attemptsLeft = 0, int retryAfterSecs = 0) {
+        answerTry(requestId, [this, requestId, id, status, attemptsLeft, retryAfterSecs] {
             if (status == QLatin1String("ok"))
                 publishList();
-            emit deleteFinished(id, status, attemptsLeft, retryAfterSecs);
+            emit deleteFinished(id, status, attemptsLeft, retryAfterSecs, requestId);
         });
     };
 
@@ -564,8 +578,6 @@ void MockProfilesBackend::createGuest()
         ++number;
     GuestInfo guest;
     guest.id = QStringLiteral("p%1").arg(m_nextId++);
-    const QStringList colors = colorIds();
-    guest.avatar = ruya::profileColorValue(colors.at(int(m_entries.size() + number - 1) % colors.size()));
     guest.number = number;
     m_guests.append(guest);
     reply(QStringLiteral("ok"), guest.id, number);

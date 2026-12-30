@@ -24,8 +24,22 @@ FocusScope {
             Sfx.select()
             controllerHint.newSeries()
         } else {
-            choose(Profiles.profiles[list.currentIndex])
+            // By the focused card's own id: `currentIndex` is stale for a frame after the list changed.
+            const profile = Profiles.profiles.find(p => p.id === (list.currentItem as ProfileCard)?.person.id)
+            if (profile)
+                choose(profile)
         }
+    }
+
+    Connections {
+        target: Profiles
+        function onProfilesChanged() { picker.syncCards() }
+    }
+    Component.onCompleted: syncCards()
+    function syncCards() {
+        profileIds.sync(Profiles.profiles.map(p => p.id))
+        if (list.currentIndex < 0 && list.count > 0)    // a view filled by inserts has no current card
+            list.currentIndex = 0
     }
 
     function reset() {
@@ -67,9 +81,14 @@ FocusScope {
         focus: true
         Accessible.role: Accessible.List
         Accessible.name: currentItem ? currentItem.Accessible.name : qsTr("Profiles")
-        model: Profiles.profiles
+        // By id (RUY-1881): a list told again after a save keeps each card, and the focus on the same person.
+        model: IdModel { id: profileIds }
 
-        delegate: ProfileCard { u: picker.u }
+        delegate: ProfileCard {
+            required property string itemId
+            u: picker.u
+            person: Profiles.profiles.find(p => p.id === itemId) ?? ({ name: "", tint: "transparent", picture: "", hasPin: false })
+        }
 
         onCurrentIndexChanged: Sfx.navigate()
         // When the automatic pairing windows have run out, A starts a new series first.

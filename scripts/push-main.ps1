@@ -13,7 +13,7 @@
 # A run made here counts only with exit code 0, the ALL GREEN line and (`test`) the green marker it wrote for this
 # HEAD (Get-RunGaps in green-marker.ps1, RUY-2051); the NOT PUSHED line names what was missing.
 #
-# Linux CI jobs (RUY-549, RUY-2192): the `shell` job (ci-shell-linux.sh) runs when shell/**, ci.yml or that script
+# Linux CI jobs (RUY-549, RUY-2192): the shell jobs (ci-shell-linux.sh, one run) run when shell/**, ci.yml or that script
 # differ from the commit in output\last-green-linux.txt; the `services` job's tests (ci-services-linux.sh) when what they
 # read (test-parts.json's `rust` inputs, ci.yml, the script) differs from output\last-green-linux-services.txt. Without
 # a marker, or when git cannot compare, the job runs. A red job (exit 10) refuses the push; a job that could not run (no

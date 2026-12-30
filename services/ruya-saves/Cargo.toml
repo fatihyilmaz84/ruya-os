@@ -19,10 +19,10 @@ blocking = "1"  # an answer of 32 MiB is read off the bus's executor
 event-listener = "5"  # Forget and the timer wait for a change of the state
 futures-lite = "2"
 getrandom = "0.2"  # the ids of the runs; already in the tree
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [dev-dependencies]
 ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface against api/dbus, the unit and the tables of the image
 serde = "1"  # a reply of any type; already in the tree
 serde_json = "1"  # the image's tables; already in the tree
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service", "p2p"] }  # p2p: the interface over a connected pair, no bus
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service", "p2p"] }  # p2p: the interface over a connected pair, no bus

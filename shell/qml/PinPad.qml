@@ -34,8 +34,9 @@ import RuyaShell
 //                      lockout as in "admin". With a deviceId the pad line (the pad's icon and name) sits
 //                      above the title; the other modes have none.
 // In the collect, admin and player modes Back on an empty pad also emits cancelled() (after closed()).
-// At a large UI size the whole pad is drawn in a smaller unit, `du`, so it lies between the top safe edge and the
-// hint bar (04 §5.15, RUY-2126). The item must fill the screen.
+// At a large UI size the pad is drawn in a smaller unit, `du`, so it lies between the top safe edge and the
+// hint bar (04 §5.15, RUY-2126). The message alone keeps the window's unit: it is what has to be read (RUY-2495).
+// The item must fill the screen.
 FocusScope {
     id: pad
 
@@ -99,20 +100,49 @@ FocusScope {
 
     // The pad's parts, in design px (times du).
     readonly property real dotSize: 22          // token-ok: component-local, 04 PIN pad
-    readonly property real messageHeight: 36    // token-ok: component-local, 04 PIN pad
+    readonly property real messageGlyph: 28     // token-ok: component-local, 04 PIN pad (FormSheet's line glyph)
     readonly property real keySize: 120         // token-ok: component-local, 04 PIN pad
     readonly property real keySpacing: 20       // token-ok: component-local, 04 PIN pad
 
-    // The pad's height at `u`, from the same numbers it is drawn with; `du` is `u` times what makes it fit.
+    // The message's room, in pixels and never fitted: one line of its text, always reserved, so at the default safe area
+    // the keys at a large UI size stay at least as large as at 100 % (04 §5.15). Two lines only where the window is too
+    // narrow for the longest sentence the pad words in this language: the window and the language decide, never the
+    // message that is up, so no key moves. The plate's `spaceXxs` above and below lies in the column's gaps.
+    readonly property real titleCap: width * (1 - 2 * Theme.safeArea)      // the title's and the message's widest
+    readonly property real messageChrome: (3 * Theme.spaceS + messageGlyph) * u     // the plate around the sentence
+    readonly property real messageLine: Math.round(Theme.typeCaption * Theme.lineFactor * u)
+    readonly property int messageLines: {
+        const sentences = ["wrong-pin", "pin-required", "unknown-profile", "not-allowed", "failed"]     // all a PIN try answers
+            .map(status => ProfileStatus.describe(status, 9, 0))
+        sentences.push(lockoutText(999), qsTr("PINs don't match"), qsTr("Could not sign in (%1).").arg("failed"))
+        return sentences.some(s => messageWidth(s) > titleCap - messageChrome - Theme.spaceS * u) ? 2 : 1   // a drawn line can be a little wider than measured
+    }
+    readonly property real messageRoom: messageLines * messageLine
+    // The size is read so that a binding is evaluated again with the font: advanceWidth() alone does not do that.
+    function messageWidth(sentence) {
+        return messageMetrics.font.pixelSize > 0 ? messageMetrics.advanceWidth(sentence) : 0
+    }
+
+    function lockoutText(secs) {
+        return qsTr("Too many attempts. Try again in %1 s.").arg(secs)
+    }
+    FontMetrics {
+        id: messageMetrics
+        font.pixelSize: Theme.typeCaption * pad.u
+    }
+
+    // The pad's height at `u` without that room, from the same numbers it is drawn with; `du` is `u` times what makes
+    // the whole fit. `keysHeight` is the drawn height of the keys step.
     readonly property real padLineNatural: Math.max(Theme.iconM * u, nameProbe.implicitHeight)
     readonly property real naturalHeight: (padLineShown ? padLineNatural + Theme.spaceM * u : 0)
-        + titleProbe.implicitHeight + (dotSize + messageHeight + 4 * (keySize + keySpacing) + 3 * Theme.spaceM) * u
+        + titleProbe.implicitHeight + (dotSize + 4 * (keySize + keySpacing) + 3 * Theme.spaceM) * u
     // The list of admins is not scaled: it shows fewer rows and scrolls.
-    readonly property real keysFit: Theme.bandFit(height, u, naturalHeight)
+    readonly property real keysFit: Theme.bandFit(height, u, naturalHeight, messageRoom)
+    readonly property real keysHeight: naturalHeight * keysFit + messageRoom
     readonly property real fit: choosing ? 1 : keysFit
     readonly property real du: u * fit
     // Where the title of the keys step starts; the list's starts there too (04 "PIN pad").
-    readonly property real keysTop: (height - naturalHeight * keysFit) / 2 + Theme.bandShift(height, u, naturalHeight * keysFit)
+    readonly property real keysTop: (height - keysHeight) / 2 + Theme.bandShift(height, u, keysHeight)
 
     // Closed from outside, as with Back, whatever is typed.
     function giveUp() {
@@ -500,7 +530,6 @@ FocusScope {
         // inside it), so the instruction stays whatever the language puts after the name ("%1 için PIN
         // girin"): `frameMetrics` measures the sentence around an empty name and `nameMetrics` fits the name
         // into what is left. A Turkish sentence puts no suffix on "%1". The accessible name is the whole title.
-        readonly property real titleCap: pad.width * (1 - 2 * Theme.safeArea)
         function titled(name) { return pad.titleSentence.replace("%1", () => name) }   // an empty name too: never a bare "%1"
 
         TextMetrics {
@@ -512,7 +541,7 @@ FocusScope {
             id: nameMetrics
             font: pinTitle.font
             elide: Text.ElideRight
-            elideWidth: Math.max(0, content.titleCap - frameMetrics.advanceWidth)
+            elideWidth: Math.max(0, pad.titleCap - frameMetrics.advanceWidth)
             text: pad.titleName
         }
 
@@ -545,7 +574,7 @@ FocusScope {
             id: pinTitle
             objectName: "pinTitle"
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(implicitWidth, content.titleCap)
+            width: Math.min(implicitWidth, pad.titleCap)
             height: titleProbe.implicitHeight * pad.fit
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight          // a prompt from a caller, which has no name to cut
@@ -584,7 +613,9 @@ FocusScope {
                 width: adminList.width
                 height: adminList.rowHeight
                 u: pad.u
-                swatch: admin?.tint ?? "transparent"
+                personName: admin?.name ?? ""
+                personColor: admin?.tint ?? "transparent"
+                personPicture: admin?.picture ?? ""
                 label: admin?.name ?? ""
                 opacity: index === adminList.peekIndex && !activeFocus ? Theme.peekOpacity : 1
                 onActivated: pad.chooseAdmin(itemId)
@@ -620,21 +651,61 @@ FocusScope {
             }
         }
 
-        // Always reserved (RUY-662): the row is 36 u high, empty or not, so the keys never move when the
-        // message comes or goes. An empty row of width 0 was left out by the Column.
+        // Always reserved (RUY-662), so the keys never move when the message comes or goes. The `error` glyph and the
+        // sentence as on a form sheet's line (RUY-2128), on an opaque plate: the page behind the scrim would be read
+        // through them.
         Item {
             objectName: "pinMessageLine"
             visible: !pad.choosing
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.max(1, pinMessage.implicitWidth)   // a Column leaves out a zero-width row
-            height: pad.messageHeight * pad.du
+            width: pad.titleCap
+            height: pad.messageRoom
+
+            Rectangle {
+                id: messagePlate
+                objectName: "pinMessagePlate"
+                readonly property real inset: Theme.spaceS * pad.u
+                // Around what is drawn: the text's box is the whole room, its words stand in the middle of it.
+                x: (pinMessage.width - words) / 2
+                anchors.verticalCenter: parent.verticalCenter
+                readonly property real words: Math.ceil(pinMessage.contentWidth)
+                visible: pinMessage.text !== ""
+                width: visible ? pinMessage.x + words + inset : 0
+                height: pinMessage.lineCount * pad.messageLine + 2 * Theme.spaceXxs * pad.u
+                radius: Theme.radiusS * pad.u
+                color: Theme.panel
+
+                Icon {
+                    objectName: "pinMessageGlyph"
+                    x: messagePlate.inset
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "error"
+                    u: pad.u
+                    size: pad.messageGlyph
+                    color: Theme.errorText
+                }
+            }
             Text {
                 id: pinMessage
                 objectName: "pinMessage"
+                x: messagePlate.inset + (pad.messageGlyph + Theme.spaceS) * pad.u
+                anchors.verticalCenter: parent.verticalCenter
+                // Never from its own text: a width from implicitWidth stays the last sentence's with Fedora's Qt, and one
+                // from FontMetrics cuts the sentence with Windows' Qt.
+                width: Math.max(1, parent.width - x - messagePlate.inset)
+                horizontalAlignment: Text.AlignHCenter
                 textFormat: Text.PlainText
-                text: pad.locked ? qsTr("Too many attempts. Try again in %1 s.").arg(pad.lockSecs) : pad.message
-                color: Theme.errorText
-                font.pixelSize: Theme.typeCaption * pad.du
+                wrapMode: Text.Wrap
+                maximumLineCount: pad.messageLines
+                elide: Text.ElideRight
+                lineHeight: pad.messageLine
+                lineHeightMode: Text.FixedHeight
+                verticalAlignment: Text.AlignVCenter
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                text: pad.locked ? pad.lockoutText(pad.lockSecs) : pad.message
+                color: Theme.text
+                font.pixelSize: Theme.typeCaption * pad.u
             }
         }
 

@@ -67,6 +67,8 @@ Item {
             DeviceSettings.language = "en"
             Display.setUiScale(0)
             clearToasts()
+            Profiles.mockSetRole("p1", "admin")             // a test takes it away
+            Thermal.mockSet("mock:cpu", "cpu", 50, "normal")
             if (tc.shell)
                 tc.shell.destroy()
             tc.shell = null
@@ -729,6 +731,55 @@ Item {
             compare(toasts().some(t => t.startsWith("Ruya Stick not")), data.told === true, toasts().join())
         }
 
+        // RUY-2495: the admin's word on the card was one person's. A refused add keeps it for Try again, never for the next one.
+        function test_an_approval_ends_with_its_person_data() {
+            return [{ tag: "typed, then a guest", who: "standard", next: () => Profiles.switchTo("p3", "") },
+                    { tag: "an admin's own, then a guest", who: "admin", next: () => Profiles.switchTo("p3", "") },
+                    { tag: "the role is lost", who: "admin", next: () => Profiles.mockSetRole("p1", "standard") }]
+        }
+        function test_an_approval_ends_with_its_person(data) {
+            plug("free")
+            start(data.who)
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockFault("failed")                    // an answer that offers Try again
+            press("gameDriveGo")
+            if (data.who !== "admin")
+                enterPin("1234")
+            cardOpen("refused")
+            const sent = calls("addLocation")
+            const person = Profiles.person
+            data.next()
+            tryVerify(() => Profiles.person !== person)
+            tryVerify(() => !card().shown && !card().opened, 2000, "the card is over")
+            GameData.mockFault("")
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            wait(20)
+            compare(calls("addLocation"), sent, "nothing goes out")
+        }
+
+        // RUY-2495: a card that ends while something lies over it moves no focus; when that goes, the keys are on the
+        // page. (Guide does nothing over a dialog, so the Hub cannot come over this card; a notice can.)
+        function test_a_card_that_ends_under_a_notice_takes_no_focus() {
+            plug("free")
+            start("admin")
+            tryVerify(() => GameDrives.stateOf("vol-stick") === "free")
+            choose("use")
+            cardOpen("ask")
+            GameData.mockReplyDelay(500)
+            press("gameDriveGo")
+            cardOpen("busy")
+            Thermal.mockSet("mock:cpu", "cpu", 97, "critical")
+            const onNotice = () => tc.shell.hasAncestor(host.Window.activeFocusItem, find("thermalNotice"))
+            tryVerify(onNotice, 2000, "the notice has the keys")
+            tryVerify(() => !card().opened, 3000, "the add ended")
+            verify(onNotice(), "and keeps them")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("paneStorage").activeFocus, 2000, "back on the Storage pane")
+        }
+
         // ---- a drive that goes and comes ----
         function test_rows_change_in_place_when_the_drive_goes_and_comes() {
             plug("added", { entries: 214, bytes: 18400000000 })
@@ -875,6 +926,7 @@ Item {
             compare(text("gameDriveTitle"), "Stop using Ruya Stick for games?")
             compare(text("gameDriveFacts"), "Its 214 games leave the library, for every profile.")
             verify(text("gameDriveBody").includes("Use the drive for games again to add them back."))
+            verify(text("gameDriveBody").endsWith("Pins, names, matches, apps and controls you chose for these games are lost."))
             press("gameDriveGo")
             enterPin("1234")
             tryVerify(() => !card().shown, 3000)

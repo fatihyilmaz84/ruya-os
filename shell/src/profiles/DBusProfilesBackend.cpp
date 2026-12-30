@@ -27,9 +27,10 @@ QList<GuestInfo> parseGuests(const QDBusArgument &arg)
     arg.beginArray();
     while (!arg.atEnd()) {
         GuestInfo g;
+        QString colour; // on the wire, not drawn: a guest is the grey person (04 section 5.19)
         uint number = 0;
         arg.beginStructure();
-        arg >> g.id >> g.avatar >> number;
+        arg >> g.id >> colour >> number;
         arg.endStructure();
         g.number = int(number);
         out.append(g);
@@ -144,20 +145,20 @@ void DBusProfilesBackend::createProfile(int requestId, const QString &adminId, c
     });
 }
 
-void DBusProfilesBackend::setPin(const QString &id, const QString &oldPin, const QString &newPin)
+void DBusProfilesBackend::setPin(int requestId, const QString &id, const QString &oldPin, const QString &newPin)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("SetPin"));
     msg << id << oldPin << newPin;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, requestId, id](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString, uint, uint> reply = *w;   // status, attempts_left, retry_after_secs
         if (!reply.isValid()) {
-            emit setPinFinished(id, QStringLiteral("failed"), 0, 0);
+            emit setPinFinished(id, QStringLiteral("failed"), 0, 0, requestId);
             return;
         }
         const QString status = reply.argumentAt<0>();
-        emit setPinFinished(id, status, int(reply.argumentAt<1>()), int(reply.argumentAt<2>()));
+        emit setPinFinished(id, status, int(reply.argumentAt<1>()), int(reply.argumentAt<2>()), requestId);
         if (status == QLatin1String("ok"))
             refresh();                                        // hasPin changed
     });
@@ -175,19 +176,19 @@ void DBusProfilesBackend::updateProfile(int requestId, const QString &id, const 
     });
 }
 
-void DBusProfilesBackend::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
+void DBusProfilesBackend::deleteProfile(int requestId, const QString &adminId, const QString &adminPin, const QString &id)
 {
     auto msg = QDBusMessage::createMethodCall(Service, Path, Interface, QStringLiteral("DeleteProfile"));
     msg << adminId << adminPin << id;
     auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(msg), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, requestId, id](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString, uint, uint> reply = *w;   // status, attempts_left, retry_after_secs
         if (!reply.isValid()) {
-            emit deleteFinished(id, QStringLiteral("failed"), 0, 0);
+            emit deleteFinished(id, QStringLiteral("failed"), 0, 0, requestId);
             return;
         }
-        emit deleteFinished(id, reply.argumentAt<0>(), int(reply.argumentAt<1>()), int(reply.argumentAt<2>()));
+        emit deleteFinished(id, reply.argumentAt<0>(), int(reply.argumentAt<1>()), int(reply.argumentAt<2>()), requestId);
     });
 }
 

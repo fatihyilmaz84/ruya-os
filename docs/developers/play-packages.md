@@ -149,7 +149,7 @@ Required: `format`, `id`, `name`, `version`, `build`, `art` and `run` (with `art
 | `players.max` | The most players. Required when `players` is present. |
 | `players.modes` | Any of `single`, `local`, `online`. |
 | `controller` | `full`, `partial` or `none`: the same meaning as `x-ruya-controller` ([Controller input](controller-input.md)). The Store's gamepad filter reads it. |
-| `controller_pads` | `match` or `xbox`: which controller your game is to see ([Which controller your game sees](controller-input.md#which-controller-your-game-sees-experimental)). Leave it out unless the console's own rule is wrong for your game. A console from before this key ignores it. Check the spelling: a misspelt key is ignored too, not refused. *Experimental; checked and stored, not used by a launch yet (planned).* |
+| `controller_pads` | `match` or `xbox`: which controller your game is to see ([Which controller your game sees](controller-input.md#which-controller-your-game-sees-experimental)). Leave it out unless the console's own rule is wrong for your game. A console from before this key ignores it. Check the spelling: a misspelt key is ignored too, not refused. *Experimental, built RUY-2303: the console reads it at each start of your game, after the player's own choice; checks in the VM and on hardware pending.* |
 | `age_rating` | OARS 1.1 content answers, as in AppStream ([AppStream metadata](appstream-metadata.md)). Missing means "Not rated", never "All ages". |
 | `age_rating.scheme` | Always `oars-1.1`. Required when `age_rating` is present. |
 | `age_rating.content` | A map of OARS attribute to level, for example `"violence-cartoon": "mild"`. |
@@ -503,7 +503,7 @@ By trust tier: a `developer` (signed) package gets low and medium freely, and hi
 { "permissions": { "platform": ["lifecycle"] } }
 ```
 
-The key alone tells your game nothing: call `org.ruyaos.Platform1.Lifecycle.Register` once after start ([Lifecycle events](fullscreen-and-lifecycle.md#lifecycle-events-experimental), sample `samples/platform-demo`). You learn of a pause after it (`Resume`), not before; `Stopping` comes before the console closes you (Close app, power off).
+The key alone tells your game nothing. The short way is the library `ruya-lifecycle`, one call per frame ([its quick start](fullscreen-and-lifecycle.md#quick-start-save-when-you-are-closed)); without it, call `org.ruyaos.Platform1.Lifecycle.Register` once after start (sample `samples/platform-demo`). You learn of a pause after it (`Resume`), not before; `Stopping` comes before the console closes you (Close app, power off).
 
 The player reads it as "Is told when it is paused or closed", low risk: an unsigned package with it installs in developer mode, and an update that adds it is shown as "The update adds: ...".
 

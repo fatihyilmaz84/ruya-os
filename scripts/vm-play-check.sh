@@ -81,7 +81,7 @@
 #          payload/run, a wrapper that passes the command's arguments on and logs the sha1 of --rom), installed unsigned
 #          (developer mode, from incoming/) under its own id (<id>_romdoor) and started as a profile. Build 1 has no
 #          requires.rom (it asks for a pick): `flatpak info --show-permissions` has no [System Bus Policy] line, and the
-#          game cannot reach Platform1 (its log says "no system bus" or "no Platform service", never Register or a ROM).
+#          game cannot reach Platform1 (its log, with the SDK's RUYA_DEBUG=1, says "ruya: no system bus" or "ruya: the console's service is not there", never "Register: ok" or a ROM).
 #          Build 2, the update with the sample's own requires.rom (system chip8, the test ROM's SHA-1 and size, asserted
 #          equal to what c8_rom makes), installs without an admin gate and has exactly `[System Bus Policy]
 #          org.ruyaos.Platform1=talk`. Before the starts what the package page asks before an install (RUY-2009): Play1
@@ -89,7 +89,7 @@
 #          the seeded entry, of another SHA-1 no entry. Three starts of it: (1) Session1.Launch, the launcher asks the door by hash, the
 #          shell answers once with the seeded entry (AnswerAccess as ruya-shell, never root: vm-platform-check.sh
 #          answer_once) and the port gets `--rom /proc/self/fd/N`: its log has the sha1 of that fd and "ROM <crc32 and
-#          24 zeros>: 418 bytes" (chip8 --rom opens no bus and names the ROM by its CRC-32); (2) Session1.LaunchItem of
+#          24 zeros>: 418 bytes" (chip8 --rom asks for no ROM and names it by its CRC-32); (2) Session1.LaunchItem of
 #          rom:<id> after SetPlayWith item:rom:<id> for the port (answer_once is NOT armed: it could pass by answering the card, the
 #          wrong path): the launcher gets the ROM through HeldChanged, and the door's journal shows one launch record
 #          with it, bound to the instance;
@@ -101,11 +101,11 @@
 #          PLAY_CHIP8_HEX, PLAY_ROMPKG), vm-platform-check.sh and vm-roms-check.sh next to this script; without the
 #          first three it exits 2, SKIPPED
 #   lifecycle RUY-2365 (ADR-039 amendment 4): rom-door's package without requires.rom under its own id (<id>_life).
-#          Build 1 asks for nothing: no [System Bus Policy] line, and the game says "no system bus" or "no Platform
-#          service", never Register. Build 2, the update with permissions.platform ["lifecycle"], installs without an
-#          admin gate and has exactly the door's line; started as a profile it says "Register: ok", and after
+#          Build 1 asks for nothing: no [System Bus Policy] line, and the game's SDK (RUYA_DEBUG=1) says "no system bus" or
+#          "the console's service is not there", never "Register: ok". Build 2, the update with permissions.platform ["lifecycle"], installs without an
+#          admin gate and has exactly the door's line; started as a profile it says "ruya: Register: ok", and after
 #          Session1.Stop (chip8 --pick waits on the door's card, which nobody answers) "Stopping: saving, N ms left" then
-#          "SaveDone: ok", and it ends as quit. Needs what rom-door needs, and is SKIPPED (exit 2) without it
+#          "ruya: SaveDone: ok", and it ends as quit. Needs what rom-door needs, and is SKIPPED (exit 2) without it
 #   rom-tile RUY-1994 (ADR-048 A24): rom-door's build 2 under its own id (<id>_romtile), started five times as rom:<id> after
 #          SetPlayWith: no Manage.AccessRequested for it on the bus (busctl monitor of Platform1), every RequestRomAccess
 #          of the launcher ended, five launch records with the ROM, and the port's log has the ROM's sha1 each time. An INFO
@@ -262,7 +262,10 @@
 #          setting it to <n>. `check` uses it (RUY-900, ADR-038): the install stamps a generation;
 #          set back to 0 with the service stopped, the next start commits the app again (log line
 #          "recommitted play.<id>", a new commit, the generation stamped, the runners' point in the
-#          metadata), and the start after that plans no recommit for it
+#          metadata), and the start after that plans no recommit for it. Then (RUY-2502) the device key is
+#          dated 2020-01-01, and the app's head exported again an hour and then a year ahead (signed
+#          with gpg's clock faked in a copy of the key's home) is updated to, after which the same
+#          recommit still installs a new commit, which keeps that date
 #   Every mode that installs uses its own package id (RUY-877): "<id>_c<run>" for check (one
 #   fresh id per run, RUY-879; its signed-A/B steps need one id within the run, on purpose; rom-build too),
 #   "<id>_verify" for verify and "<id>_perms" for perms (pkg_id), written into a copy of the sample's
@@ -773,6 +776,7 @@ for a in "$@"; do
     [ "$prev" = --rom ] && sha1sum "$a" >> "$log" 2>&1
     prev="$a"
 done
+export RUYA_DEBUG=1 # the SDK's own lines, which the checks read
 exec "$d/lib/ld-linux-x86-64.so.2" --library-path "$d/lib" "$d/chip8" "$@" --headless 60 >> "$log" 2>&1
 RUN
     chmod 0755 "$out/payload/run" "$out/payload/lib/ld-linux-x86-64.so.2"
@@ -794,19 +798,22 @@ rom_log_judge() {
     grep -qxF "$want" "$1" || { echo "the port's log has no '$want': $(tr '\n' ' ' < "$1" | cut -c1-300)"; return 1; }
 }
 
+# What a game's SDK prints with RUYA_DEBUG=1 when its sandbox cannot reach Platform1.
+NO_DOOR_LINE="^ruya: (no system bus: |the console's service is not there)"
+
 # life_log_judge <log> closed|open: what the game's log must say in the lifecycle mode. closed: chip8 could not reach
-# Platform1 and never registered. open: it registered, was told Stopping and answered SaveDone, in that order. Prints
+# Platform1 and never registered (the lines "ruya: " are ruya-bus's, with RUYA_DEBUG=1). open: it registered, was told Stopping and answered SaveDone, in that order. Prints
 # nothing and returns 0, else the reason.
 life_log_judge() {
     local said
     [ -f "$1" ] || { echo "no log at $1"; return 1; }
     said="$(tr '\n' ' ' < "$1" | cut -c1-300)"
     if [ "$2" = closed ]; then
-        grep -qE '^(no system bus|no Platform service): ' "$1" && ! grep -q '^Register' "$1" && return 0
+        grep -qE "$NO_DOOR_LINE" "$1" && ! grep -q '^ruya: Register: ok$' "$1" && return 0
         echo "the game reached Platform1, or did not say it could not: $said"
         return 1
     fi
-    awk '/^Register: ok$/ && n == 0 {n = 1} /^Stopping: saving, [0-9]+ ms left$/ && n == 1 {n = 2} /^SaveDone: ok$/ && n == 2 {n = 3} END {exit n != 3}' "$1" \
+    awk '/^ruya: Register: ok$/ && n == 0 {n = 1} /^Stopping: saving, [0-9]+ ms left$/ && n == 1 {n = 2} /^ruya: SaveDone: ok$/ && n == 2 {n = 3} END {exit n != 3}' "$1" \
         || { echo "want Register: ok, then Stopping, then SaveDone: ok: $said"; return 1; }
 }
 
@@ -984,6 +991,37 @@ recommit_check() { # <id>
     journalctl -u ruya-play.service --since "$t" -o cat | grep -q "Recommit { id: \"$id\" }" \
         && bad "play.$id is planned for a recommit again on an unchanged generation" \
         || ok "a second start plans no recommit for play.$id"
+}
+
+# RUY-2502: a console whose clock was ahead. The device key has a fixed date, and an app committed an hour and
+# then a year ahead still takes the service's next commit (without it Flatpak refuses it: "Update is older than
+# current version"). The ahead commit is the app's head exported again, dated so and signed with a copy of the
+# device key's home whose gpg.conf fakes gpg's clock; the VM's clock is never touched.
+clock_ahead_check() { # <id>
+    local id="$1" ref="app/play.$1/x86_64/stable" listed key ahead now stamp dir shown
+    listed="$(gpg --batch --homedir "$state/gnupg" --list-secret-keys --with-colons 2>/dev/null)"
+    shown="$(echo "$listed" | awk -F: '$1 == "sec" { print $6; exit }')"
+    [ "$shown" = 1577836800 ] && ok "the device key is dated 2020-01-01" || bad "the device key is dated ${shown:-nothing}, not 1577836800 (2020-01-01)"
+    key="$(echo "$listed" | awk -F: '$1 == "fpr" { print $10; exit }')"
+    for ahead in 3600 31536000; do
+        now="$(date +%s)"
+        stamp="$(date -u -d "@$((now + ahead))" +%Y-%m-%dT%H:%M:%SZ)"
+        dir="$work/ahead-$ahead"
+        shown=installed
+        rm -rf "$dir" "$dir.gnupg"
+        cp -a "$state/gnupg" "$dir.gnupg" && echo "faked-system-time $((now + ahead))" >"$dir.gnupg/gpg.conf" \
+            && ostree checkout "--repo=$state/repo" --user-mode "$ref" "$dir" \
+            && flatpak build-export "--gpg-sign=$key" "--gpg-homedir=$dir.gnupg" --arch=x86_64 "--timestamp=$stamp" "$state/repo" "$dir" stable >/dev/null \
+            && flatpak update --system -y --noninteractive "play.$id" >/dev/null \
+            || shown=""
+        gpgconf --homedir "$dir.gnupg" --kill all >/dev/null 2>&1
+        [ -n "$shown" ] || { bad "cannot install play.$id committed $ahead s ahead"; return; }
+        recommit_check "$id"
+        shown="$(ostree show "--repo=$state/repo" "$ref" | sed -n 's/^Date:  *//p' | head -1)"
+        [ "$shown" = "$(date -u -d "$stamp" '+%Y-%m-%d %H:%M:%S +0000')" ] \
+            && ok "the commit after one $ahead s ahead keeps its date" || bad "the commit after one $ahead s ahead is dated $shown, not $stamp"
+        rm -rf "$dir" "$dir.gnupg"
+    done
 }
 
 # --- launching the installed samples as a profile (RUY-902) -----------------------------------------
@@ -2827,12 +2865,12 @@ rom_door_checks() {
     [ -z "$bus" ] && ok "play.$appid has no system-bus line" || bad "play.$appid without requires.rom has: $bus"
     start_app "play.$appid" 1 || return
     rom_end 1 "chip8 without the door ends by itself" || return
-    if grep -qE '^(no system bus|no Platform service): ' "$log"; then
-        ok "chip8 cannot reach Platform1: $(grep -m1 -E '^(no system bus|no Platform service): ' "$log")"
+    if grep -qE "$NO_DOOR_LINE" "$log"; then
+        ok "chip8 cannot reach Platform1: $(grep -m1 -E "$NO_DOOR_LINE" "$log")"
     else
         bad "chip8 without requires.rom: $(tr '\n' ' ' < "$log" 2>&1 | cut -c1-300)"
     fi
-    grep -qE '^(Register: |ROM )' "$log" && bad "chip8 without requires.rom reached the door: $(grep -E '^(Register: |ROM )' "$log" | tr '\n' ' ')" \
+    grep -qE '^(ruya: Register: ok|ROM )' "$log" && bad "chip8 without requires.rom reached the door: $(grep -E '^(ruya: Register: ok|ROM )' "$log" | tr '\n' ' ')" \
         || ok "no Register and no ROM without requires.rom"
 
     echo "--- build 2, the update with the sample's requires.rom: the door's one line"
@@ -2904,7 +2942,7 @@ lifecycle_checks() {
     rm -f "$log"
     start_app "play.$appid" 2 || return
     have=$((SECONDS + 60))
-    until grep -q '^Register: ' "$log" 2>/dev/null; do
+    until grep -q '^ruya: Register: ok$' "$log" 2>/dev/null; do
         [ "$SECONDS" -gt "$have" ] && { bad "the game did not register within 60 s: $(tr '\n' ' ' < "$log" 2>&1 | cut -c1-300)"; return; }
         sleep 1
     done
@@ -3457,6 +3495,7 @@ flatpak list --system --app --columns=application | grep -qx "play.$appid" && ok
 flatpak info --system --show-metadata "play.$appid" 2>/dev/null | grep -q '^command=/app/launcher/bin/ruya-play-launch' && ok "the generated metadata runs the launcher" || bad "the generated metadata has no launcher command"
 [ "$(generation "$state/state/installed.json" "$appid")" -ge 1 ] 2>/dev/null && ok "the install stamped a metadata generation" || bad "installed.json has no metadata generation for $appid"
 recommit_check "$appid"
+clock_ahead_check "$appid"
 n=0; listed=""
 while [ "$n" -lt 20 ]; do
     listed="$(as_shell busctl --system --json=short call org.ruyaos.Library1 /org/ruyaos/Library1 org.ruyaos.Library1 ListItems s "" | parse items)"

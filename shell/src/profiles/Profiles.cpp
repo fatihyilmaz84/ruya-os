@@ -5,6 +5,7 @@
 #include "DeviceSettings.h"
 #include "Input.h"
 #include "MockProfilesBackend.h"
+#include "ProfileAvatars.h"
 #include "ProfileColors.h"
 
 #include <algorithm>
@@ -23,6 +24,7 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
                 {QStringLiteral("avatar"), p.avatar},
                 {QStringLiteral("color"), p.color},
                 {QStringLiteral("tint"), ruya::profileColorValue(p.color)},
+                {QStringLiteral("picture"), ruya::profileAvatarPicture(p.avatar)},
                 {QStringLiteral("role"), p.role},
                 {QStringLiteral("hasPin"), p.hasPin},
             });
@@ -40,7 +42,6 @@ Profiles::Profiles(std::unique_ptr<ProfilesBackend> backend, QObject *parent)
         for (const GuestInfo &g : list) {
             out.append(QVariantMap{
                 {QStringLiteral("id"), g.id},
-                {QStringLiteral("tint"), g.avatar},
                 {QStringLiteral("number"), g.number},
             });
         }
@@ -110,6 +111,8 @@ Profiles *Profiles::create(QQmlEngine *qmlEngine, QJSEngine *)
         backend = std::make_unique<DBusProfilesBackend>();
     auto *profiles = new Profiles(std::move(backend));
     profiles->m_engine = qmlEngine; // Input is looked up when it is needed (RUY-468)
+    if (DeviceSettings *device = profiles->settings())
+        connect(device, &DeviceSettings::languageChanged, profiles, &Profiles::avatarsChanged);
     return profiles;
 }
 
@@ -228,6 +231,28 @@ QString Profiles::nameOf(const QString &id) const
     return {};
 }
 
+QVariantList Profiles::colors()
+{
+    QVariantList out;
+    for (const ruya::ProfileColor &c : ruya::ProfileColors) {
+        out.append(QVariantMap{{QStringLiteral("id"), QString::fromLatin1(c.id)},
+                               {QStringLiteral("value"), QString::fromLatin1(c.value)}});
+    }
+    return out;
+}
+
+QVariantList Profiles::avatars()
+{
+    QVariantList out;
+    for (const ruya::ProfileAvatar &a : ruya::ProfileAvatars) {
+        const QString id = QString::fromLatin1(a.id);
+        out.append(QVariantMap{{QStringLiteral("id"), id},
+                               {QStringLiteral("name"), QCoreApplication::translate("Avatars", a.name)},
+                               {QStringLiteral("picture"), ruya::profileAvatarPicture(id)}});
+    }
+    return out;
+}
+
 void Profiles::refresh()
 {
     m_backend->refresh();
@@ -251,9 +276,11 @@ int Profiles::createProfile(const QString &adminId, const QString &adminPin, con
     return requestId;
 }
 
-void Profiles::setPin(const QString &id, const QString &oldPin, const QString &newPin)
+int Profiles::setPin(const QString &id, const QString &oldPin, const QString &newPin)
 {
-    m_backend->setPin(id, oldPin, newPin);
+    const int requestId = ++m_lastRequest;
+    m_backend->setPin(requestId, id, oldPin, newPin);
+    return requestId;
 }
 
 int Profiles::updateProfile(const QString &id, const QVariantMap &changes)
@@ -263,9 +290,11 @@ int Profiles::updateProfile(const QString &id, const QVariantMap &changes)
     return requestId;
 }
 
-void Profiles::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
+int Profiles::deleteProfile(const QString &adminId, const QString &adminPin, const QString &id)
 {
-    m_backend->deleteProfile(adminId, adminPin, id);
+    const int requestId = ++m_lastRequest;
+    m_backend->deleteProfile(requestId, adminId, adminPin, id);
+    return requestId;
 }
 
 int Profiles::verifyAdmin(const QString &adminId, const QString &adminPin)
@@ -330,6 +359,12 @@ void Profiles::mockSetName(const QString &id, const QString &name)
 {
     if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))
         mock->setName(id, name);
+}
+
+void Profiles::mockSetAvatar(const QString &id, const QString &avatar)
+{
+    if (auto *mock = qobject_cast<MockProfilesBackend *>(m_backend.get()))
+        mock->setAvatar(id, avatar);
 }
 
 void Profiles::mockHoldTries(bool hold)

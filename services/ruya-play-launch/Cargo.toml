@@ -26,7 +26,7 @@ libc = "0.2"  # kill(-pgid) for a setup step that ran out of time, fcntl for the
 # The ROM door's client (ADR-039 amendment 2): a unix-socket bus connection only (`connect_bus`),
 # EXTERNAL auth by geteuid, no NSS lookup on a client connection (already in the tree, as every
 # service's).
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 futures-lite = "2"  # the wait for a signal against a timer
 async-io = "2"  # that timer
 serde = "1"  # the bounds of a typed door call

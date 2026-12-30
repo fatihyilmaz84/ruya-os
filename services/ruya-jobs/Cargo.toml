@@ -10,7 +10,7 @@ rust-version.workspace = true
 ruya-calendar = { path = "../ruya-calendar" }  # local days, YYYY-MM-DD
 ruya-fs = { path = "../ruya-fs" }  # the job table's atomic 0600 write and its link-free read (RUY-1330; pulls only rustix)
 serde_json = "1"  # the ledger file and the job table's header (already in the tree)
-zbus = { version = "6.9", default-features = false }  # the a{sv} of the served job record: the wire types alone
+zbus = { version = "6.11", default-features = false }  # the a{sv} of the served job record: the wire types alone
 
 [dev-dependencies]
 tempfile = "3"

@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::mem::size_of;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
+use std::time::Duration;
 
 use crate::pad::{
     code, OutEvent, Rumble, VIRTUAL_AXES, VIRTUAL_BUS_USB, VIRTUAL_KEYS, VIRTUAL_NAME,
@@ -334,8 +335,10 @@ impl UhidPort {
 }
 
 impl Port for UhidPort {
-    fn receive(&self, event: &mut [u8]) -> io::Result<usize> {
-        if !readable(&self.file, READER_WAIT_MS) {
+    fn receive(&self, event: &mut [u8], wait: Duration) -> io::Result<usize> {
+        // Up to the next whole millisecond: cut off, the caller would come back before its time.
+        let ms = wait.as_micros().div_ceil(1000) as i32;
+        if !readable(&self.file, ms) {
             return Ok(0);
         }
         none_yet((&self.file).read(event))

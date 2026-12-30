@@ -12,16 +12,19 @@ FocusScope {
     // The end of a device's address that follows the label, " (00:05)" (DeviceIcons.shownParts, RUY-21): when the
     // label is too long, it is cut before this tail, which stays whole (04 section 3, "Names from outside").
     property string labelTail: ""
-    // Optional colour dot before the label (e.g. a profile's avatar colour).
-    property color swatch: "transparent"
-    readonly property bool hasSwatch: swatch.a > 0
+    // A row about a person (04 §5.19): their disc before the label, decorative (the label names them). A
+    // `personColor` with no alpha is no disc; the name gives the letter, `personPicture` the avatar.
+    property string personName
+    property color personColor: "transparent"
+    property url personPicture
+    readonly property bool hasPerson: personColor.a > 0
     // Optional icon before the label (a name from Icon.qml, e.g. a device's kind, T-199). Decorative:
-    // what it shows is also in the label or the accessible value. Not together with a swatch.
+    // what it shows is also in the label or the accessible value. Not together with a person.
     property string iconName
     // The icon a kind brings when the row sets none (the message row's `info`, RUY-512).
     property string defaultIconName
     readonly property string shownIconName: iconName !== "" ? iconName : defaultIconName
-    readonly property bool hasIcon: (shownIconName !== "" || iconSource !== "") && !hasSwatch
+    readonly property bool hasIcon: (shownIconName !== "" || iconSource !== "") && !hasPerson
     // A picture in the icon slot (RUY-48: a game's own icon on the Activity page): a path or URL. While
     // it loads, and when it fails, the glyph of `iconName` shows (set one as the fallback).
     property string iconSource
@@ -29,10 +32,10 @@ FocusScope {
     // Optional controller button in the icon slot (RUY-465, 04 §5): a `ButtonGlyph` at `glyphSize`
     // (the size of `iconM`) for a row about one button (Remap buttons): the glyph of that button
     // position on a pad of `glyphFamily` (RUY-41). The button's name is the label, so the glyph is
-    // decorative too. Not together with a swatch or an icon.
+    // decorative too. Not together with a person or an icon.
     property string glyphPosition
     property string glyphFamily
-    readonly property bool hasGlyph: glyphPosition !== "" && !hasSwatch && !hasIcon
+    readonly property bool hasGlyph: glyphPosition !== "" && !hasPerson && !hasIcon
 
     // The row is there but cannot be used now (an audio output that is not connected, T-348): its label
     // and icon are drawn at Theme.disabledOpacity (a value text, e.g. the reason, stays whole). It still takes
@@ -53,7 +56,7 @@ FocusScope {
     // How far from the row's leading edge the label starts (an action's is centred instead) and how wide it wants to be, whole
     // (SettingRow gives the value what is left, RUY-609). Not `labelText.x`: in a mirrored layout that follows from the
     // label's width, which is made from this (a binding loop, RUY-2070).
-    readonly property real labelLeft: (hasSwatch ? Theme.spaceXxxl
+    readonly property real labelLeft: (hasPerson ? Theme.spaceXxxl
                                        : hasIcon || hasGlyph ? Theme.spaceL + Theme.iconM + Theme.spaceS
                                        : Theme.spaceL) * u
     // From metrics that never cut, not from `labelText.implicitWidth` (the width of the text after the tail cut) and not
@@ -215,15 +218,14 @@ FocusScope {
         color: Theme.glassBorder
     }
 
-    Rectangle {
-        id: swatchDot
-        objectName: "swatch"
-        visible: control.hasSwatch
+    PersonDisc {
+        objectName: "rowPerson"
+        visible: control.hasPerson
         anchors { left: parent.left; leftMargin: Theme.spaceM * control.u; verticalCenter: parent.verticalCenter }
-        width: 40 * control.u
-        height: width
-        radius: width / 2
-        color: control.swatch
+        width: control.hasPerson ? Theme.statusAvatarSize * control.u : 0
+        name: control.personName
+        fill: control.personColor
+        picture: control.hasPerson ? control.personPicture : ""
     }
 
     Image {

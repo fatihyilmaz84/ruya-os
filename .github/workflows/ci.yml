@@ -175,13 +175,17 @@ jobs:
           pwsh -NoProfile -File ../scripts/lint-dev-docs.ps1 -ApisJson ../output/apis.json
           cargo run --locked -q -p ruya-platform --features dev-mock --bin ruya-platform-conformance -- coverage --apis ../output/apis.json
 
-  shell:
+  # The shell on Fedora's Qt, in jobs beside each other (RUY-2523: one job ran into its limit of 45 minutes):
+  # shell-build, then the parts of shell-tests with its test program; shell-kit on its own; `shell` is the verdict.
+  # scripts/ci-shell-linux.sh runs the same steps on this PC, one after another.
+  shell-build:
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install Qt
+      - &install-qt
+        name: Install Qt
         run: dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel qt6-qttools-devel qt6-linguist qt6-qtshadertools-devel qt6-qtbase-private-devel qt6-qtwayland-devel qt6-qtimageformats pulseaudio-libs-devel pipewire wireplumber pipewire-pulseaudio pulseaudio-utils dbus-daemon findutils gawk
       - name: Build
         run: cmake -S shell -B shell/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYA_COMPOSITOR=ON -DRUYA_SOUNDS_RESOURCE=ON && cmake --build shell/build
@@ -196,6 +200,24 @@ jobs:
         run: |
           bash scripts/lint-test-members.sh shell/build/.rcc/qmllint/ruyashell.rsp /usr/lib64/qt6/bin/qmllint
           bash scripts/lint-test-members.sh shell/build/kit/.rcc/qmllint/ruyakit.rsp /usr/lib64/qt6/bin/qmllint shell/kit/tests Theme
+      - name: Hand the test program to shell-tests
+        # One file: the QML, pictures and sounds are inside it, the kit and the shell are linked in. The sources
+        # the tests read are in the checkout, at the path built into the program: the workspace of every container job.
+        uses: actions/upload-artifact@v4
+        with:
+          name: tst_ruyashell
+          path: shell/build/tst_ruyashell
+          if-no-files-found: error
+          retention-days: 3
+
+  # What builds shell/kit by itself needs nothing of shell-build.
+  shell-kit:
+    runs-on: ubuntu-24.04
+    container: registry.fedoraproject.org/fedora:44
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - *install-qt
       - name: RuyaKit and RuyaPlatform module tests (shell/kit alone, SHARED, RUY-1404, RUY-1469, RUY-1407, RUY-1784)
         env:
           QT_QPA_PLATFORM: offscreen
@@ -210,13 +232,48 @@ jobs:
           apps/rom-manager/build/tst_rommanager
           /usr/lib64/qt6/bin/qmllint --max-warnings 0 @apps/rom-manager/build/.rcc/qmllint/rommanager.rsp
           bash scripts/lint-test-members.sh apps/rom-manager/build/.rcc/qmllint/rommanager.rsp /usr/lib64/qt6/bin/qmllint apps/rom-manager/tests Theme
+
+  shell-tests:
+    needs: shell-build
+    runs-on: ubuntu-24.04
+    container: registry.fedoraproject.org/fedora:44
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false  # a red part does not hide what the others find
+      matrix:
+        part: [1, 2, 3]  # these only count and name the jobs: which part a job runs comes from job-index and job-total below
+    steps:
+      - uses: actions/checkout@v4
+      - *install-qt
+      - uses: actions/download-artifact@v4
+        with:
+          name: tst_ruyashell
+          path: shell/build
       - name: Qt Quick tests
         # offscreen uses the software renderer: effects are skipped, focus/flow logic is tested.
         env:
           QT_QPA_PLATFORM: offscreen
         # T-463: one process per test file, 3 at a time (scripts/run-qml-tests.sh; dev.ps1 does the same);
         # a file that fails, crashes or hangs is named with its log (shell/build/qmltest/<file>.txt).
-        run: bash scripts/run-qml-tests.sh shell/build/tst_ruyashell 3 shell/build/qmltest
+        # An artifact loses the exec bit.
+        run: |
+          chmod +x shell/build/tst_ruyashell
+          bash scripts/run-qml-tests.sh --part $((${{ strategy.job-index }} + 1))/${{ strategy.job-total }} shell/build/tst_ruyashell 3 shell/build/qmltest
+
+  # Green only when every shell job is: what `needs` the shell needs this one. Without always() a red job before it
+  # would skip this one instead of making it red.
+  shell:
+    if: always()
+    needs: [shell-build, shell-kit, shell-tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every shell job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
 
   # RUY-822: compile both .play samples, build each zip with the real ruya-pack and inspect it.
   # RUY-158: the Platform conformance run against the developer mock, and platform-demo's test;

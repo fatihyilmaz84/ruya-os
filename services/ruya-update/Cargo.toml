@@ -12,7 +12,7 @@ ruya-jobs = { path = "../ruya-jobs" }  # the job rate, its ETA and the per-day d
 ruya-calendar = { path = "../ruya-calendar" }  # the system zone's offset for the restart window and the ledger's days (RUY-28)
 serde_json = "1"  # `bootc status --json` (already in the tree)
 ruya-fs = { path = "../ruya-fs" }  # the atomic write of the state files (RUY-1356)
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 ruya-bus = { path = "../ruya-bus" }  # the arguments, and serving as the only process of its name (RUY-2270)
 futures-lite = "2"
 blocking = "1"  # runs Rollback (which waits for `bootc`) off the executor

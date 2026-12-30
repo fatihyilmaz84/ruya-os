@@ -20,11 +20,17 @@ class Profiles : public ProfilesAnswers
     QML_ELEMENT
     QML_SINGLETON
 
-    // The kept profiles: {id, name, playerName, avatar, color, tint, role, hasPin}. avatar and color are the
-    // ids of the image's catalogue (avatar "" is the letter), tint is the colour to draw, "#rrggbb".
+    // The kept profiles: {id, name, playerName, avatar, color, tint, picture, role, hasPin}. avatar and color
+    // are the ids of the image's catalogue (avatar "" is the letter), tint is the colour to draw, "#rrggbb",
+    // picture the avatar's picture as a URL, "" where the letter is drawn.
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged)
-    // The live temporary guests (RUY-125), by number: {id, tint, number}. Never in `profiles`.
+    // The live temporary guests (RUY-125), by number: {id, number}. Never in `profiles`; every one is drawn as
+    // the grey person (04 section 5.19).
     Q_PROPERTY(QVariantList guests READ guests NOTIFY guestsChanged)
+    // What a person can choose (04 section 5.19), in the order of the image's catalogue: the colours
+    // {id, value} and the avatars {id, name (spoken, in the UI language), picture}.
+    Q_PROPERTY(QVariantList colors READ colors CONSTANT)
+    Q_PROPERTY(QVariantList avatars READ avatars NOTIFY avatarsChanged)
     Q_PROPERTY(QString activeProfile READ activeProfile NOTIFY activeProfileChanged)
     Q_PROPERTY(QVariantMap active READ active NOTIFY activeProfileChanged)
     // Who is signed in, as what: another text when the person changes or gets another role, never when only the list is told
@@ -44,6 +50,8 @@ public:
 
     QVariantList profiles() const { return m_profiles; }
     QVariantList guests() const { return m_guests; }
+    static QVariantList colors();
+    static QVariantList avatars();
     QString activeProfile() const { return m_active; }
     QVariantMap active() const;
     QString person() const { return m_person; }
@@ -61,15 +69,15 @@ public:
     // Admin-gated create (contract: CreateProfile) and PIN change/removal (SetPin; newPin ""
     // removes). `profile` has the contract's keys: name and role, and as wanted player_name, avatar and
     // color (a colour and an avatar nobody has without them). Results arrive as createFinished (with the id returned
-    // here, RUY-2128) / setPinFinished.
+    // here, RUY-2128) / setPinFinished (with the id setPin returned).
     Q_INVOKABLE int createProfile(const QString &adminId, const QString &adminPin, const QVariantMap &profile,
                                   const QString &pin);
-    Q_INVOKABLE void setPin(const QString &id, const QString &oldPin, const QString &newPin);
+    Q_INVOKABLE int setPin(const QString &id, const QString &oldPin, const QString &newPin);
     // Contract: UpdateProfile (the active profile for itself, an active admin for every kept profile; no
     // PIN; `changes` has the contract's keys: name, player_name, avatar, color) and DeleteProfile (admin
-    // only). Results arrive as updateFinished (with the id returned here) / deleteFinished.
+    // only). Results arrive as updateFinished / deleteFinished, each with the id its call returned.
     Q_INVOKABLE int updateProfile(const QString &id, const QVariantMap &changes);
-    Q_INVOKABLE void deleteProfile(const QString &adminId, const QString &adminPin, const QString &id);
+    Q_INVOKABLE int deleteProfile(const QString &adminId, const QString &adminPin, const QString &id);
     // Contract: VerifyAdmin. For actions of other services behind an admin PIN (a system
     // rollback). The result arrives as verifyAdminFinished, with the id returned here (RUY-2376).
     Q_INVOKABLE int verifyAdmin(const QString &adminId, const QString &adminPin);
@@ -96,7 +104,10 @@ public:
     Q_INVOKABLE void mockSetRole(const QString &id, const QString &role);
     // Tests only (mock): the profile has another name now, whoever is signed in.
     Q_INVOKABLE void mockSetName(const QString &id, const QString &name);
-    // Tests only (mock): while held, the answers to verifyAdmin, verifyPin, createProfile and updateProfile wait;
+    // Tests only (mock): the profile's record holds this avatar id, one the shell does not know too.
+    Q_INVOKABLE void mockSetAvatar(const QString &id, const QString &avatar);
+    // Tests only (mock): while held, the answers to verifyAdmin, verifyPin, createProfile, setPin, updateProfile and
+    // deleteProfile wait;
     // mockAnswerTry(id) gives one.
     Q_INVOKABLE void mockHoldTries(bool hold);
     Q_INVOKABLE void mockAnswerTry(int tryId);
@@ -108,6 +119,7 @@ public:
 signals:
     void profilesChanged();
     void guestsChanged();
+    void avatarsChanged();           // the UI language changed their names
     void activeProfileChanged();
     void personChanged();            // after activeProfileChanged
     void availableChanged();
@@ -134,7 +146,7 @@ private:
     QString m_active;
     QString m_person;
     bool m_available = false;
-    int m_lastRequest = 0;           // the id of the latest call that has one (verifyAdmin, verifyPin, createProfile, updateProfile)
+    int m_lastRequest = 0;           // the id of the latest call that has one (the PIN checks and the four profile changes)
     QPointer<QQmlEngine> m_engine;   // where Input and DeviceSettings are found (set by create())
     bool m_profilesListed = false;   // ListProfiles answered "ok" once
     bool m_guestsListed = false;     // ListGuests answered "ok" once
