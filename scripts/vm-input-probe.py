@@ -1662,9 +1662,10 @@ class HeldDevice:
             self.proc.kill()
 
 
-def opens_as(user, node):
-    """Whether `user` can open `node` read-write, and what the open said."""
-    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "open", "--write", node],
+def opens_as(user, node, write=True):
+    """Whether `user` can open `node` read-write (`write=False`: for reading only), and what the open said."""
+    mode = ["--write"] if write else []
+    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "open", *mode, node],
                          capture_output=True, text=True).stdout.strip()
     return out == "open ok", out
 
@@ -2325,6 +2326,18 @@ def cmd_motion(args):
     """RUY-2332: the physical pad's motion and touch on our DualSense (vm_input_motion.py, next to this script)."""
     import vm_input_motion
     return vm_input_motion.run(sys.modules[__name__], args)
+
+
+def cmd_matched(args):
+    """RUY-2305: the pads ruya-inputd makes like the player's own (vm_input_matched.py, next to this script)."""
+    import vm_input_matched
+    return vm_input_matched.run(sys.modules[__name__], args)
+
+
+def cmd_cost(args):
+    """RUY-2305: what a held game with Switch Pros costs ruya-inputd (vm_input_matched.py)."""
+    import vm_input_matched
+    return vm_input_matched.cost(sys.modules[__name__], args)
 
 
 def cmd_seat(args):
@@ -3130,6 +3143,13 @@ def main():
     ui.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
     mo = sub.add_parser("motion")
     mo.add_argument("--profile", required=True)
+    md2 = sub.add_parser("matched")
+    md2.add_argument("--user", required=True)
+    md2.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
+    md2.add_argument("--profile", required=True)
+    cs = sub.add_parser("cost")
+    cs.add_argument("--profile", required=True)
+    cs.add_argument("--others", required=True, help="the profiles that are players 2 to 4, comma separated")
     se = sub.add_parser("seat")
     se.add_argument("--profile", required=True)
     se.add_argument("--other", required=True, help="the profile that is player 2")
@@ -3229,6 +3249,10 @@ def main():
         sys.exit(1 if cmd_uinput(args) else 0)
     if args.cmd == "motion":
         sys.exit(1 if cmd_motion(args) else 0)
+    if args.cmd == "matched":
+        sys.exit(1 if cmd_matched(args) else 0)
+    if args.cmd == "cost":
+        sys.exit(1 if cmd_cost(args) else 0)
     if args.cmd == "seat":
         sys.exit(1 if cmd_seat(args) else 0)
     if args.cmd == "match":

@@ -96,7 +96,8 @@
 #   - vm-input-check.sh    the `uinput` mode (RUY-1063): no probe or no vm_uinput_trust.py fails, the probe gets both
 #                          profiles with the module next to it, a probe FAIL fails; the same for `match` (RUY-2301),
 #                          whose judgments test-vm-input-probe.py provokes one by one, as it does those of `uinput`'s power keys (RUY-2313),
-#                          and its step `motion` with dell-motion-latency.py (RUY-2332, test-vm-input-motion.py); `seat`
+#                          and its step `motion` with dell-motion-latency.py (RUY-2332, test-vm-input-motion.py), its step
+#                          `matched` and the mode `cost` (RUY-2305, test-vm-input-matched.py); `seat`
 #                          (RUY-2299): SKIPPED without libruya.so or two-players, its judgments in test-vm-input-seat.py
 #   - (RUY-1342) vm-platform-probe.py's `helper` reads the queued refusal after a send that got EPIPE or
 #                          ECONNRESET (test-vm-platform-probe.py); vm-session-check.sh restart waits for the unit to be
@@ -1127,6 +1128,10 @@ out="$(python3 "$here/test-vm-input-seat.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-vm-input-seat.py exit 0" || fail "test-vm-input-seat.py exit $rc"
+echo "vm_input_matched.py: the pads ruya-inputd makes, and what a held game costs (RUY-2305)"
+out="$(python3 "$here/test-vm-input-matched.py" 2>&1)"; rc=$?
+echo "$out" | grep -v '^    ok'
+[ "$rc" = 0 ] && pass "test-vm-input-matched.py exit 0" || fail "test-vm-input-matched.py exit $rc"
 echo "vm-platform-probe.py: the helper command reads a refusal after a failed send (RUY-1342)"
 out="$(python3 "$here/test-vm-platform-probe.py" 2>&1)"; rc=$?
 echo "$out"
@@ -3218,7 +3223,7 @@ done
 # (its judgments: test-vm-input-probe.py); then the step `motion` with the shell stopped (RUY-2332; its judgments:
 # test-vm-input-motion.py)
 echo "vm-input-check.sh match: the probe gets both profiles' users and vm_uhid_pad.py next to it"
-cp "$here/vm_uhid_pad.py" "$here/vm_input_motion.py" "$ui/with/"
+cp "$here/vm_uhid_pad.py" "$here/vm_input_motion.py" "$here/vm_input_matched.py" "$ui/with/"
 printf '#!/bin/sh\nexit 1\n' > "$ui/bin/pgrep"   # stopped_shell_probe stopped the shell
 printf '#!/bin/sh\n[ -n "${FAKE_NO_SHELL:-}" ] || echo "ruya-shell: ready"\n' > "$ui/bin/journalctl"
 printf '#!/bin/sh\nexit 0\n' > "$ui/bin/sleep"
@@ -3239,7 +3244,13 @@ out="$(runmatch "$ui/with")"; rc=$?
 [ "$rc" = 0 ] && pass "match with a passing probe: exit 0" || fail "match with a passing probe: exit $rc ($out)"
 expect_contains "match runs the probe as p1's user with p2's as the other, the module next to it" "$(cat "$tmp/match.log")" \
     "probe match --user ruya-p1 --other ruya-p2 module"
-expect_contains "match then runs the step motion as p1, the module next to it" "$(tail -1 "$tmp/match.log")" "probe motion --profile p1 module"
+expect_contains "match then runs the step motion as p1, the module next to it" "$(tail -2 "$tmp/match.log" | head -1)" "probe motion --profile p1 module"
+expect_contains "match then runs the step matched with both users as p1" "$(tail -1 "$tmp/match.log")" "probe matched --user ruya-p1 --other ruya-p2 --profile p1 module"
+out="$(FAKE_PROBE_FAIL=matched runmatch "$ui/with")"; rc=$?
+[ "$rc" = 1 ] && pass "match with a failing matched step: exit 1" || fail "match with a failing matched step: exit $rc"
+mv "$ui/with/vm_input_matched.py" "$ui/"
+expect_contains "match without vm_input_matched.py: FAIL" "$(runmatch "$ui/with")" "vm_input_matched.py is missing: copy it next to this script"
+mv "$ui/vm_input_matched.py" "$ui/with/"
 expect_contains "match stops the shell for it and starts it again" "$out" "the compositor is started again"
 expect_contains "match ends when the shell has sent its route" "$(echo "$out" | grep -A1 "started again")" "PASS: the shell is back and has sent its route"
 expect_contains "match with a shell that does not come back: FAIL" "$(FAKE_NO_SHELL=1 runmatch "$ui/with")" "FAIL: the shell did not say 'ruya-shell: ready' within 60 s"
@@ -3251,6 +3262,48 @@ expect_contains "match without vm_input_motion.py: FAIL" "$(runmatch "$ui/with")
 mv "$ui/vm_input_motion.py" "$ui/with/"
 out="$(FAKE_PROBE_FAIL=1 runmatch "$ui/with")"; rc=$?
 [ "$rc" = 1 ] && pass "match with a failing probe: exit 1" || fail "match with a failing probe: exit $rc"
+# --- vm-input-check.sh cost (RUY-2305): SKIPPED without the driver, players 3 and 4 are made and removed, a probe FAIL fails ---
+# (its judgments: test-vm-input-matched.py)
+echo "vm-input-check.sh cost: the probe gets the players 2 to 4, two of them made for it and removed"
+co="$tmp/cost"; mkdir -p "$co/bin" "$co/mod/hid_nintendo" "$co/nomod"
+cp "$ui/bin/pgrep" "$ui/bin/sleep" "$ui/bin/systemctl" "$co/bin/"
+# Profiles1: p1 and p2 are there; each CreateProfile is the next of p3, p4 (FAKE_CREATE answers instead).
+cat > "$co/bin/busctl" <<'SHIMEOF'
+#!/bin/sh
+echo "busctl $*" >> "$FAKE_LOG"
+case "$*" in
+*ListProfiles*) echo 'aa{sv} 2 2 "id" s "p1" "name" s "A" 2 "id" s "p2" "name" s "B"' ;;
+*"Check Cost"*) n=3; case "$*" in *"Check Cost 4"*) n=4 ;; esac
+    if [ -n "${FAKE_CREATE:-}" ] && [ "$n" = 4 ]; then echo "$FAKE_CREATE"; else echo "ssuu \"ok\" \"p$n\" 0 0"; fi ;;
+*DeleteProfile*) echo 'suu "ok" 0 0' ;;
+esac
+exit 0
+SHIMEOF
+chmod +x "$co/bin/busctl"
+runcost() { # <dir> [sys/module]
+    : > "$tmp/cost.log"
+    FAKE_LOG="$tmp/cost.log" CHECK_TMP="$ui/tmp" SYS_MODULE="${2:-$co/mod}" PATH="$co/bin:$PATH" bash "$1/vm-input-check.sh" cost 2>&1
+}
+out="$(runcost "$ui/with" "$co/nomod")"; rc=$?
+expect_contains "cost without hid_nintendo: SKIPPED, with the reason" "$out" "SKIPPED: no hid_nintendo in this kernel"
+[ "$rc" = 2 ] && pass "cost without hid_nintendo: exit 2" || fail "cost without hid_nintendo: exit $rc"
+expect_lacks "cost without hid_nintendo: no profile is made" "$(cat "$tmp/cost.log")" "CreateProfile"
+out="$(runcost "$ui/alone")"; rc=$?
+expect_contains "cost without the probe: FAIL" "$out" "vm-input-probe.py is missing: copy it next to this script"
+[ "$rc" = 1 ] && pass "cost without the probe: exit 1" || fail "cost without the probe: exit $rc"
+out="$(runcost "$ui/with")"; rc=$?
+log="$(cat "$tmp/cost.log")"
+[ "$rc" = 0 ] && pass "cost with a passing probe: exit 0" || fail "cost with a passing probe: exit $rc ($out)"
+expect_contains "cost: the probe gets the players 2 to 4" "$log" "probe cost --others p2,p3,p4 --profile p1 module"
+expect_contains "cost: player 3's profile is removed" "$log" "DeleteProfile sss p1 1234 p3"
+expect_contains "cost: player 4's profile is removed" "$log" "DeleteProfile sss p1 1234 p4"
+out="$(FAKE_CREATE='ssuu "not-allowed" "" 0 0' runcost "$ui/with")"; rc=$?
+[ "$rc" = 1 ] && pass "cost with a refused CreateProfile: exit 1" || fail "cost with a refused CreateProfile: exit $rc"
+expect_contains "cost with a refused CreateProfile: says so" "$out" 'FAIL: CreateProfile Check Cost 4: ssuu "not-allowed"'
+expect_lacks "cost with a refused CreateProfile: the probe does not run" "$(cat "$tmp/cost.log")" "probe cost"
+expect_contains "cost with a refused CreateProfile: the one made is removed" "$(cat "$tmp/cost.log")" "DeleteProfile sss p1 1234 p3"
+out="$(FAKE_PROBE_FAIL=cost runcost "$ui/with")"; rc=$?
+[ "$rc" = 1 ] && pass "cost with a failing probe: exit 1" || fail "cost with a failing probe: exit $rc"
 # --- vm-input-check.sh seat (RUY-2299): SKIPPED without the library, a missing helper FAILs, the probe gets both profiles
 # and the library next to it, a probe FAIL fails (its judgments: test-vm-input-seat.py) ---
 echo "vm-input-check.sh seat: the probe gets both profiles, the library and the program for the sandbox"
