@@ -31,6 +31,7 @@ Item {
     }
 
     SignalSpy { id: launchedSpy; target: Session; signalName: "launchFinished" }
+    SignalSpy { id: createdSpy; target: Profiles; signalName: "createFinished" }
 
     TestCase {
         id: tc
@@ -66,18 +67,24 @@ Item {
         }
 
         // The Xbox pad signs Player One (p1, PIN 1234) in at `data` (w, h, text, edge, lang); Ada (p2) has a long name.
+        // `data.more`: that many more profiles.
         function start(data) {
             DeviceSettings.language = data.lang
             DeviceSettings.overscan = data.edge
             Display.setUiScale(data.text)
             tryCompare(Theme, "uiScale", data.text / 100)
             Profiles.mockSetName("p2", host.longName)
+            for (let i = 0; i < (data.more ?? 0); ++i) {
+                createdSpy.clear()
+                Profiles.createProfile("p1", "1234", { name: "New " + i, role: "standard", avatar: "" }, "")
+                tryCompare(createdSpy, "count", 1)
+            }
             Profiles.lock()
             tryCompare(Profiles, "activeProfile", "")
             tc.shell = createTemporaryObject(shellComponent, host, { width: data.w, height: data.h })
             verify(tc.shell)
             tc.shell.forceActiveFocus()
-            tryVerify(() => Profiles.profiles.length === 3)
+            tryVerify(() => Profiles.profiles.length === 3 + (data.more ?? 0))
             tryVerify(() => find("profileList").activeFocus, 2000, "the picker has the focus")
             tryVerify(() => Input.devices.length === 3, 2000)
             Input.mockPadButton(host.xbox, "dpad_left")
@@ -204,12 +211,19 @@ Item {
             const pinPad = find("whosPlayingPin")
             tryVerify(() => pinPad.shown && findChild(pinPad, "pinKeys").activeFocus, 2000)
             compare(prompt().step, "pin")
-            tryVerify(() => outside(findChild(pinPad, "pinKeys")) === "", 2000, outside(findChild(pinPad, "pinKeys")))
+            for (const name of ["pinPadLine", "pinTitle", "pinDots", "pinKeys"]) {
+                const item = findChild(pinPad, name)
+                tryVerify(() => item.visible, 2000, name)          // the pad fades in
+                tryVerify(() => outside(item) === "", 2000, outside(item))
+            }
+            verify(!findChild(pinPad, "pinTitle").truncated, findChild(pinPad, "pinTitle").text)
         }
 
         // The card (scaled where it must be), its disc, title and detail: all inside, nothing cut.
         function confirmShown() {
-            shown(find("whosPlayingConfirmPanel"))
+            const panel = find("whosPlayingConfirmPanel")
+            waitForRendering(tc.shell)                  // the card's column lays its parts out, then it is scaled
+            tryVerify(() => outside(panel) === "", 2000, outside(panel))
             shown(find("whosPlayingConfirmAvatar"))
             for (const name of ["whosPlayingConfirmTitle", "whosPlayingConfirmDetail"]) {
                 const text = find(name)
@@ -245,6 +259,149 @@ Item {
             verify(text.text.endsWith("… oynamak istiyor"), "the sentence is whole: " + text.text)
             verify(!text.truncated, text.text)
             shown(line)
+        }
+
+        // With more cards than fit, a card beyond either end is seen inside the safe area, dimmed, wherever the focus is.
+        function test_more_cards_are_seen_to_be_there_data() {
+            const rows = []
+            for (const [more, edge] of [[0, 0.1], [1, 0.05], [2, 0.05], [1, 0.1], [2, 0.1]])
+                rows.push({ tag: (4 + more) + "-entries-edge" + Math.round(edge * 100), more: more, edge: edge,
+                            lang: "en", w: 1280, h: 720, text: 200 })
+            return rows
+        }
+
+        // A dimmed card's disc shows at least 24 u inside the safe area on the `left` (or right) of the focused card.
+        function peeks(left) {
+            const list = find("whosPlayingCards")
+            const from = tc.shell.marginX
+            const to = tc.shell.width - tc.shell.marginX
+            for (let j = left ? 0 : list.currentIndex + 1; j < (left ? list.currentIndex : list.count); ++j) {
+                const card = list.itemAtIndex(j)
+                if (card === null || card.opacity !== Theme.peekOpacity)
+                    continue
+                const r = rectOf(findChild(card, "profileCardDisc"))
+                if (Math.min(r.right, to) - Math.max(r.x, from) >= 24 * tc.shell.u)
+                    return true
+            }
+            return false
+        }
+
+        function test_more_cards_are_seen_to_be_there(data) {
+            start(data)
+            ask()
+            const list = find("whosPlayingCards")
+            tryVerify(() => list.activeFocus, 2000)
+            compare(list.count, 4 + data.more)
+            const order = []
+            for (let i = 0; i < list.count; ++i)
+                order.push(i)
+            for (let i = list.count - 2; i >= 0; --i)
+                order.push(i)
+            for (const i of order) {
+                goTo(i)
+                cardShown(i)
+                tryVerify(() => !list.moving && (list.contentX <= 0.5 || peeks(true)), 5000, "more to the left of " + i)
+                tryVerify(() => list.contentX + list.width >= list.contentWidth - 0.5 || peeks(false), 5000,
+                          "more to the right of " + i)
+            }
+        }
+
+        // Keys pressed faster than the row scrolls: the card with the focus ends up whole.
+        function test_fast_left_and_right() {
+            start({ lang: "en", w: 1280, h: 720, text: 200, edge: 0.05, more: 2 })
+            ask()
+            const list = find("whosPlayingCards")
+            tryVerify(() => list.activeFocus, 2000)
+            for (let i = 0; i < 9; ++i)
+                keyClick(Qt.Key_Right)
+            compare(list.currentIndex, list.count - 1)
+            cardShown(list.count - 1)
+            for (let i = 0; i < 9; ++i)
+                keyClick(Qt.Key_Left)
+            compare(list.currentIndex, 0)
+            for (let i = 0; i < 3; ++i)
+                keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Left)
+            cardShown(2)
+        }
+
+        // A person removed while the row is scrolled: the focus stays on its card, whole and on screen.
+        function test_a_person_removed_while_the_row_is_scrolled() {
+            start({ lang: "en", w: 1280, h: 720, text: 200, edge: 0.05, more: 2 })
+            ask()
+            const list = find("whosPlayingCards")
+            tryVerify(() => list.activeFocus, 2000)
+            goTo(list.count - 1)
+            cardShown(list.count - 1)
+            const gone = Profiles.profiles.find(p => p.name === "New 0").id
+            Profiles.deleteProfile("p1", "1234", gone)
+            tryCompare(list, "count", 5)
+            verify(list.activeFocus)
+            compare(list.currentItem.person.kind, "guest")
+            cardShown(4)
+        }
+
+        // Two pads of one long name: the second keeps its number when the name gives way.
+        function test_a_long_controller_name_keeps_its_number() {
+            start({ lang: "tr", w: 1280, h: 720, text: 200, edge: 0.1 })
+            const name = "WWWWWWWWW WWWWWWWWWW WWWWWWWWW"
+            const second = "usb-2dc8-3106-99887766aabb"
+            Input.mockAddDevice({ id: host.extra, name: name, family: "generic" })
+            tryVerify(() => prompt().shown && prompt().pad === host.extra, 2000)
+            tryCompare(prompt(), "opacity", 1)
+            tryVerify(() => Input.mockNavigator() === host.extra, 2000)
+            Input.mockAddDevice({ id: second, name: name, family: "generic" })
+            tryVerify(() => Input.devices.length === 5, 2000)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => prompt().shown && prompt().pad === second, 2000, "the second pad asks next")
+            const text = findChild(find("whosPlayingPadLine"), "whosPlayingPadText")
+            tryVerify(() => text.text.endsWith("… 2 oynamak istiyor"), 2000, text.text)
+            verify(!text.truncated, text.text)
+            shown(find("whosPlayingPadLine"))
+        }
+
+        // The confirm step's title with a name at the limit: the name gives way, never the question.
+        function test_the_confirm_titles_name_gives_way_data() {
+            const rows = []
+            for (const text of [100, 200]) {
+                for (const edge of [0.05, 0.1]) {
+                    for (const lang of ["en", "tr"])
+                        rows.push({ tag: text + "-edge" + Math.round(edge * 100) + "-" + lang,
+                                    w: 1280, h: 720, text: text, edge: edge, lang: lang })
+                }
+            }
+            return rows
+        }
+
+        function questionWhole(compact) {
+            const title = find("whosPlayingConfirmTitle")
+            const after = title.words.slice(title.words.indexOf(title.subject) + title.subject.length)
+            verify(after.length > 0 && after.endsWith("?"), title.words)
+            tryVerify(() => !title.truncated && title.text.endsWith(after), 2000, "the question is whole: " + title.text)
+            verify(title.text.indexOf("Wwww") >= 0 && title.text.indexOf("…") >= 0, "the name gave way: " + title.text)
+            verify(title.lineCount <= (compact ? 2 : 1), title.lineCount)
+            confirmShown()
+        }
+
+        function test_the_confirm_titles_name_gives_way(data) {
+            const name = "Wwwwwwwwww Wwwwwwwwww Wwwwwwwwww"
+            compare(name.length, 32)
+            Profiles.mockSetName("p1", name)
+            start(data)
+            Profiles.mockSetName("p2", name)
+            ask()
+            const list = find("whosPlayingCards")
+            tryVerify(() => list.activeFocus, 2000)
+            goTo(1)                                     // free: Join or Switch
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            questionWhole(data.text === 200)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => list.activeFocus, 2000)
+            goTo(0)                                     // plays on the Xbox pad: Move
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("whosPlayingMoveCancel").activeFocus, 2000)
+            questionWhole(data.text === 200)
         }
 
         // The numbers of 04 §5.21: what gives way, and when.
@@ -369,6 +526,50 @@ Item {
                 rows.push({ tag: lang + "-1080-125", lang: lang, w: 1920, h: 1080, text: 125, edge: 0.05 })
             }
             return rows
+        }
+
+        // Five and six entries at 200 % on 720p, and the confirm title with a name at the limit.
+        function test_zz_screenshots_more_data() {
+            return [{ tag: "5-entries", more: 1, lang: "en", edge: 0.05 }, { tag: "6-entries", more: 2, lang: "en", edge: 0.05 },
+                    { tag: "6-entries-edge10", more: 2, lang: "tr", edge: 0.1 }]
+        }
+
+        function test_zz_screenshots_more(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            start({ lang: data.lang, w: 1280, h: 720, text: 200, edge: data.edge, more: data.more })
+            ask()
+            const list = find("whosPlayingCards")
+            tryVerify(() => list.activeFocus, 2000)
+            goTo(1)
+            shoot("whos-large-" + data.tag + "-start")
+            goTo(list.count - 2)
+            shoot("whos-large-" + data.tag + "-middle")
+            goTo(list.count - 1)
+            shoot("whos-large-" + data.tag + "-end")
+        }
+
+        function test_zz_screenshots_long_title_data() {
+            return [{ tag: "tr-200-edge10", lang: "tr", text: 200, edge: 0.1 }, { tag: "en-100", lang: "en", text: 100, edge: 0.05 }]
+        }
+
+        function test_zz_screenshots_long_title(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const name = "Wwwwwwwwww Wwwwwwwwww Wwwwwwwwww"
+            Profiles.mockSetName("p1", name)
+            start({ lang: data.lang, w: 1280, h: 720, text: data.text, edge: data.edge })
+            Profiles.mockSetName("p2", "Büyükanne Hatice Yılmazoğlu Kaya")
+            ask()
+            goTo(1)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            shoot("whos-large-title-" + data.tag + "-join")
+            keyClick(Qt.Key_Escape)
+            goTo(0)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("whosPlayingMoveCancel").activeFocus, 2000)
+            shoot("whos-large-title-" + data.tag + "-move")
         }
 
         function test_zz_screenshots(data) {

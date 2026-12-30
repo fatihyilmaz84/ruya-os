@@ -23,7 +23,7 @@ screen is not part of the design. A 720p and a 1080p screen have the same layout
 | First the gaps and the title give way, then the disc (200 down to 120), then the button's own line, then the disc again (148 at 200 %, 94 at the largest edge) | The names, the pad and the question are what must be read. A 148 u disc at 200 % is larger on the TV than 200 u at 100 % |
 | At 200 % Not now takes the place of the detail line while it has the focus | B is Not now on every card and the hint bar says so. The detail is empty then, so nothing is lost and nothing scrolls |
 | No scrolling of the page; only the row of cards scrolls, as today | The question and the controller's name stay in view while a person looks for their card |
-| Cards 200 u wide, 16 u apart | Three profiles and Guest fit whole at 200 %. A fifth shows its edge |
+| Cards 200 u wide, 16 u apart | Three profiles and Guest fit whole at 200 % (5 % edge). With more, the list leaves half a card's room at each side (04 §5.21); the boards do not draw that |
 | A card that is not whole is dimmed (`peekOpacity`) | The scroll cue of every row list |
 | The name at `typeBody`; the PIN badge stands 24 u past the disc | A 94 u disc would lie half under it |
 | The detail line at `typeCaption`, two lines | "Şu an Xbox Wireless Controller üzerinde. Seçerseniz ..." is 930 to 1035 u long; today it is cut |

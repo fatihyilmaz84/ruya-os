@@ -9,7 +9,7 @@ Item {
     property real u: 1
     property int playerSlot: 0
     // The tight card of "Who's playing?" at large text (04 §5.21, RUY-2506): a smaller disc, the name smaller under it,
-    // the owner giving the height. `discSize` is in design units.
+    // the owner giving the width and height. `discSize` is in design units.
     property bool tight: false
     property real discSize: Theme.avatarSize
 
@@ -24,7 +24,7 @@ Item {
     Accessible.name: person.hasPin ? qsTr("%1, PIN protected").arg(shownName) : shownName
     Accessible.selected: focused
 
-    width: (tight ? Math.max(Theme.avatarSize, discSize + Theme.spaceS + Theme.spaceXxs) : Theme.cardProfileWidth) * u
+    width: Theme.cardProfileWidth * u
     height: Theme.cardProfileHeight * u
     scale: focused ? Theme.focusScale : 1.0
     Behavior on scale { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }

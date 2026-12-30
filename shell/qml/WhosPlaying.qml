@@ -1001,6 +1001,17 @@ FocusScope {
         return Math.max(0, Math.min(Theme.avatarSize, Math.floor(free + 0.01)))
     }
 
+    // ---- the row of cards ----
+    readonly property real cardWidth: tight ? Math.max(Theme.avatarSize, disc + Theme.spaceS + Theme.spaceXxs)
+                                            : Theme.cardProfileWidth
+    readonly property real cardSpacing: tight ? Theme.spaceS : Theme.spaceXl
+    readonly property real safeWidth: u > 0 ? (width - 2 * marginX) / u : 0
+    // Tight and half a card or more out of view: the list leaves half a card's room free at each side of the safe
+    // area, where the cards beyond it stand, dimmed, so it is seen that there are more (04 §5.21). Less than that out
+    // of view shows by itself, as a cut card.
+    readonly property real rowGutter: tight && entries.length * (cardWidth + cardSpacing) - cardSpacing - safeWidth
+                                               >= cardWidth / 2 ? cardWidth / 2 : 0
+
     // The pad line: its icon and "<pad> wants to play", within `room`: the pad's name gives way (its number is
     // kept), never the words around it. The line is as wide as what is drawn.
     component PadLine: Item {
@@ -1078,11 +1089,13 @@ FocusScope {
                 id: cardList
                 objectName: "whosPlayingCards"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(contentWidth, prompt.width - 2 * prompt.marginX)
+                width: Math.min(contentWidth, (prompt.safeWidth - 2 * prompt.rowGutter) * prompt.u)
+                displayMarginBeginning: prompt.rowGutter * prompt.u
+                displayMarginEnd: prompt.rowGutter * prompt.u
                 height: parent.height
                 visible: Profiles.available
                 orientation: ListView.Horizontal
-                spacing: (prompt.tight ? Theme.spaceS : Theme.spaceXl) * prompt.u
+                spacing: prompt.cardSpacing * prompt.u
                 interactive: false
                 keyNavigationEnabled: true
                 // The row follows the focus as fast as anything glides: the default 400 px/s left a card reached at
@@ -1099,6 +1112,7 @@ FocusScope {
                     u: prompt.u
                     tight: prompt.tight
                     discSize: prompt.disc
+                    width: prompt.cardWidth * prompt.u
                     height: cardList.height
                     // The scroll cue of a row (04 §5.21): a card that is not whole in the list is dimmed.
                     opacity: prompt.tight && (x < cardList.contentX - 0.5 || x + width > cardList.contentX + cardList.width + 0.5)
@@ -1244,7 +1258,7 @@ FocusScope {
                 fill: prompt.chosenNow?.tint ?? "transparent"
                 picture: prompt.chosenNow?.picture ?? ""
             }
-            Text {
+            NamedText {
                 id: confirmTitle
                 objectName: "whosPlayingConfirmTitle"
                 x: confirmCard.compact ? confirmHead.discSize + confirmHead.gap : (parent.width - contentWidth) / 2
@@ -1252,10 +1266,9 @@ FocusScope {
                 width: confirmCard.contentMax - (confirmCard.compact ? confirmHead.discSize + confirmHead.gap : 0)
                 wrapMode: confirmCard.compact ? Text.Wrap : Text.NoWrap
                 maximumLineCount: confirmCard.compact ? 2 : 1
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                text: (prompt.step === "move" ? qsTr("Move %1 to this controller?") : qsTr("Join in or switch to %1?"))
-                    .arg(prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "")
+                // The person's name gives way, never the question.
+                subject: prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : ""
+                words: (prompt.step === "move" ? qsTr("Move %1 to this controller?") : qsTr("Join in or switch to %1?")).arg(subject)
                 color: Theme.text
                 font.pixelSize: (confirmCard.compact ? confirmCard.compactTitle : Theme.typeTitle) * prompt.u
                 font.weight: Theme.weightDemiBold
