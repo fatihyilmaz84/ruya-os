@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# RUY-544: reproduce CI's `shell` job (.github/workflows/ci.yml) locally: Fedora 44 in podman, the same
+# RUY-544: reproduce CI's shell jobs (.github/workflows/ci.yml: shell-build, shell-kit and the parts of shell-tests,
+# here one after another in one container, RUY-2523) locally: Fedora 44 in podman, the same
 # dnf line, build, qmllint --max-warnings 0, the test member lint and the offscreen Qt Quick tests.
 # Windows' Qt and fonts differ from Fedora's (a 1 px font height, a qmllint warning only Fedora raises),
 # so a shell change that passes dev.ps1 can still turn CI red; run this before handing over.
@@ -54,7 +55,7 @@ if { cmake -S apps/rom-manager -B apps/rom-manager/build -G Ninja -DCMAKE_BUILD_
      && bash scripts/lint-test-members.sh apps/rom-manager/build/.rcc/qmllint/rommanager.rsp /usr/lib64/qt6/bin/qmllint apps/rom-manager/tests Theme; } >/logs/apps.log 2>&1; then echo "STEP rom manager: ok"
 else tail -30 /logs/apps.log; echo "STEP rom manager: FAIL"; exit 10; fi
 if bash scripts/run-qml-tests.sh shell/build/tst_ruyashell 3 shell/build/qmltest >/logs/tests.log 2>&1; then echo "STEP qml tests: ok"; tail -3 /logs/tests.log; sed -n 's/^WARNING: /STEP qml tests WARNING: /p' /logs/tests.log
-else tail -40 /logs/tests.log; echo "STEP qml tests: FAIL"; exit 10; fi
+else grep -av '^finished ' /logs/tests.log | tail -40; echo "STEP qml tests: FAIL"; exit 10; fi
 EOS
 
 command -v podman >/dev/null 2>&1 || { echo "CI-SHELL-LINUX: podman is not available"; exit 5; }
