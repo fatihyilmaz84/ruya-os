@@ -5,6 +5,7 @@ a pad, so they make its nodes. The HID descriptors are our own and declare the r
 SDL read, no more. Root (or ruya-input) only. dell-pad-spike.py drives one by hand; vm-input-probe.py
 holds one in a StandIn. Copy this file next to the script that imports it.
 """
+import collections
 import glob
 import os
 import select
@@ -324,7 +325,8 @@ def nodes_of(hid):
 class StandIn:
     """A pad made through /dev/uhid and kept alive by a thread: it answers the driver's requests and sends
     a report every `period` seconds, neutral unless `pad` is told otherwise, so it navigates nothing. `each(pad)`
-    is called before each report. `phys` is its HID_PHYS, `name` its HID_NAME."""
+    is called before each report. `phys` is its HID_PHYS, `name` its HID_NAME. `outputs` holds the last things
+    the driver sent it, in words (RUY-2305: what a rumble did)."""
 
     def __init__(self, phys, mac, bus="usb", name=None, family="dualsense", period=0.01, each=None):
         self.phys, self.period, self.each = phys, period, each
@@ -333,6 +335,7 @@ class StandIn:
         self.name = pad.name
         self.pad = pad
         self.dev = Uhid(pad, phys)
+        self.outputs = collections.deque(maxlen=200)
         self.alive = True
         self.thread = threading.Thread(target=self._serve, args=(pad,), daemon=True)
         self.thread.start()
@@ -347,7 +350,7 @@ class StandIn:
                 self.dev.send(pad.report())
                 nxt = max(nxt + self.period, now)
             if select.select([self.dev.fd], [], [], max(0, nxt - time.monotonic()))[0]:
-                while self.dev.handle(lambda _msg: None):
+                while self.dev.handle(self.outputs.append):
                     pass
 
     def nodes(self):

@@ -2,7 +2,7 @@
 (vm-input-check.sh seat runs it).
 
 Two stand-in pads that root vouches for are seated as player 1 and 2, first uinput pads in a game that gets Xbox pads,
-then DualSense made through /dev/uhid in a game that gets matched ones. Player 1 keeps pressing South and player 2 East.
+then DualSense and Switch Pro made through /dev/uhid in a game that gets matched ones (RUY-2305: SDL has each pad once). Player 1 keeps pressing South and player 2 East.
 Meanwhile pad-sdl-probe.py runs in a Flatpak sandbox as the profile's user, with the path that SDL gives and the seat
 that the SDK (libruya.so) reads there: the pad on which South is heard has to say seat 1, the one with East seat 2.
 Then samples/two-players runs there, and player 2 leaves and joins again.
@@ -21,8 +21,12 @@ FF_GAIN = 0x60     # EV_FF: below it the number of an effect that is played or s
 NO_SCREEN = {"SDL_VIDEO_DRIVER": "dummy", "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1"}
 SOUTH, EAST = 0, 1              # SDL's numbers
 SECONDS = 3
-# What SDL calls the pads, and how many nodes of each the game can open.
-KINDS = {"xbox": ("045e:028e", 1), "match": ("054c:0ce6", 3)}
+# What SDL names a button by, as every launch sets it (06 section 5.5): by its place, also on a Nintendo pad.
+AS_LAUNCHED = {"SDL_GAMECONTROLLER_USE_BUTTON_LABELS": "0"}
+# What SDL calls the pads, how many nodes of each the game can open, the stand-in's family (None: a uinput pad) and
+# the word the game's route says for its pads.
+KINDS = {"xbox": ("045e:028e", 1, None, "xbox"), "match": ("054c:0ce6", 3, "dualsense", "match"),
+         "switch": ("057e:2009", 2, "switchpro", "match")}
 
 
 def heard(text):
@@ -43,11 +47,14 @@ def heard(text):
 
 def judge(text, kind, expect):
     """Whether the game heard each player on the pad of that player's seat; `expect` prints one line."""
-    ids, parts = KINDS[kind]
+    ids, parts = KINDS[kind][:2]
     pads, nodes = heard(text)
     if not expect(len(pads) == 2 and all(p["ids"] == ids for p in pads), f"SDL has two pads {ids}",
                   f"SDL has {pads}, not two pads {ids}; it said: {text.strip()[-600:]!r}"):
         return
+    counts = re.findall(r"joysticks=(\d+) gamepads=(\d+)$", text, re.M)
+    expect(counts[-1:] == [("2", "2")], "SDL lists each pad once: two joysticks, two gamepads",
+           f"SDL lists more or fewer than the two pads (joysticks, gamepads): {counts[-1:]}")
     paths = sorted(p["path"] for p in pads)
     expect(all(re.fullmatch(r"/dev/input/event\d+", p) for p in paths), f"their paths are event nodes: {paths}",
            f"the paths that SDL gives are not event nodes: {paths}")
@@ -84,11 +91,11 @@ class Uinput:
 
 
 class Uhid:
-    """The same as a DualSense."""
+    """The same as a DualSense or a Switch Pro."""
 
-    def __init__(self, probe, seat, name):
+    def __init__(self, probe, seat, name, family="dualsense"):
         self.button = ("south", "east")[seat - 1]
-        self.stand_in = probe.uhid_stand_in(f"vm-check/seat{seat}", f"02:52:59:22:99:0{seat}", name=name)
+        self.stand_in = probe.uhid_stand_in(f"vm-check/seat{seat}", f"02:52:59:22:99:0{seat}", name=name, family=family)
         self.close = self.stand_in.close
 
     def press(self, down):
@@ -107,7 +114,7 @@ def sandboxed(user, folder, *command):
     """The command line that runs `command` in the sandbox of a game: `user`'s, with the controllers, `folder` read-only."""
     runtime = subprocess.run(["flatpak", "info", "--show-runtime", APP], capture_output=True, text=True).stdout.strip()
     return ["systemd-run", f"--machine={user}@.host", "--user", "--wait", "--pipe", "--quiet", "--collect", "--no-ask-password",
-            "flatpak", "run", "--device=input", f"--filesystem={folder}:ro", *(f"--env={k}={v}" for k, v in NO_SCREEN.items()),
+            "flatpak", "run", "--device=input", f"--filesystem={folder}:ro", *(f"--env={k}={v}" for k, v in (NO_SCREEN | AS_LAUNCHED).items()),
             f"--command={command[0]}", runtime, *command[1:]]
 
 
@@ -158,8 +165,9 @@ def played(probe, args, kind, expect, step):
     pads, bus, over = [], None, threading.Event()
     pressing = threading.Thread(target=presses, args=(pads, over), daemon=True)
     try:
+        family, word = KINDS[kind][2:]
         for seat, name in enumerate(names, 1):
-            pads.append((Uhid if kind == "match" else Uinput)(probe, seat, name))
+            pads.append(Uhid(probe, seat, name, family) if family else Uinput(probe, seat, name))
         bus = probe.Bus()
 
         def route(name, instance="", app="", want=""):
@@ -169,7 +177,7 @@ def played(probe, args, kind, expect, step):
         said = [route("shell"), probe.join_by_name(bus, names[0], args.profile, 10), probe.join_by_name(bus, names[1], args.other, 10)]
         if not expect(said == ["ok", ("ok", 1), ("ok", 2)], f"{kind}: two pads are seated as player 1 and 2", f"{kind}: the pads are not seated: {said}"):
             return
-        said = route("app", f"vm-check-seat-{kind}", probe.VM_CHECK_APP, kind)
+        said = route("app", f"vm-check-seat-{kind}", probe.VM_CHECK_APP, word)
         ready = probe.wait_for(lambda: sum(d.get("name") in names and bool(d.get("routed")) for d in (probe.devices() or [])) == 2, 5)
         if expect(said == "ok" and ready, f"{kind}: both have their pad in the game", f"{kind}: the game's pads are not ready: {said}"):
             pressing.start()

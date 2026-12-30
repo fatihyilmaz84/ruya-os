@@ -96,6 +96,7 @@ VM_CHECK_APP = FIXTURE_NS + ".VmCheck"
 VM_CHECK_ITEM = f"flatpak:{VM_CHECK_APP}"
 
 EV_SYN, EV_KEY, EV_ABS, EV_SW, EV_FF, EV_UINPUT = 0, 1, 3, 5, 0x15, 0x0101
+SYN_DROPPED = 3
 UI_FF_UPLOAD, UI_FF_ERASE = 1, 2
 FF_RUMBLE = 0x50
 BTN_SOUTH, BTN_EAST, BTN_MODE = 0x130, 0x131, 0x13C
@@ -425,24 +426,74 @@ class Nav:
         return out
 
 
+class Lines:
+    """The lines of a pipe's descriptor, without reading ahead where `select` cannot see it: what is read and not
+    taken yet is here, and `waiting` says whether that is a whole line. Both ends of a Game read with it."""
+
+    def __init__(self, fd):
+        self.fd, self.read_ahead, self.ended = fd, b"", False
+
+    def waiting(self):
+        return b"\n" in self.read_ahead or self.ended
+
+    def fill(self):
+        """Reads once; blocks only when the descriptor has nothing."""
+        data = os.read(self.fd, 65536)
+        self.ended = not data
+        self.read_ahead += data
+
+    def take(self):
+        """The next line, waiting for it; "" when the pipe ended."""
+        while not self.waiting():
+            self.fill()
+        line, _, self.read_ahead = self.read_ahead.partition(b"\n")
+        return line.decode().strip()
+
+
 class Game:
     """The game process, as the profile user, on the virtual pad."""
 
+    ANSWER_S = 15   # this long without an answer, beyond the time the question itself reads, and the process hangs
+
     def __init__(self, user, node):
         self.p = subprocess.Popen(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "game", node],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-        self.hello = self.p.stdout.readline().strip()
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.answers = Lines(self.p.stdout.fileno())
+        self.hello = self.answer("its start")
 
-    def ask(self, line):
-        self.p.stdin.write(line + "\n")
+    def answer(self, asked, reading=0.0):
+        """The next line of the process; a FAIL that ends the check when it does not come."""
+        seconds = reading + self.ANSWER_S
+        end = time.monotonic() + seconds
+        while not self.answers.waiting():
+            if not select.select([self.answers.fd], [], [], max(0, end - time.monotonic()))[0]:
+                self.p.kill()
+                self.p.wait()
+                raise SystemExit(f"FAIL: the game's process did not answer {asked!r} within {seconds:g} s")
+            self.answers.fill()
+        return self.answers.take()
+
+    def ask(self, line, reading=0.0):
+        self.p.stdin.write(line.encode() + b"\n")
         self.p.stdin.flush()
-        return self.p.stdout.readline().strip()
+        return self.answer(line, reading)
 
-    def events(self, ms=300):
-        answer = self.ask(f"read {ms}")
+    @staticmethod
+    def _events(answer):
         if answer.startswith("EVENTS "):
             return [tuple(e) for e in json.loads(answer[7:])]
         return answer
+
+    def events(self, ms=300):
+        return self._events(self.ask(f"read {ms}", ms / 1000))
+
+    def watch(self):
+        """Reads from now until `stop`, so that the kernel's queue never fills while the check acts."""
+        self.ask("watch")
+
+    def stop(self):
+        """All that was read since `watch`, or the error; a (0, SYN_DROPPED, 0) says that events were lost."""
+        return self._events(self.ask("stop"))
 
     def events_until(self, want, timeout_ms=2000):
         """Reads until `want(events so far)` holds or `timeout_ms` is up (so timing cannot fail a
@@ -460,6 +511,8 @@ class Game:
         return got + more if isinstance(more, list) else more
 
     def close(self):
+        if self.p.returncode is not None:
+            return   # `answer` killed it, and said so
         try:
             self.ask("quit")
         except (BrokenPipeError, OSError):
@@ -483,27 +536,48 @@ def cmd_game(args):
         "ff": eviocgbit(fd, EV_FF, 16),
     }
     print("OPEN ok " + json.dumps(info), flush=True)
-    for line in sys.stdin:
-        cmd = line.split()
-        if not cmd or cmd[0] == "quit":
-            break
-        if cmd[0] == "read":
-            end = time.monotonic() + int(cmd[1]) / 1000
-            out, err = [], None
-            while time.monotonic() < end:
-                r, _, _ = select.select([fd], [], [], max(0, end - time.monotonic()))
-                if not r:
-                    break
+
+    asked = Lines(sys.stdin.fileno())
+
+    def read(until=None):
+        """What comes until the time `until`, or without one until the next line is asked."""
+        out = []
+        while time.monotonic() < until if until else not asked.waiting():
+            r, _, _ = select.select([fd] if until else [fd, asked.fd], [], [],
+                                    max(0, until - time.monotonic()) if until else None)
+            if fd in r:
                 try:
                     data = os.read(fd, EVENT.size * 64)
                 except OSError as e:
-                    err = errno.errorcode.get(e.errno, e.errno)
-                    break
+                    return f"ERR {errno.errorcode.get(e.errno, e.errno)}"
                 for i in range(0, len(data), EVENT.size):
                     _, _, t, c, v = EVENT.unpack_from(data, i)
-                    if t != EV_SYN:
+                    if t != EV_SYN or c == SYN_DROPPED:
                         out.append((t, c, v))
-            print(f"ERR {err}" if err else "EVENTS " + json.dumps(out), flush=True)
+            if asked.fd in r:
+                asked.fill()
+            if until and fd not in r:
+                break
+        return "EVENTS " + json.dumps(out)
+
+    watched = None
+    while True:
+        cmd = asked.take().split()
+        if not cmd or cmd[0] == "quit":
+            break
+        if cmd[0] == "read":
+            print(read(time.monotonic() + int(cmd[1]) / 1000), flush=True)
+        elif cmd[0] == "watch":
+            print("WATCHING", flush=True)
+            watched = read()
+        elif cmd[0] == "stop":
+            # What came since `watch` ended, too: the last events before this line.
+            last = read(time.monotonic() + 0.1)
+            if watched.startswith("EVENTS ") and last.startswith("EVENTS "):
+                last = "EVENTS " + json.dumps(json.loads(watched[7:]) + json.loads(last[7:]))
+            elif watched.startswith("ERR "):
+                last = watched
+            print(last, flush=True)
         elif cmd[0] == "rumble":
             effect = bytearray(FF_EFFECT.pack(FF_RUMBLE, -1, 0, 0, 0, 1000, 0, 40000, 20000))
             effect += bytes(48 - len(effect))
@@ -518,7 +592,8 @@ def cmd_game(args):
 
 def cmd_open(args):
     try:
-        os.close(os.open(args.node, (os.O_RDWR if args.write else os.O_RDONLY) | os.O_NONBLOCK))
+        mode = os.O_RDWR if args.write else os.O_WRONLY if args.only_write else os.O_RDONLY
+        os.close(os.open(args.node, mode | os.O_NONBLOCK))
         print("open ok")
     except OSError as e:
         print(f"open refused {errno.errorcode.get(e.errno, e.errno)}")
@@ -1662,9 +1737,14 @@ class HeldDevice:
             self.proc.kill()
 
 
-def opens_as(user, node):
-    """Whether `user` can open `node` read-write, and what the open said."""
-    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "open", "--write", node],
+# The only way an open is refused; any other failure of it says nothing about who may open the node.
+REFUSED = "open refused EACCES"
+OPEN_MODES = {"rw": ["--write"], "r": [], "w": ["--only-write"]}
+
+
+def opens_as(user, node, mode="rw"):
+    """Whether `user` can open `node` (`mode` of OPEN_MODES), and what the open said."""
+    out = subprocess.run(["runuser", "-u", user, "--", sys.executable, os.path.abspath(__file__), "open", *OPEN_MODES[mode], node],
                          capture_output=True, text=True).stdout.strip()
     return out == "open ok", out
 
@@ -2258,8 +2338,8 @@ def cmd_match(args):
     want = {"owner": "root", "group": "ruya-input", "mode": "0o660", "named": [], "others in the group": []}
     expect(have == want, "/dev/uhid is root:ruya-input 0660, no named entry, nobody else in the group", f"/dev/uhid: {have}")
     for user, may in (("ruya-input", True), (args.user, False), (args.other, False), ("ruya-shell", False)):
-        got, said = opens_as(user, "/dev/uhid")
-        expect(got == may, f"{user} {'opens' if may else 'cannot open'} /dev/uhid", f"{user} on /dev/uhid: {said!r}")
+        said = opens_as(user, "/dev/uhid")[1]
+        expect(said == ("open ok" if may else REFUSED), f"{user} {'opens' if may else 'cannot open'} /dev/uhid", f"{user} on /dev/uhid: {said!r}")
 
     since = time.strftime("%Y-%m-%d %H:%M:%S")
     held = []
@@ -2286,8 +2366,11 @@ def cmd_match(args):
                 state = match_state(node)
                 expect(state == MATCH_LOCKED, f"{action}: {node} ({name}) is ruya-input's, 0600, own, no tag that gives access, not looked into", f"{action}: {node} ({name}): {state}")
         for user in (args.user, args.other, "ruya-shell"):
-            opened = [node for node, _ in own if opens_as(user, node)[0]]
-            expect(own and not opened, f"{user} opens no node of our pad", f"{user} opens {opened or 'nothing, but there was no node'}")
+            control = opens_as(user, "/dev/null")[1]
+            expect(control == "open ok", f"{user} can open something (/dev/null), so a refusal below is one", f"{user} on /dev/null: {control!r}")
+            answers = {node: opens_as(user, node)[1] for node, _ in own}
+            others = {node: said for node, said in answers.items() if said != REFUSED}
+            expect(own and not others, f"{user} opens no node of our pad", f"{user} on our pad's nodes: {others or 'there was no node'}")
 
         hardware = [(MATCH_ROOT, "trusted", make("vm-check/uhid0", "02:52:59:23:01:02", "usb", MATCH_ROOT)),
                     (MATCH_LE, "", make("02:00:00:00:00:01", "02:52:59:23:01:03", "bt", MATCH_LE))]
@@ -2325,6 +2408,18 @@ def cmd_motion(args):
     """RUY-2332: the physical pad's motion and touch on our DualSense (vm_input_motion.py, next to this script)."""
     import vm_input_motion
     return vm_input_motion.run(sys.modules[__name__], args)
+
+
+def cmd_matched(args):
+    """RUY-2305: the pads ruya-inputd makes like the player's own (vm_input_matched.py, next to this script)."""
+    import vm_input_matched
+    return vm_input_matched.run(sys.modules[__name__], args)
+
+
+def cmd_cost(args):
+    """RUY-2305: what a held game with Switch Pros costs ruya-inputd (vm_input_matched.py)."""
+    import vm_input_matched
+    return vm_input_matched.cost(sys.modules[__name__], args)
 
 
 def cmd_seat(args):
@@ -3118,6 +3213,7 @@ def main():
     o = sub.add_parser("open")
     o.add_argument("node")
     o.add_argument("--write", action="store_true", help="open read-write (uinput)")
+    o.add_argument("--only-write", action="store_true", help="open for writing only")
     md = sub.add_parser("mkdev")
     md.add_argument("kind", choices=["keyboard", "buttons", "radio", "pad"])
     md.add_argument("--seconds", type=float, default=60)
@@ -3130,6 +3226,13 @@ def main():
     ui.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
     mo = sub.add_parser("motion")
     mo.add_argument("--profile", required=True)
+    md2 = sub.add_parser("matched")
+    md2.add_argument("--user", required=True)
+    md2.add_argument("--other", required=True, help="the other profile's user (ruya-p2)")
+    md2.add_argument("--profile", required=True)
+    cs = sub.add_parser("cost")
+    cs.add_argument("--profile", required=True)
+    cs.add_argument("--others", required=True, help="the profiles that are players 2 to 4, comma separated")
     se = sub.add_parser("seat")
     se.add_argument("--profile", required=True)
     se.add_argument("--other", required=True, help="the profile that is player 2")
@@ -3229,6 +3332,10 @@ def main():
         sys.exit(1 if cmd_uinput(args) else 0)
     if args.cmd == "motion":
         sys.exit(1 if cmd_motion(args) else 0)
+    if args.cmd == "matched":
+        sys.exit(1 if cmd_matched(args) else 0)
+    if args.cmd == "cost":
+        sys.exit(1 if cmd_cost(args) else 0)
     if args.cmd == "seat":
         sys.exit(1 if cmd_seat(args) else 0)
     if args.cmd == "match":
