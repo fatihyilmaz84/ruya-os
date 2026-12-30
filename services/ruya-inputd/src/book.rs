@@ -11,6 +11,10 @@
 //!   `adopt`s it afterwards. The caller makes the reads and the changes one after the other.
 //! - A write is on the disk when it answers (the file, then its directory); removals are once
 //!   `sync` says so.
+//! - A change that writes assignments does that before the profiles they name, so no failure leaves
+//!   an assignment that could come into force later. After a failed write the shelf is read from the
+//!   files again (`settle`): a flush can fail with the new file already in place, and memory must
+//!   be what a restart reads.
 //! - A read is whole or none: a file that is there and cannot be read fails it. A book that knew only
 //!   a part would write that part back (an assignment whose profile it does not know goes).
 //! - A control file (`ASSIGNMENTS`, `SETTINGS`) that is no such document is set aside, never written
@@ -97,18 +101,25 @@ pub trait ProfileStore: Send + Sync {
     fn list_consoles(&self) -> io::Result<Vec<String>>;
 }
 
+type Flush = Box<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
+
 /// `<root>/<console profile>/<file>`: the service's StateDirectory (`/var/lib/ruya-input/profiles`),
 /// directories 0700, files 0600, written under a temporary name and renamed.
 pub struct DirStore {
     root: PathBuf,
+    /// Flushes a directory; a test's records or refuses it.
+    flush: Flush,
 }
 
 impl DirStore {
     pub fn new(root: PathBuf) -> Self {
-        DirStore { root }
+        DirStore {
+            root,
+            flush: Box::new(sync_dir),
+        }
     }
 
-    fn make_dir(path: &Path) -> io::Result<()> {
+    fn make_dir(&self, path: &Path) -> io::Result<()> {
         let mut b = fs::DirBuilder::new();
         b.recursive(true);
         #[cfg(unix)]
@@ -122,7 +133,7 @@ impl DirStore {
         b.create(path)?;
         // The new directory's own entry, or a power cut takes it with what is written into it.
         match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => sync_dir(parent),
+            Some(parent) if !parent.as_os_str().is_empty() => (self.flush)(parent),
             _ => Ok(()),
         }
     }
@@ -229,9 +240,9 @@ impl ProfileStore for DirStore {
     }
 
     fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
-        Self::make_dir(&self.root)?;
+        self.make_dir(&self.root)?;
         let dir = self.root.join(console);
-        Self::make_dir(&dir)?;
+        self.make_dir(&dir)?;
         ruya_fs::write_atomic(&dir.join(name), text.as_bytes())
     }
 
@@ -243,7 +254,7 @@ impl ProfileStore for DirStore {
     }
 
     fn sync(&self, console: &str) -> io::Result<()> {
-        not_found_ok(sync_dir(&self.root.join(console)))
+        not_found_ok((self.flush)(&self.root.join(console)))
     }
 
     fn remove_all(&self, console: &str) -> io::Result<()> {
@@ -251,20 +262,23 @@ impl ProfileStore for DirStore {
         // Never follow a link: the console directory is looked at, not through.
         let meta = match fs::symlink_metadata(&dir) {
             Ok(m) => m,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            // Gone, but maybe by a removal whose flush failed: flushed again.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return not_found_ok((self.flush)(&self.root))
+            }
             Err(e) => return Err(e),
         };
         if !meta.is_dir() {
             // A link (or a stray file) in the console directory's place: unlinked, its target
             // untouched.
             not_found_ok(fs::remove_file(&dir))?;
-            return sync_dir(&self.root);
+            return (self.flush)(&self.root);
         }
         // A real directory: std's removal works relative to open directory handles (openat and
         // unlinkat with O_NOFOLLOW on Unix since the CVE-2022-21658 fix), so a link inside, or one
         // swapped in while it runs, is unlinked and never followed.
         not_found_ok(fs::remove_dir_all(&dir))?;
-        sync_dir(&self.root)
+        (self.flush)(&self.root)
     }
 
     fn list_consoles(&self) -> io::Result<Vec<String>> {
@@ -449,7 +463,7 @@ pub type SaveAnswer = (Status, String, Vec<String>);
 type Assignments = BTreeMap<(Level, Slot), String>;
 
 /// What a book knows of one console profile.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq)]
 struct Shelf {
     profiles: BTreeMap<String, Profile>,
     assigned: Assignments,
@@ -567,6 +581,8 @@ pub struct Book {
     reading: BTreeSet<String>,
     builtins: BTreeMap<String, Profile>,
     journal: Vec<String>,
+    /// A write of this book failed: `settle` reads the files again.
+    unsure: bool,
     /// Consoles whose last read failed and was journaled (the streak ends with a read that works).
     unreadable: BTreeSet<String>,
 }
@@ -799,6 +815,7 @@ impl Book {
             reading: BTreeSet::new(),
             builtins: builtins(),
             journal: Vec::new(),
+            unsure: false,
             unreadable: BTreeSet::new(),
         }
     }
@@ -856,13 +873,42 @@ impl Book {
         }
     }
 
-    /// Takes the shelf of `console` as `draft` left it (none: forgotten), and its journal.
-    pub fn adopt(&mut self, console: &str, mut draft: Book) {
-        match draft.shelves.remove(console) {
+    /// After a change: when a write of it failed, the shelf of `console` is what the files say now.
+    /// When they cannot be read it stays as the change left it.
+    pub fn settle(&mut self, console: &str) {
+        if !std::mem::take(&mut self.unsure) {
+            return;
+        }
+        let read = read(&*self.store, console);
+        self.journal.extend(read.journal);
+        match read.shelf {
+            Ok(shelf) => {
+                self.shelves.insert(console.to_owned(), shelf);
+            }
+            Err(e) => self.journal.push(format!(
+                "reading the profiles of {console} again failed: {e}"
+            )),
+        }
+    }
+
+    /// Takes the shelf of `console` as `draft` left it (none: forgotten), and its journal; true
+    /// when that is another one than this book had.
+    pub fn adopt(&mut self, console: &str, mut draft: Book) -> bool {
+        let shelf = draft.shelves.remove(console);
+        let changed = self.shelves.get(console) != shelf.as_ref();
+        match shelf {
             Some(shelf) => self.shelves.insert(console.to_owned(), shelf),
             None => self.shelves.remove(console),
         };
         self.journal.append(&mut draft.journal);
+        changed
+    }
+
+    /// A write that failed: journaled, and the files are read again (`settle`).
+    fn not_written(&mut self, line: String) -> Status {
+        self.unsure = true;
+        self.journal.push(line);
+        Status::Failed
     }
 
     /// The whole of a read at once.
@@ -917,9 +963,7 @@ impl Book {
             .collect();
         let text = serde_json::json!({ "confirm_buttons": pads });
         if let Err(e) = self.store.write(console, SETTINGS, &text.to_string()) {
-            self.journal
-                .push(format!("saving the settings of {console} failed: {e}"));
-            return Status::Failed;
+            return self.not_written(format!("saving the settings of {console} failed: {e}"));
         }
         if let Some(shelf) = self.shelves.get_mut(console) {
             shelf.confirm = next;
@@ -1091,23 +1135,24 @@ impl Book {
                 ),
             );
         }
-        if let Err(e) = self.store.write(console, &format!("{id}.json"), &stored) {
-            self.journal
-                .push(format!("saving profile {console}/{id} failed: {e}"));
-            return (Status::Failed, id, Vec::new());
-        }
-        // An assigned profile that is for another place now leaves its old one (the file is written;
-        // an assignment that cannot be written is inert, as a mismatched one never applies, and is
-        // dropped at the next load).
+        // An assigned profile that is for another place now leaves its old one, before it is
+        // written: an assignment left behind would come into force when the profile moves back.
         let own = place_of(&p);
         let mut assigned = self.shelf(console).assigned.clone();
         let before = assigned.len();
         assigned.retain(|place, a| *a != id || Some(place) == own.as_ref());
+        if assigned.len() != before {
+            let status = self.write_assignments(console, assigned);
+            if status != Status::Ok {
+                return (status, id, Vec::new());
+            }
+        }
+        if let Err(e) = self.store.write(console, &format!("{id}.json"), &stored) {
+            let line = format!("saving profile {console}/{id} failed: {e}");
+            return (self.not_written(line), id, Vec::new());
+        }
         if let Some(shelf) = self.shelves.get_mut(console) {
             shelf.profiles.insert(id.clone(), p);
-        }
-        if assigned.len() != before {
-            self.write_assignments(console, assigned);
         }
         (Status::Ok, id, Vec::new())
     }
@@ -1142,21 +1187,16 @@ impl Book {
     fn sync_removals(&mut self, console: &str) -> Status {
         match self.store.sync(console) {
             Ok(()) => Status::Ok,
-            Err(e) => {
-                self.journal.push(format!(
-                    "saving the removal of profiles of {console} failed: {e}"
-                ));
-                Status::Failed
-            }
+            Err(e) => self.not_written(format!(
+                "saving the removal of profiles of {console} failed: {e}"
+            )),
         }
     }
 
     /// Removes the file of a profile that no assignment names any more.
     fn remove_profile(&mut self, console: &str, id: &str) -> Status {
         if let Err(e) = self.store.remove(console, &format!("{id}.json")) {
-            self.journal
-                .push(format!("deleting profile {console}/{id} failed: {e}"));
-            return Status::Failed;
+            return self.not_written(format!("deleting profile {console}/{id} failed: {e}"));
         }
         if let Some(shelf) = self.shelves.get_mut(console) {
             shelf.profiles.remove(id);
@@ -1165,11 +1205,11 @@ impl Book {
     }
 
     /// `ForgetItemControls` for one console profile: every profile and assignment of `item` goes. The
-    /// assignments go first, so an error leaves at most files that do not apply. Answers whether
-    /// anything changed.
-    pub fn forget_item(&mut self, console: &str, item: &str) -> (Status, bool) {
+    /// assignments go first, so an error leaves at most files that do not apply. The directory is
+    /// flushed at the end also with nothing to remove: a repeat after a failed flush.
+    pub fn forget_item(&mut self, console: &str, item: &str) -> Status {
         if let Err(status) = self.loaded(console) {
-            return (status, false);
+            return status;
         }
         let shelf = self.shelf(console);
         let theirs = |p: &&Profile| p.scope == Scope::Game(item.to_owned());
@@ -1182,25 +1222,22 @@ impl Book {
         let mut assigned = shelf.assigned.clone();
         let before = assigned.len();
         assigned.retain(|(level, _), _| level.scope() != item);
-        let changed = assigned.len() != before;
-        if changed {
+        if assigned.len() != before {
             let status = self.write_assignments(console, assigned);
             if status != Status::Ok {
-                return (status, false);
+                return status;
             }
         }
         let mut status = Status::Ok;
-        let mut removed = false;
         for id in ids {
-            match self.remove_profile(console, &id) {
-                Status::Ok => removed = true,
-                failed => status = failed,
+            if self.remove_profile(console, &id) != Status::Ok {
+                status = Status::Failed;
             }
         }
-        if removed && self.sync_removals(console) != Status::Ok {
-            status = Status::Failed;
+        match self.sync_removals(console) {
+            Status::Ok => status,
+            failed => failed,
         }
-        (status, changed || removed)
     }
 
     /// The items the console profile has controls for: those of its profiles of a game. An
@@ -1255,9 +1292,7 @@ impl Book {
             return Status::Full;
         }
         if let Err(e) = self.store.write(console, ASSIGNMENTS, &text) {
-            self.journal
-                .push(format!("saving the assignments of {console} failed: {e}"));
-            return Status::Failed;
+            return self.not_written(format!("saving the assignments of {console} failed: {e}"));
         }
         if let Some(shelf) = self.shelves.get_mut(console) {
             shelf.assigned = assigned;
@@ -2396,18 +2431,14 @@ mod tests {
         assert_eq!(b.save("p1", &for_item("spare", ROM, "")).0, Status::Ok);
         put(&mut b, EMU_ITEM, "", &for_item("emu", EMU_ITEM, ""));
         put(&mut b, "global", "", &profile("all", ""));
-        assert_eq!(b.forget_item("p1", ROM), (Status::Ok, true));
+        assert_eq!(b.forget_item("p1", ROM), Status::Ok);
         assert_eq!(ids(&mut b), ["default", "nintendo", "all", "emu"]);
         assert!(!files(&b)[ASSIGNMENTS].contains(ROM));
         assert_eq!(
             b.list("p1").unwrap().iter().filter(|s| s.assigned).count(),
             2
         );
-        assert_eq!(
-            b.forget_item("p1", ROM),
-            (Status::Ok, false),
-            "nothing left"
-        );
+        assert_eq!(b.forget_item("p1", ROM), Status::Ok, "nothing left");
     }
 
     /// The assignments go first: when they cannot be written, every file is still there.
@@ -2419,7 +2450,7 @@ mod tests {
         put(&mut b, ROM, "", &for_item("rom", ROM, ""));
         let before = files(&b);
         store.refuse_writes();
-        assert_eq!(b.forget_item("p1", ROM), (Status::Failed, false));
+        assert_eq!(b.forget_item("p1", ROM), Status::Failed);
         assert_eq!(files(&b), before);
         assert!(b
             .list("p1")
@@ -2510,6 +2541,23 @@ mod tests {
         assert_eq!(failing.forget("p1"), Status::Failed);
         assert_eq!(ids(&mut failing), ["default", "nintendo"]);
         assert!(failing.take_journal()[0].contains("removing the controller profiles of p1"));
+    }
+
+    #[test]
+    fn a_forget_repeated_after_a_failed_flush_flushes_again() {
+        let (_dir, root, mut b) = forget_fixture();
+        let flushes: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+        let seen = flushes.clone();
+        let mut store = DirStore::new(root.clone());
+        store.flush = Box::new(move |path| {
+            seen.lock().unwrap().push(path.to_owned());
+            Err(io::Error::other("no"))
+        });
+        b.store = Arc::new(store);
+        assert_eq!(b.forget("p1"), Status::Failed);
+        assert!(fs::symlink_metadata(root.join("p1")).is_err(), "gone");
+        assert_eq!(b.forget("p1"), Status::Failed, "still not on disk");
+        assert_eq!(*flushes.lock().unwrap(), [root.clone(), root]);
     }
 
     /// A store whose directory cannot be read.

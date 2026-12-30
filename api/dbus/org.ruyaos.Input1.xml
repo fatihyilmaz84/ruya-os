@@ -477,8 +477,9 @@
          press on; a button held now is released as it was pressed. "family" removes the pad's
          choice (a pad with none is "family"). It changes the shell's navigation keys only (accept
          and back); the virtual pads stay positional. Status: "ok", "invalid" (not one of the
-         modes, or not a device id), "unknown-profile" (not a profile account), "failed" (not
-         written; nothing changed). -->
+         modes, or not a device id), "unknown-profile" (not a profile account), "failed" (not read,
+         or not surely written: the choices are then what the files say, the old ones or, when only
+         the flush of the written file failed, the new; ConfirmButton follows them). -->
     <method name="SetConfirmButton">
       <arg name="profile" type="s" direction="in"/>
       <arg name="device" type="s" direction="in"/>
@@ -518,7 +519,10 @@
          the other in the order they were asked for (RUY-2486). A member that writes answers once the
          write is on the disk, never "ok" before; input, SetRoute, PreparePads and JoinPlayer wait for
          none of it. A service that stops makes the writes already asked for first; a call it has not
-         answered then ends with the bus's error. -->
+         answered then ends with the bus's error.
+         "failed" from a member that writes means "not surely done": all, a part or nothing of it
+         may be there. The service then has what the files say (a restart reads the same), and
+         a change of the profiles that shows there is one ProfilesChanged, as for "ok". -->
     <method name="ListProfiles">
       <arg name="profile" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>
@@ -535,7 +539,10 @@
          SaveProfile creates or replaces (same id). Import is ValidateProfile, then SaveProfile.
          Status "ok" (profile_id is the id), "invalid" (errors say why: the file, or a layout that is
          no built-in), "not-allowed" (a built-in id or scope), "full" (a 257th profile), "too-large",
-         "failed" (not written; nothing changed). The stored text is the service's own writing of the
+         "failed" (not read, or not surely saved. A save that takes the profile out of its old place
+         does that first: when it cannot, nothing changed; when the profile then cannot be written,
+         it stays as it was and is assigned nowhere; when only a flush failed, the new one may be
+         there). The stored text is the service's own writing of the
          profile (keys sorted, whole numbers without a fraction), not the caller's text.
          The "controls-" id prefix is reserved for global profiles (the shell's slot ids
          controls-all, controls-family-<f>, controls-device-<id>): a profile with that prefix and
@@ -558,7 +565,8 @@
       <arg name="errors" type="as" direction="out"/>
     </method>
     <!-- "ok", "unknown-profile", "not-allowed" (a built-in). An assignment that named it is
-         removed. -->
+         removed, first. "failed" (not read, or not surely deleted: the profile may be there and
+         assigned nowhere, or gone already, so that a retry answers "unknown-profile"). -->
     <method name="DeleteProfile">
       <arg name="profile" type="s" direction="in"/>
       <arg name="profile_id" type="s" direction="in"/>
@@ -574,6 +582,7 @@
          "org.ruyaos." app, which have no controls of their own; a profile whose own scope or
          match says something else; a built-in for an item (a layout for one game is a profile of
          that game with inherits). "unknown-profile": an id that does not exist. "full": see above.
+         "failed": not read, or not surely written; ListProfiles says what holds.
          ListProfiles' assigned and slot read it back. -->
     <method name="AssignProfile">
       <arg name="profile" type="s" direction="in"/>
@@ -644,8 +653,9 @@
          applies then at once; with "", a game that is running or held and runs `item` (itself, or
          as the app that runs it) keeps the controls it has until it ends. Status: "ok" (also when
          nothing was there), "unknown-profile" (not for ""), "invalid" (no item id), "failed" (a
-         directory was not read or written; part of it may be left). One ProfilesChanged for each
-         console profile that had something. -->
+         directory was not read, or not surely written; part of it may be left, a repeat removes the
+         rest and flushes again). One ProfilesChanged for each console profile whose controls
+         changed. -->
     <method name="ForgetItemControls">
       <arg name="profile" type="s" direction="in"/>
       <arg name="item" type="s" direction="in"/>

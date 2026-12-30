@@ -1244,8 +1244,14 @@ mod reading_tests {
             }
         }
         fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
-            self.disk(format!("write {console}/{name}"))?;
-            self.files.write(console, name, text)
+            match self.disk(format!("write {console}/{name}")) {
+                // The new file is in place, its directory is not flushed.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                    self.files.write(console, name, text)?;
+                    Err(e)
+                }
+                word => word.and_then(|()| self.files.write(console, name, text)),
+            }
         }
         fn remove(&self, console: &str, name: &str) -> io::Result<()> {
             self.disk(format!("remove {console}/{name}"))?;
@@ -1266,6 +1272,15 @@ mod reading_tests {
             self.disk("list".to_owned())?;
             self.files.list_consoles()
         }
+    }
+
+    /// What the disk does with a call.
+    #[derive(Clone, Copy)]
+    enum Word {
+        Ok,
+        Fails,
+        /// A write whose file is in place and whose flush failed.
+        NotFlushed,
     }
 
     /// The player p1 and the guest g1, and how often anybody asked for one.
@@ -1322,6 +1337,11 @@ mod reading_tests {
                 hold: AtomicBool::new(false),
                 log: Mutex::new(Vec::new()),
             });
+            Rig::over(store, go)
+        }
+
+        /// The service started on the files of `store`.
+        fn over(store: Arc<Slow>, go: mpsc::Sender<io::Result<()>>) -> Rig {
             let lookups = Arc::new(AtomicUsize::new(0));
             let mut router = Router::new(
                 Box::new(NullBackend) as DynBackend,
@@ -1384,6 +1404,33 @@ mod reading_tests {
             assert_eq!(answer(&list), ("ok".to_owned(), 3));
             rig.announced();
             rig
+        }
+
+        fn restarted(&self) -> Rig {
+            let rig = Rig::over(self.store.clone(), self.go.clone());
+            let list = rig.list();
+            rig.go.send(Ok(())).expect("sent");
+            assert_eq!(answer(&list).0, "ok");
+            rig.announced();
+            rig
+        }
+
+        /// The disk's words for the calls that come, while it is held.
+        fn words(&self, words: &[Word]) {
+            for word in words {
+                let word = match word {
+                    Word::Ok => Ok(()),
+                    Word::Fails => Err(io::Error::other("no")),
+                    Word::NotFlushed => Err(io::ErrorKind::Interrupted.into()),
+                };
+                self.go.send(word).expect("sent");
+            }
+        }
+
+        /// The chain of what applies to p1 on any pad with no game.
+        fn chain(&self) -> Vec<String> {
+            let iface = self.iface();
+            within_a_minute(iface.get_effective_profile("p1", "", "", "")).2
         }
 
         fn iface(&self) -> InputIface {
@@ -1657,7 +1704,7 @@ mod reading_tests {
         let changed = profile("mine", "Changed");
         let mut save = Box::pin(iface.save_profile("p1", &changed));
         pending(&mut save);
-        rig.go.send(Err(io::Error::other("full"))).expect("sent");
+        rig.words(&[Word::Fails, Word::Ok]); // the write, then the look at the files
         assert_eq!(within_a_minute(save).0, "failed");
         assert_eq!(rig.files(), before);
         let (status, json) = block_on(iface.get_profile("p1", "mine"));
@@ -1721,16 +1768,143 @@ mod reading_tests {
             "sync p1",
         ];
         assert_eq!(rig.log(), done);
+    }
 
-        // A flush that fails is no "ok".
+    #[test]
+    fn a_forget_whose_flush_fails_says_so_and_a_repeat_flushes_again() {
+        let rig = Rig::new();
+        let game = format!(
+            r#"{{"schema_version":1,"id":"x","name":"N","scope":{{"type":"game","game_id":"{STK_ITEM}"}}}}"#
+        );
+        rig.store
+            .files
+            .write("p1", "x.json", &game)
+            .expect("set up");
+        let list = rig.list();
+        rig.go.send(Ok(())).expect("the read");
+        assert_eq!(answer(&list), ("ok".to_owned(), 4));
+        rig.announced();
+        rig.hold();
+        let iface = rig.iface();
+        let mut forget = Box::pin(iface.forget_item_controls("p1", STK_ITEM));
+        pending(&mut forget);
+        rig.words(&[Word::Ok, Word::Fails, Word::Ok]); // the file, the flush, the look
+        assert_eq!(within_a_minute(forget), "failed");
+        assert_eq!(rig.announced(), (1, 0), "the file is gone all the same");
+        rig.store.hold.store(false, Ordering::SeqCst);
+        assert_eq!(
+            within_a_minute(iface.forget_item_controls("p1", STK_ITEM)),
+            "ok"
+        );
+        assert_eq!(rig.log().last().map(String::as_str), Some("sync p1"));
+        assert_eq!(rig.announced(), (0, 0));
+    }
+
+    #[test]
+    fn a_delete_that_fails_half_way_is_announced() {
+        // The file stays, unassigned by then.
+        let rig = Rig::read();
+        assert_eq!(rig.chain(), ["mine", "default"]);
+        rig.hold();
         let iface = rig.iface();
         let mut delete = Box::pin(iface.delete_profile("p1", "mine"));
-        rig.hold();
         pending(&mut delete);
-        rig.go.send(Ok(())).expect("the assignments");
-        rig.go.send(Ok(())).expect("the file");
-        rig.go.send(Err(io::Error::other("no"))).expect("the flush");
+        rig.words(&[Word::Ok, Word::Fails, Word::Ok]);
         assert_eq!(within_a_minute(delete), "failed");
+        assert_eq!(rig.announced(), (1, 0));
+        assert_eq!(rig.chain(), ["default"]);
+        assert_eq!(answer(&rig.list()), ("ok".to_owned(), 3));
+
+        // The file is gone, the flush of that fails.
+        let rig = Rig::read();
+        rig.hold();
+        let iface = rig.iface();
+        let mut delete = Box::pin(iface.delete_profile("p1", "mine"));
+        pending(&mut delete);
+        rig.words(&[Word::Ok, Word::Ok, Word::Fails, Word::Ok]);
+        assert_eq!(within_a_minute(delete), "failed");
+        assert_eq!(rig.announced(), (1, 0));
+        assert_eq!(answer(&rig.list()), ("ok".to_owned(), 2));
+        rig.store.hold.store(false, Ordering::SeqCst);
+        let retry = within_a_minute(iface.delete_profile("p1", "mine"));
+        assert_eq!(retry, "unknown-profile");
+    }
+
+    /// "mine" as a game's profile: a save of it leaves the place "all games".
+    fn mine_for_the_game() -> String {
+        format!(
+            r#"{{"schema_version":1,"id":"mine","name":"Mine","scope":{{"type":"game","game_id":"{STK_ITEM}"}}}}"#
+        )
+    }
+
+    /// The save that moves "mine", with the disk saying `words`; "failed".
+    fn failed_move(rig: &Rig, words: &[Word]) {
+        rig.hold();
+        let iface = rig.iface();
+        let moved = mine_for_the_game();
+        let mut save = Box::pin(iface.save_profile("p1", &moved));
+        pending(&mut save);
+        rig.words(words);
+        assert_eq!(within_a_minute(save).0, "failed");
+        rig.store.hold.store(false, Ordering::SeqCst);
+    }
+
+    fn save_back(rig: &Rig) {
+        let iface = rig.iface();
+        assert_eq!(within_a_minute(iface.save_profile("p1", MINE)).0, "ok");
+    }
+
+    #[test]
+    fn a_save_that_cannot_take_the_profile_out_of_its_place_changes_nothing() {
+        let rig = Rig::read();
+        let before = rig.files();
+        failed_move(&rig, &[Word::Fails, Word::Ok]);
+        assert_eq!(rig.files(), before);
+        assert_eq!(rig.announced(), (0, 0));
+        assert_eq!(rig.chain(), ["mine", "default"]);
+    }
+
+    #[test]
+    fn a_half_done_save_leaves_no_assignment_that_comes_back() {
+        for restart in [false, true] {
+            let mut rig = Rig::read();
+            failed_move(&rig, &[Word::Ok, Word::Fails, Word::Ok]);
+            assert_eq!(rig.announced(), (1, 0), "it is assigned nowhere now");
+            assert_eq!(rig.chain(), ["default"]);
+            if restart {
+                rig = rig.restarted();
+                assert_eq!(rig.chain(), ["default"]);
+            }
+            save_back(&rig);
+            assert_eq!(rig.chain(), ["default"]);
+            assert_eq!(rig.restarted().chain(), ["default"]);
+        }
+    }
+
+    #[test]
+    fn a_write_whose_flush_failed_is_in_memory_as_a_restart_reads_it() {
+        let rig = Rig::read();
+        failed_move(&rig, &[Word::Ok, Word::NotFlushed, Word::Ok]);
+        let get = |rig: &Rig| within_a_minute(rig.iface().get_profile("p1", "mine")).1;
+        let now = get(&rig);
+        assert!(now.contains(STK_ITEM), "{now}");
+        assert_eq!(get(&rig.restarted()), now);
+
+        // The Confirm choice too, and the property follows.
+        let rig = Rig::read();
+        rig.tap(); // the pad that signs p1 in is seat 1
+        assert_eq!(rig.sign_in(), Status::Ok);
+        rig.tap();
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "east");
+        rig.announced();
+        rig.hold();
+        let iface = rig.iface();
+        let mut set = Box::pin(iface.set_confirm_button("p1", "a", "south"));
+        pending(&mut set);
+        rig.words(&[Word::NotFlushed, Word::Ok]);
+        assert_eq!(within_a_minute(set), "failed");
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "south");
+        assert_eq!(rig.announced(), (0, 1));
     }
 
     #[test]
