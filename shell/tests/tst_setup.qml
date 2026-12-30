@@ -1286,14 +1286,18 @@ Item {
                 wait(600)
                 grabImage(tc.shell).save(shotsDir + "/12j-setup-admin-" + size + ".png")
             }
-            // The first opening, the button, and a refusal at 200 %.
+            // The first opening, the button and a refusal at 200 %: a wizard started afresh, so the pane stands as a player
+            // finds it.
             const name = setup().adminName
-            setup().adminName = ""
-            find("setupNameRow").forceActiveFocus()
-            find("setupAdminPane").ensureFocusedVisible()
+            setup().start()
+            goToStep(4)
+            focused("setupNameRow")
+            stands()
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/12k-setup-admin-200-empty.png")
-            find("setupCreateRow").forceActiveFocus()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            focused("setupCreateRow")
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/12l-setup-admin-200-button.png")
             keyClick(Qt.Key_Return)
