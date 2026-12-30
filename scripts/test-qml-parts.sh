@@ -50,15 +50,15 @@ all_once() {
 
 make_files one only=10
 all_once one 1
-all_once one 2     # the second part has no file
+all_once one 2
+[[ "$out" == *"(no file in this part)" ]] || say_wrong "one: the second part does not say that it has no file: $out"
 
-# Two files of one size (d, e) and an empty one among them. The three biggest are in three parts, and a part has the
-# same files in every run.
+# Two files of one size (d, e) and an empty one among them. Each file, the biggest first, went to the part with the
+# fewest bytes so far; and a part has the same files in every run.
 make_files many a=900 b=800 c=700 d=200 e=200 f=0
 all_once many 3
-for k in 1 2 3; do
-  [ "$(echo "${of[k]}" | grep -c '^tst_[abc]$')" -eq 1 ] || say_wrong "part $k of 3 has not one of the three biggest files: ${of[k]}"
-done
+split=$(echo ${of[1]} / ${of[2]} / ${of[3]})
+[ "$split" = "tst_a tst_f / tst_b tst_e / tst_c tst_d" ] || say_wrong "many: the bytes are not spread over the parts: $split"
 run_part many 3/3
 [ "$ran" = "${of[3]}" ] || say_wrong "part 3 of 3 changed from one run to the next: ${of[3]} / $ran"
 
