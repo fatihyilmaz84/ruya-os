@@ -638,8 +638,10 @@ Item {
             return rows
         }
         function stands() {
-            const inner = find("setupNameRow").parent
-            tryVerify(() => !isPolishScheduled(inner) && !isPolishScheduled(find("setupAdmin")), 2000, "the step stands")
+            // Every positioner of the step, the nested ones too.
+            const columns = [find("setupNameRow").parent, find("setupMessage").parent, find("setupCreateRow").parent,
+                             find("setupAdmin")]
+            tryVerify(() => columns.every(c => !isPolishScheduled(c)), 2000, "the step stands")
         }
         function assertWhole(name) {
             const item = find(name)
@@ -708,6 +710,137 @@ Item {
             focused("setupNameRow")
             stands()
             assertWhole("setupNameRow")
+        }
+
+        function place(name) {
+            const item = find(name)
+            const at = item.mapToItem(tc.shell, 0, 0)
+            return Math.round(at.y * 10) / 10
+        }
+        function places() { return [place("setupAdminTitle"), place("setupNameRow"), place("setupCreateRow")].join(", ") }
+
+        // Design review 1: a refusal is said on a line that was kept for it.
+        function test_a_refusal_moves_nothing_data() { return [{ tag: "edge 0.05", edge: 0.05 }, { tag: "edge 0.1", edge: 0.1 }] }
+        function test_a_refusal_moves_nothing(data) {
+            DeviceSettings.overscan = data.edge
+            startShell()
+            goToStep(4)
+            stands()
+            const before = places()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            focused("setupCreateRow")
+            keyClick(Qt.Key_Return)                           // no name
+            tryVerify(() => find("setupMessage").visible)
+            stands()
+            compare(places(), before, "the name is missing")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            focused("setupNameRow")
+            typeName("Owner")
+            focused("setupCreateRow")
+            Profiles.mockFailGuests("createProfile", "failed", 1)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupPinPad").shown)
+            enterPin("2468")
+            enterPin("2468")
+            tryCompare(find("setupMessageDetail"), "text", "Details: failed", 3000)
+            stands()
+            compare(places(), before, "a refused create, with its details line")
+            const detail = find("setupMessageDetail")
+            verify(detail.visible)
+            const end = detail.mapToItem(tc.shell, 0, detail.height).y
+            verify(end <= find("hintBar").mapToItem(tc.shell, 0, 0).y, "the details line is over the hint bar: " + end)
+        }
+
+        // 04 section 5.19, and a guard for RUY-2499's peek rule: at 200 % with the widest edge the pane scrolls by whole items
+        // and cuts none.
+        function assertWholeItems(what) {
+            const pane = find("setupAdminPane")
+            const view = pane.viewport
+            let shown = 0
+            for (const item of find("setupNameRow").parent.children) {
+                if (!item.visible || item.height <= 0)
+                    continue
+                const top = item.mapToItem(view, 0, 0).y
+                const bottom = top + item.height
+                const inside = top >= -0.5 && bottom <= view.height + 0.5
+                verify(inside || bottom <= 0.5 || top >= view.height - 0.5,
+                       what + ": no item is cut: " + top + " to " + bottom + " of " + view.height)
+                if (inside)
+                    ++shown
+            }
+            verify(shown > 0, what + ": something shows")
+        }
+        function test_the_low_pane_scrolls_by_whole_items() {
+            Display.setUiScale(200)
+            DeviceSettings.overscan = 0.1
+            startShell()
+            goToStep(4)
+            focused("setupNameRow")
+            stands()
+            const pane = find("setupAdminPane")
+            verify(pane.naturalHeight > pane.height + 0.5, "the step is taller than its room")
+            compare(pane.nextPeeks, false)
+            assertWholeItems("opened")
+            const opened = pane.scrollY
+            keyClick(Qt.Key_Down)
+            focused("setupLookRow")
+            stands()
+            verify(pane.scrollY > opened, "it scrolled")
+            assertWholeItems("on the look")
+            keyClick(Qt.Key_Down)
+            focused("setupCreateRow")
+            assertWholeItems("on the button")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Up)
+            focused("setupNameRow")
+            stands()
+            assertWholeItems("back on the name")
+        }
+
+        // RUY-2482 review 1: the profile service goes and comes back, and the wizard starts again with nothing over it.
+        function test_a_restarted_wizard_has_nothing_over_it_data() {
+            return [{ tag: "the look sheet", modal: "setupLook", step: 4 }, { tag: "the name keyboard", modal: "setupNameEntry", step: 4 },
+                    { tag: "the city keyboard", modal: "setupZoneEntry", step: 2 }, { tag: "the PIN pad", modal: "setupPinPad", step: 4 }]
+        }
+        function test_a_restarted_wizard_has_nothing_over_it(data) {
+            startShell()
+            goToStep(data.step)
+            if (data.modal === "setupZoneEntry") {
+                pressUntil(Qt.Key_Up, () => find("setupZoneSearch").activeFocus, "Up reaches Search")
+                keyClick(Qt.Key_Return)
+            } else if (data.modal === "setupLook") {
+                keyClick(Qt.Key_Down)
+                focused("setupLookRow")
+                keyClick(Qt.Key_Return)
+            } else if (data.modal === "setupNameEntry") {
+                keyClick(Qt.Key_Return)
+            } else {
+                typeName("Owner")
+                keyClick(Qt.Key_Return)
+            }
+            tryVerify(() => find(data.modal) !== null && find(data.modal).shown && find(data.modal).activeFocus, 2000, "it is open")
+
+            Profiles.mockSetAvailable(false)
+            tryVerify(() => !tc.shell.setupActive)
+            Profiles.mockSetAvailable(true)
+            tryVerify(() => tc.shell.setupActive)
+
+            compare(setup().step, 0)
+            tryVerify(() => !find(data.modal).shown, 2000, "closed")
+            tryVerify(() => !find(data.modal).visible, 2000, "and gone")
+            tryVerify(() => setup().activeFocus && !find(data.modal).activeFocus, 2000, "the welcome step has the focus")
+            tryVerify(() => hintsShown() === "accept Next", 2000, "the hints are the step's: " + hintsShown())
+            goToStep(4)
+            focused("setupNameRow")
+            typeName("Owner")
+            focused("setupCreateRow")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupPinPad").shown)
+            enterPin("2468")
+            enterPin("2468")
+            tryCompare(setup(), "step", 5)
         }
 
         // ---- T-213: where are you? ----
@@ -1114,7 +1247,9 @@ Item {
             goToStep(4)
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/12-setup-admin-empty.png")
-            setup().adminName = "Owner"
+            focused("setupNameRow")
+            typeName("Owner")
+            focused("setupCreateRow")
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/12-setup-admin.png")
             find("setupLookRow").forceActiveFocus()
@@ -1151,6 +1286,22 @@ Item {
                 wait(600)
                 grabImage(tc.shell).save(shotsDir + "/12j-setup-admin-" + size + ".png")
             }
+            // The first opening, the button, and a refusal at 200 %.
+            const name = setup().adminName
+            setup().adminName = ""
+            find("setupNameRow").forceActiveFocus()
+            find("setupAdminPane").ensureFocusedVisible()
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12k-setup-admin-200-empty.png")
+            find("setupCreateRow").forceActiveFocus()
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12l-setup-admin-200-button.png")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupMessage").visible, 2000)
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12m-setup-admin-200-refused.png")
+            setup().tell("", "")
+            setup().adminName = name
             Display.setUiScale(0)
             DeviceSettings.overscan = 0.05
             // RUY-1347: a create the service could not finish, with its details line.

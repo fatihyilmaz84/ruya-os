@@ -18,9 +18,9 @@ import RuyaShell
 //
 // Step 4 collects a name (on-screen keyboard), a look (04 §5.19: a random avatar and colour from the start, changed in
 // LookSheet) and a PIN (PIN pad, entered twice), then calls Profiles.createProfile with no admin credentials (the first
-// profile needs none). The Done
-// step is the only way out (finished()), so the picker never flashes between "profile created"
-// and "all set". The shell hosts this and leaves it on finished().
+// profile needs none). The Done step is
+// the only way out (finished()), so the picker never flashes between "profile created" and "all set". The shell hosts
+// this and leaves it on finished().
 FocusScope {
     id: setup
 
@@ -94,6 +94,12 @@ FocusScope {
 
     function start() {
         step = 0
+        // Started again (the profile service came back): nothing of the last run stays open over the welcome step.
+        lookSlot.close()
+        for (const modal of [nameEntry, zoneEntry, pad]) {
+            if (modal.shown)
+                modal.close()
+        }
         adminName = ""
         const fresh = Profiles.freshLook()
         adminAvatar = fresh.avatar
@@ -504,10 +510,11 @@ FocusScope {
         readonly property bool bare: designHeight < 700                       // token-ok: component-local, 04 §5.19
         readonly property real bandTop: Theme.bandTop(setup.height)
         readonly property real bandHeight: Math.max(0, Theme.bandBottom(setup.height, setup.u) - bandTop)
-        // What stays under the pane: the button and, after a refusal, its sentences.
-        readonly property real underPane: createRow.height + spacing
-                                          + (messageText.visible ? messageText.height + spacing : 0)
-                                          + (detailText.visible ? detailText.height + spacing : 0)
+        readonly property real messageLine: Math.round(Theme.typeBody * Theme.lineFactor * setup.u)
+        // The step fits with a line kept for a refusal: it is kept, so a refusal moves nothing, and the details line hangs
+        // under it. Where the pane scrolls anyway, the sentences take their room when they come.
+        readonly property bool lineKept: adminPane.naturalHeight + spacing + createRow.height + buttonBlock.spacing
+                                         + messageLine <= bandHeight
         width: Math.min(1000 * setup.u, setup.width * (1 - 2 * Theme.safeArea))  // token-ok: component-local, 04 §5.19
         anchors.horizontalCenter: parent.horizontalCenter
         y: bandTop + Math.max(0, (bandHeight - height) / 2)
@@ -517,7 +524,7 @@ FocusScope {
             id: adminPane
             objectName: "setupAdminPane"
             width: parent.width
-            height: Math.max(0, Math.min(naturalHeight, adminStep.bandHeight - adminStep.underPane))
+            height: Math.max(0, Math.min(naturalHeight, adminStep.bandHeight - buttonBlock.height - adminStep.spacing))
             u: setup.u
             rowSpacing: adminStep.spacing
             below: createRow
@@ -585,46 +592,65 @@ FocusScope {
                 }
             }
         }
-        SettingRow {
-            id: createRow
-            objectName: "setupCreateRow"
-            kind: "action"
-            emphasis: "primary"
-            u: setup.u
-            label: qsTr("Choose a PIN and finish")
-            value: setup.busy ? qsTr("Creating…") : ""
-            dimmed: !setup.nameGiven
-            property bool answers: setup.message === ""     // the hint bar keeps its A until the reason stands there
-            Keys.onUpPressed: {
-                lookRow.forceActiveFocus()
-                adminPane.ensureFocusedVisible()
-                Sfx.navigate()
+        Column {
+            id: buttonBlock
+            width: parent.width
+            spacing: Theme.spaceXs * setup.u        // clear of the button's focus ring
+
+            SettingRow {
+                id: createRow
+                objectName: "setupCreateRow"
+                kind: "action"
+                emphasis: "primary"
+                u: setup.u
+                label: qsTr("Choose a PIN and finish")
+                value: setup.busy ? qsTr("Creating…") : ""
+                dimmed: !setup.nameGiven
+                property bool answers: setup.message === ""     // the hint bar keeps its A until the reason stands there
+                Keys.onUpPressed: {
+                    lookRow.forceActiveFocus()
+                    adminPane.ensureFocusedVisible()
+                    Sfx.navigate()
+                }
+                onActivated: setup.startCreate()
             }
-            onActivated: setup.startCreate()
-        }
-        Text {
-            id: messageText
-            objectName: "setupMessage"
-            visible: text !== ""
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            textFormat: Text.PlainText
-            text: setup.message
-            color: Theme.errorText
-            font.pixelSize: Theme.typeBody * setup.u
-            wrapMode: Text.Wrap
-        }
-        Text {
-            id: detailText
-            objectName: "setupMessageDetail"
-            visible: text !== ""
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            textFormat: Text.PlainText
-            text: setup.messageDetail
-            color: Theme.text
-            font.pixelSize: Theme.typeCaption * setup.u
-            elide: Text.ElideRight
+            Item {
+                objectName: "setupReason"
+                visible: adminStep.lineKept || setup.message !== ""
+                width: parent.width
+                height: adminStep.lineKept ? Math.max(adminStep.messageLine, messageText.implicitHeight) : reason.height
+
+                Column {
+                    id: reason
+                    width: parent.width
+
+                    Text {
+                        id: messageText
+                        objectName: "setupMessage"
+                        visible: text !== ""
+                        width: parent.width
+                        height: Math.max(adminStep.messageLine, implicitHeight)
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        textFormat: Text.PlainText
+                        text: setup.message
+                        color: Theme.errorText
+                        font.pixelSize: Theme.typeBody * setup.u
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        objectName: "setupMessageDetail"
+                        visible: text !== ""
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        textFormat: Text.PlainText
+                        text: setup.messageDetail
+                        color: Theme.text
+                        font.pixelSize: Theme.typeCaption * setup.u
+                        elide: Text.ElideRight
+                    }
+                }
+            }
         }
     }
 
