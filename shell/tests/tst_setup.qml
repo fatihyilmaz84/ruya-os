@@ -583,6 +583,8 @@ Item {
             keyClick(Qt.Key_Return)
             verify(!find("setupNameEntry").shown, "no keyboard while creating")
             Profiles.mockHoldTries(false)
+            for (let id = 1; id <= 100; ++id)                 // the wizard keeps no request id
+                Profiles.mockAnswerTry(id)
             tryCompare(find("setupMessage"), "text", "The profile could not be created. Try again.", 3000)
             focused("setupCreateRow")
             compareLook(chosen, "after a refused create")
