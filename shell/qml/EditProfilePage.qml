@@ -214,7 +214,6 @@ PersonPage {
     component RowNote: SettingNote {
         u: page.u
         leftPadding: Theme.spaceL * page.u
-        rightPadding: leftPadding
         textFormat: Text.PlainText
     }
     component Refusal: RowNote {

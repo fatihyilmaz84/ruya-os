@@ -166,7 +166,7 @@ Item {
             renameBoth()
             expectPlain(tc.shell, tc.hostileProfile, 1, "status bar", ["activeProfileName"])
             openSettings()
-            expectPlain(find("paneMyProfile"), tc.hostileProfile, 2, "Settings -> My profile")
+            expectPlain(find("paneMyProfile"), tc.hostileProfile, 1, "Settings -> My profile", ["rowWho"])
         }
 
         // Manage profiles (an admin's): the list, the profile's page (RUY-715), Edit profile and its sheet.

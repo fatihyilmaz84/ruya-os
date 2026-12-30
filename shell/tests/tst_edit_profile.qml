@@ -210,7 +210,7 @@ Item {
             compare(entry().title, "Player name")
             compare(entry().text, "", "empty, not the console name")
             compare(entry().maxLength, 16)
-            verify(findChild(entry(), "entryNote").visible)
+            tryVerify(() => findChild(entry(), "entryNote").visible, 2000)
             compare(findChild(entry(), "entryNote").text, "Games see this name. Leave it empty to stay “Player 1”.")
             for (const ch of "Nova")
                 keyClick(ch)
@@ -256,7 +256,7 @@ Item {
             compare(refusal(data.row).text, data.line)
             verify(Qt.colorEqual(refusal(data.row).color, Theme.errorText))
             compare(["look", "name", "player_name"].filter(r => refusal(r).visible), [data.row])
-            verify(refusal(data.row).y > find(data.item).y, "under it")
+            tryVerify(() => refusal(data.row).y >= find(data.item).y + find(data.item).height, 1000, "under it")
             compare(find(data.item).value, data.value)
             verify(find(data.item).activeFocus)
             compare(tc.shell.currentPage, "editProfile")
@@ -581,6 +581,11 @@ Item {
             compare(tc.shell.currentPage, "settings", "Settings stays")
             const settings = find("page_settings")
             tryVerify(() => settings.activeFocus, 2000, "with the focus, not " + focusName())
+            const landed = Window.activeFocusItem
+            verify(landed.visible && landed.enabled, "on something that shows: " + focusName())
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            verify(settings.activeFocus && Window.activeFocusItem.visible, "and the keys work from there")
             compare(updateSpy.count, 0)
             compare(tc.shell.focusRepairs, 0)
         }
@@ -652,7 +657,7 @@ Item {
             const wide = data.h * 16 / 9 * (1 - 2 * data.edge) >= 1500 * u
             compare(wide, data.size === 100)
             tryCompare(card, "visible", wide)
-            const title = find("pageTitle")
+            const title = findChild(page(), "pageTitle")
             if (wide) {
                 fuzzyCompare(card.width, 480 * u, 0.5)
                 fuzzyCompare(rows.x, 544 * u, 0.5)
@@ -662,9 +667,9 @@ Item {
                 compare(rows.x, 0)
                 const disc = find("editProfileTitleDisc")
                 verify(disc !== null)
+                tryVerify(() => Math.abs(disc.mapToItem(tc.shell, 0, 0).x - data.h * 16 / 9 * data.edge) <= 1, 2000, "at the safe edge once the page has come in")
                 const at = disc.mapToItem(tc.shell, 0, 0)
                 fuzzyCompare(disc.width, 64 * u, 0.5)
-                fuzzyCompare(at.x, data.h * 16 / 9 * data.edge, 1)
                 fuzzyCompare(title.mapToItem(tc.shell, 0, 0).x, at.x + (64 + Theme.spaceM) * u, 1)
                 fuzzyCompare(at.y + disc.height / 2, title.mapToItem(tc.shell, 0, title.height / 2).y, 1)
             }
@@ -765,8 +770,10 @@ Item {
             const rows = []
             for (const lang of ["en", "tr"])
                 for (const size of [[1080, 100], [720, 100], [1080, 150], [1080, 200]])
-                    rows.push({ lang: lang, h: size[0], size: size[1], theme: "dreamglass" })
-            rows.push({ lang: "en", h: 1080, size: 100, theme: "daylight" })
+                    rows.push({ lang: lang, h: size[0], size: size[1], theme: "dreamglass", edge: 0.05 })
+            for (const lang of ["en", "tr"])                // the least room there is
+                rows.push({ lang: lang, h: 720, size: 200, theme: "dreamglass", edge: 0.1 })
+            rows.push({ lang: "en", h: 1080, size: 100, theme: "daylight", edge: 0.05 })
             for (const row of rows)
                 row.tag = row.lang + "-" + row.h + "p-" + row.size + (row.theme === "daylight" ? "-daylight" : "")
             return rows
@@ -774,7 +781,7 @@ Item {
         function test_zz_screenshots(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            resize(data.h, data.size, 0.05)
+            resize(data.h, data.size, data.edge)
             DeviceSettings.language = data.lang
             DeviceSettings.theme = data.theme
             Profiles.mockSetAvatar("p1", "rocket")
