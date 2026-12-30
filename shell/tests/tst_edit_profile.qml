@@ -476,6 +476,24 @@ Item {
             compare(page().refusedRow, "name", "said although the others were saved after it")
         }
 
+        // Somebody else's change of the same person is answered first: that is not the page's answer.
+        function test_only_its_own_answer_counts() {
+            openOwn()
+            Profiles.mockHoldTries(true)
+            page().change("name", { name: "Zoe" })
+            const own = page().changes.request
+            Profiles.mockHoldTries(false)
+            verify(Profiles.updateProfile("p1", { color: "none" }) !== own)
+            tryCompare(updateSpy, "count", 1)
+            compare(updateSpy.signalArguments[0][1], "invalid")
+            compare(page().refusedRow, "")
+            compare(page().changes.request, own, "it still waits for its own")
+            Profiles.mockAnswerTry(own)
+            tryCompare(find("rowEditName"), "value", "Zoe")
+            compare(page().changes.request, 0)
+            compare(page().refusedRow, "")
+        }
+
         // Back right after the last press loses nothing.
         function test_leaving_sends_what_waits() {
             openOwn()
