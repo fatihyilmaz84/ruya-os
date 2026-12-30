@@ -299,18 +299,16 @@ Item {
             tryVerify(() => find("remapCapturePanel") !== null && !find("remapBody").activeFocus, 2000, "the dialog is open")
             wait(Theme.pageMs + 100)
         }
+        function verifyInSafeArea(item, edge, name) {
+            const a = item.mapToItem(host, 0, 0)
+            const b = item.mapToItem(host, item.width, item.height)
+            verify(a.x >= edge * host.width - 0.5 && b.x <= (1 - edge) * host.width + 0.5, name + " across: " + a.x + " to " + b.x)
+            verify(a.y >= edge * host.height - 0.5 && b.y <= (1 - edge) * host.height + 0.5, name + " down: " + a.y + " to " + b.y)
+        }
         function test_the_capture_dialog_stays_in_the_safe_area(data) {
             start(data)
             openLongestCapture()
-            const left = data.edge * host.width
-            const top = data.edge * host.height
-            const inside = (item, name) => {
-                const a = item.mapToItem(host, 0, 0)
-                const b = item.mapToItem(host, item.width, item.height)
-                verify(a.x >= left - 0.5 && b.x <= host.width - left + 0.5, name + " across: " + a.x + " to " + b.x)
-                verify(a.y >= top - 0.5 && b.y <= host.height - top + 0.5, name + " down: " + a.y + " to " + b.y)
-            }
-            inside(find("remapCapturePanel"), "the card")
+            verifyInSafeArea(find("remapCapturePanel"), data.edge, "the card")
             const panel = find("remapCapturePanel")
             const card = panel.mapToItem(host, 0, 0)
             const end = panel.mapToItem(host, panel.width, panel.height)
