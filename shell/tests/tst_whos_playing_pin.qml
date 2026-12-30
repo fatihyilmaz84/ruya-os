@@ -19,7 +19,7 @@ Item {
 
     Component {
         id: shellComponent
-        Shell { anchors.fill: parent; version: "test"; focus: true }
+        Shell { width: host.width; height: host.height; version: "test"; focus: true }
     }
 
     SignalSpy { id: joinSpy; target: Input; signalName: "joinFinished" }
@@ -347,6 +347,28 @@ Item {
             compare(Input.players.map(p => p.slot + ":" + p.profile).join(" "), "1:p2 2:p1")
             compare(switchSpy.count, 0, "and none after it")
             compare(Profiles.activeProfile, "p2")
+        }
+
+        // A PIN set while Join or Switch is up: the step takes the profile as it is now (`chosenNow`), so Join asks
+        // for the new PIN and joins only after it (RUY-2508).
+        function test_a_pin_set_during_the_confirm_step_is_asked_for() {
+            signIn()
+            askWith(host.dualSense)
+            const list = find("whosPlayingCards")
+            tryVerify(() => list.activeFocus, 2000)
+            for (let i = 0; i < list.count && list.currentIndex !== 1; ++i)
+                keyClick(list.currentIndex > 1 ? Qt.Key_Left : Qt.Key_Right)
+            compare(list.currentIndex, 1)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("whosPlayingJoin").activeFocus, 2000)
+            compare(prompt().chosen.id, "p2")
+            verify(!prompt().chosen.hasPin)
+            Profiles.setPin("p2", "", "2468")
+            tryVerify(() => Profiles.profiles.find(p => p.id === "p2").hasPin, 2000)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => pin().shown && pinChild("pinKeys").activeFocus, 2000, "the new PIN is asked")
+            compare(prompt().step, "pin")
+            compare(joinSpy.count, 0, "nothing joined without it")
         }
 
         function test_switch_asks_the_pin_then_locks_signs_in_and_joins() {

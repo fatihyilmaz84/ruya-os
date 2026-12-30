@@ -56,6 +56,7 @@ Item {
             Display.setUiScale(0)
             Batteries.mockReset()
             NotificationCentre.mockReset()
+            Input.mockResetDevices()
         }
 
         function grey(lum) { return { high: lum, low: lum } }
@@ -843,6 +844,31 @@ Item {
             verify(same(ink.color, Theme.inkDark), "both ways")
         }
 
+        // A held player's letter is in the tray's ink, as its ring is, over either art (RUY-2508).
+        function test_a_held_players_letter_takes_the_trays_ink() {
+            DeviceSettings.theme = "daylight"
+            tryCompare(Theme, "mix", 1, 5000)
+            signIn()
+            holdPlayer1()
+            const letter = () => findChild(find("playerChip_1"), "personInitial")
+            showHero(path("dark"))
+            settledOn(path("dark"))
+            tryVerify(() => same(letter().color, Theme.inkLight), 2000, "dark art: the light ink, not Daylight's text")
+            showHero(path("white"))
+            settledOn(path("white"))
+            tryVerify(() => same(letter().color, Theme.inkDark), 2000, "light art: the dark ink")
+        }
+
+        // Player 1's pad goes and its seat is held.
+        function holdPlayer1() {
+            const pad = "usb-045e-0b12-8e01c2d4a9f3"
+            Input.mockSeatHoldMs(60000)
+            Input.joinPlayer(pad, "p2")
+            tryVerify(() => Input.players.some(s => s.slot === 1 && s.device_id === pad), 2000, "player 1 is on the pad")
+            Input.mockRemoveDevice(pad)
+            tryVerify(() => Input.players.some(s => s.slot === 1 && s.held === true), 2000, "the seat is held")
+        }
+
         // --- screenshots ------------------------------------------------------------------------------
 
         function test_zz_screenshots_data() {
@@ -872,6 +898,12 @@ Item {
                 wait(500)
                 grabImage(tc.shell).save(shotsDir + "/trayink-" + data.theme + "-" + data.size + "-" + hero[0] + ".png")
             }
+            // A held player over dark art (RUY-2508): the letter in the tray's ink.
+            holdPlayer1()
+            showHero(path("dark"))
+            settledOn(path("dark"))
+            wait(500)
+            grabImage(tc.shell).save(shotsDir + "/trayink-" + data.theme + "-" + data.size + "-held.png")
         }
     }
 }

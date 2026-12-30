@@ -25,7 +25,7 @@ Item {
 
     Component {
         id: shellComponent
-        Shell { anchors.fill: parent; version: "test"; focus: true }
+        Shell { width: host.width; height: host.height; version: "test"; focus: true }
     }
 
     // A window of an app that takes every key, like a game.
