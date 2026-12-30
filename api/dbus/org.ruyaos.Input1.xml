@@ -513,7 +513,12 @@
          changes them, SetConfirmButton and GetConfirmButtons too, waits for that read and answers
          "failed" when it fails (the next such call tries again); ForgetConsoleProfile, SetRoute,
          PreparePads and JoinPlayer never wait: until then that player's pads run "default" and
-         ConfirmButton is "family". The end of the read is one ProfilesChanged, a failed one none. -->
+         ConfirmButton is "family". The end of the read is one ProfilesChanged, a failed one none.
+         The reads and writes of these files, and StoredConsoleProfiles' listing, are made one after
+         the other in the order they were asked for (RUY-2486). A member that writes answers once the
+         write is on the disk, never "ok" before; input, SetRoute, PreparePads and JoinPlayer wait for
+         none of it. A service that stops makes the writes already asked for first; a call it has not
+         answered then ends with the bus's error. -->
     <method name="ListProfiles">
       <arg name="profile" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>

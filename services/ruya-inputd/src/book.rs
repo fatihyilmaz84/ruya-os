@@ -6,7 +6,11 @@
 //! - A console profile's files are read once, by `read`, away from the `Book` (06 §7.1): the caller
 //!   asks `begin_read`, reads without holding the book, and hands the result to `end_read`. Until
 //!   then its pads have the defaults and the calls about its profiles answer `failed`. One read at a
-//!   time per console profile; `forget` drops what a read under way brings.
+//!   time per console profile.
+//! - A change is made on a `draft` of one console profile's shelf, away from the `Book` too, which
+//!   `adopt`s it afterwards. The caller makes the reads and the changes one after the other.
+//! - A write is on the disk when it answers (the file, then its directory); removals are once
+//!   `sync` says so.
 //! - A read is whole or none: a file that is there and cannot be read fails it. A book that knew only
 //!   a part would write that part back (an assignment whose profile it does not know goes).
 //! - A control file (`ASSIGNMENTS`, `SETTINGS`) that is no such document is set aside, never written
@@ -30,7 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -71,8 +75,8 @@ pub struct Files {
     pub profiles: Vec<(String, String)>,
 }
 
-/// The files of the console profiles' directories. Shared: a read runs on its own thread while the
-/// book writes another console profile's files.
+/// The files of the console profiles' directories. Shared: they are read and written away from the
+/// `Book`, on the service's profile thread.
 pub trait ProfileStore: Send + Sync {
     /// Every regular file. A missing directory has none; a file that cannot be read is an error.
     fn read_all(&self, console: &str) -> io::Result<Files>;
@@ -80,8 +84,11 @@ pub trait ProfileStore: Send + Sync {
     fn set_aside(&self, console: &str, name: &str) -> io::Result<String>;
     /// Writes a file whole (a crash leaves the old one or the new one).
     fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()>;
-    /// Removes a file; a file that is not there is no error.
+    /// Removes a file; a file that is not there is no error. It stays removed through a power cut
+    /// only after `sync`.
     fn remove(&self, console: &str, name: &str) -> io::Result<()>;
+    /// Flushes the console profile's directory, once after its removals.
+    fn sync(&self, console: &str) -> io::Result<()>;
     /// Removes the console profile's directory and everything in it (RUY-468); a directory that
     /// is not there is no error. On an error, part of it may be left (the next sweep tries again).
     fn remove_all(&self, console: &str) -> io::Result<()>;
@@ -109,8 +116,20 @@ impl DirStore {
             use std::os::unix::fs::DirBuilderExt;
             b.mode(0o700);
         }
-        b.create(path)
+        if path.is_dir() {
+            return Ok(());
+        }
+        b.create(path)?;
+        // The new directory's own entry, or a power cut takes it with what is written into it.
+        match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => sync_dir(parent),
+            _ => Ok(()),
+        }
     }
+}
+
+fn sync_dir(path: &Path) -> io::Result<()> {
+    ruya_fs::Dir::open(path)?.sync()
 }
 
 /// The control file `name` of a console profile's directory, whole. `None` when it is not there, or
@@ -213,25 +232,7 @@ impl ProfileStore for DirStore {
         Self::make_dir(&self.root)?;
         let dir = self.root.join(console);
         Self::make_dir(&dir)?;
-        let tmp = dir.join(format!(".{name}.tmp"));
-        let _ = fs::remove_file(&tmp);
-        let result = (|| {
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&tmp)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-            fs::rename(&tmp, dir.join(name))
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result
+        ruya_fs::write_atomic(&dir.join(name), text.as_bytes())
     }
 
     fn remove(&self, console: &str, name: &str) -> io::Result<()> {
@@ -239,6 +240,10 @@ impl ProfileStore for DirStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
         }
+    }
+
+    fn sync(&self, console: &str) -> io::Result<()> {
+        not_found_ok(sync_dir(&self.root.join(console)))
     }
 
     fn remove_all(&self, console: &str) -> io::Result<()> {
@@ -252,12 +257,14 @@ impl ProfileStore for DirStore {
         if !meta.is_dir() {
             // A link (or a stray file) in the console directory's place: unlinked, its target
             // untouched.
-            return not_found_ok(fs::remove_file(&dir));
+            not_found_ok(fs::remove_file(&dir))?;
+            return sync_dir(&self.root);
         }
         // A real directory: std's removal works relative to open directory handles (openat and
         // unlinkat with O_NOFOLLOW on Unix since the CVE-2022-21658 fix), so a link inside, or one
         // swapped in while it runs, is unlinked and never followed.
-        not_found_ok(fs::remove_dir_all(&dir))
+        not_found_ok(fs::remove_dir_all(&dir))?;
+        sync_dir(&self.root)
     }
 
     fn list_consoles(&self) -> io::Result<Vec<String>> {
@@ -384,6 +391,10 @@ impl ProfileStore for MemStore {
         Ok(())
     }
 
+    fn sync(&self, _console: &str) -> io::Result<()> {
+        self.writable()
+    }
+
     fn remove_all(&self, console: &str) -> io::Result<()> {
         self.writable()?;
         self.files().retain(|(c, _), _| c != console);
@@ -438,7 +449,7 @@ pub type SaveAnswer = (Status, String, Vec<String>);
 type Assignments = BTreeMap<(Level, Slot), String>;
 
 /// What a book knows of one console profile.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Shelf {
     profiles: BTreeMap<String, Profile>,
     assigned: Assignments,
@@ -549,32 +560,11 @@ pub fn read(store: &dyn ProfileStore, console: &str) -> Loaded {
 /// A control file that is no such document: its name and what is wrong.
 type Garbled = (&'static str, &'static str);
 
-/// A read under way (`Book::begin_read`).
-enum Reading {
-    /// Its result is taken.
-    Wanted,
-    /// The console profile was forgotten meanwhile: its result is dropped.
-    Dropped,
-    /// Dropped too, and the files were asked for again since: another read follows.
-    Again,
-}
-
-/// How a read ended (`Book::end_read`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ended {
-    /// The profiles are there.
-    Read,
-    /// The files could not be read.
-    Failed,
-    /// The console profile was forgotten during the read: nothing was taken. `again`: its files
-    /// were asked for since.
-    Dropped { again: bool },
-}
-
 pub struct Book {
     store: Arc<dyn ProfileStore>,
     shelves: BTreeMap<String, Shelf>,
-    reading: BTreeMap<String, Reading>,
+    /// The console profiles a read was asked for and has not ended.
+    reading: BTreeSet<String>,
     builtins: BTreeMap<String, Profile>,
     journal: Vec<String>,
     /// Consoles whose last read failed and was journaled (the streak ends with a read that works).
@@ -806,7 +796,7 @@ impl Book {
         Book {
             store,
             shelves: BTreeMap::new(),
-            reading: BTreeMap::new(),
+            reading: BTreeSet::new(),
             builtins: builtins(),
             journal: Vec::new(),
             unreadable: BTreeSet::new(),
@@ -830,45 +820,49 @@ impl Book {
     /// Asks for a console profile's files: true when the caller must `read` them now and hand the
     /// result to `end_read`; false when they are read, or a read is under way.
     pub fn begin_read(&mut self, console: &str) -> bool {
-        if self.is_read(console) {
-            return false;
-        }
-        match self.reading.get_mut(console) {
-            None => {
-                self.reading.insert(console.to_owned(), Reading::Wanted);
-                true
-            }
-            Some(Reading::Wanted) => false,
-            Some(dropped) => {
-                *dropped = Reading::Again;
-                false
-            }
-        }
+        !self.is_read(console) && self.reading.insert(console.to_owned())
     }
 
-    /// The end of the read that `begin_read` asked for. A console profile that cannot be read is
-    /// journaled once per failure streak: the shell may ask for it again and again.
-    pub fn end_read(&mut self, console: &str, read: Loaded) -> Ended {
-        match self.reading.remove(console) {
-            Some(Reading::Wanted) => {}
-            Some(Reading::Again) => return Ended::Dropped { again: true },
-            Some(Reading::Dropped) | None => return Ended::Dropped { again: false },
-        }
+    /// The end of the read that `begin_read` asked for: false when the files could not be read. A
+    /// console profile that cannot be read is journaled once per failure streak: the shell may ask
+    /// for it again and again.
+    pub fn end_read(&mut self, console: &str, read: Loaded) -> bool {
+        self.reading.remove(console);
         self.journal.extend(read.journal);
         match read.shelf {
             Ok(shelf) => {
                 self.unreadable.remove(console);
                 self.shelves.insert(console.to_owned(), shelf);
-                Ended::Read
+                true
             }
             Err(e) => {
                 if self.unreadable.insert(console.to_owned()) {
                     self.journal
                         .push(format!("reading the profiles of {console} failed: {e}"));
                 }
-                Ended::Failed
+                false
             }
         }
+    }
+
+    /// A book of its own with a copy of the shelf of `console` alone: its changes write the files
+    /// while this book is in use, and `adopt` takes the result.
+    pub fn draft(&self, console: &str) -> Book {
+        let shelf = self.shelves.get(console).cloned();
+        Book {
+            shelves: shelf.map(|s| (console.to_owned(), s)).into_iter().collect(),
+            builtins: self.builtins.clone(),
+            ..Book::new(self.store.clone())
+        }
+    }
+
+    /// Takes the shelf of `console` as `draft` left it (none: forgotten), and its journal.
+    pub fn adopt(&mut self, console: &str, mut draft: Book) {
+        match draft.shelves.remove(console) {
+            Some(shelf) => self.shelves.insert(console.to_owned(), shelf),
+            None => self.shelves.remove(console),
+        };
+        self.journal.append(&mut draft.journal);
     }
 
     /// The whole of a read at once.
@@ -1138,7 +1132,23 @@ impl Book {
                 return status;
             }
         }
-        self.remove_profile(console, id)
+        match self.remove_profile(console, id) {
+            Status::Ok => self.sync_removals(console),
+            failed => failed,
+        }
+    }
+
+    /// The one flush of a console profile's directory after its removals.
+    fn sync_removals(&mut self, console: &str) -> Status {
+        match self.store.sync(console) {
+            Ok(()) => Status::Ok,
+            Err(e) => {
+                self.journal.push(format!(
+                    "saving the removal of profiles of {console} failed: {e}"
+                ));
+                Status::Failed
+            }
+        }
     }
 
     /// Removes the file of a profile that no assignment names any more.
@@ -1172,7 +1182,7 @@ impl Book {
         let mut assigned = shelf.assigned.clone();
         let before = assigned.len();
         assigned.retain(|(level, _), _| level.scope() != item);
-        let mut changed = assigned.len() != before;
+        let changed = assigned.len() != before;
         if changed {
             let status = self.write_assignments(console, assigned);
             if status != Status::Ok {
@@ -1180,13 +1190,17 @@ impl Book {
             }
         }
         let mut status = Status::Ok;
+        let mut removed = false;
         for id in ids {
             match self.remove_profile(console, &id) {
-                Status::Ok => changed = true,
+                Status::Ok => removed = true,
                 failed => status = failed,
             }
         }
-        (status, changed)
+        if removed && self.sync_removals(console) != Status::Ok {
+            status = Status::Failed;
+        }
+        (status, changed || removed)
     }
 
     /// The items the console profile has controls for: those of its profiles of a game. An
@@ -1212,10 +1226,6 @@ impl Book {
         }
         let removed = self.store.remove_all(console);
         self.shelves.remove(console);
-        // A read under way may have seen the files that are gone now.
-        if let Some(reading @ Reading::Wanted) = self.reading.get_mut(console) {
-            *reading = Reading::Dropped;
-        }
         match removed {
             Ok(()) => Status::Ok,
             Err(e) => {
@@ -2515,6 +2525,9 @@ mod tests {
         fn remove(&self, _: &str, _: &str) -> io::Result<()> {
             Err(io::Error::other("unreadable"))
         }
+        fn sync(&self, _: &str) -> io::Result<()> {
+            Err(io::Error::other("unreadable"))
+        }
         fn remove_all(&self, _: &str) -> io::Result<()> {
             Err(io::Error::other("unreadable"))
         }
@@ -2593,39 +2606,11 @@ mod tests {
         assert!(!b.begin_read("p1"), "under way");
         assert!(b.begin_read("p2"), "another's is its own");
         let empty = || read(&MemStore::default(), "p1");
-        assert_eq!(b.end_read("p1", empty()), Ended::Read);
+        assert!(b.end_read("p1", empty()));
         assert!(!b.begin_read("p1"), "read once");
         // One that failed is asked for again.
-        assert_eq!(
-            b.end_read("p2", Loaded::failed(io::Error::other("no"))),
-            Ended::Failed
-        );
+        assert!(!b.end_read("p2", Loaded::failed(io::Error::other("no"))));
         assert!(b.begin_read("p2"));
-        // An end nobody waits for brings nothing.
-        assert_eq!(b.end_read("p3", empty()), Ended::Dropped { again: false });
-        assert!(!b.is_read("p3"));
-    }
-
-    #[test]
-    fn a_forget_during_a_read_drops_what_it_brings() {
-        let mut b = Book::new(Arc::new(MemStore::default().with(
-            "p1",
-            "mine.json",
-            &profile("mine", ""),
-        )));
-        for asked_again in [false, true] {
-            assert!(b.begin_read("p1"));
-            let late = read(&*b.store, "p1");
-            assert_eq!(b.forget("p1"), Status::Ok);
-            if asked_again {
-                assert!(!b.begin_read("p1"), "the late one is still under way");
-                assert_eq!(b.forget("p1"), Status::Ok);
-            }
-            let ended = Ended::Dropped { again: asked_again };
-            assert_eq!(b.end_read("p1", late), ended);
-            assert!(!b.is_read("p1"));
-        }
-        assert_eq!(ids(&mut b), ["default", "nintendo"]);
     }
 
     /// A control file that is there and cannot be read whole fails the read: an assignment after it
@@ -2839,6 +2824,9 @@ mod tests {
         }
         fn remove(&self, console: &str, name: &str) -> io::Result<()> {
             self.0.remove(console, name)
+        }
+        fn sync(&self, console: &str) -> io::Result<()> {
+            self.0.sync(console)
         }
         fn remove_all(&self, console: &str) -> io::Result<()> {
             self.0.remove_all(console)

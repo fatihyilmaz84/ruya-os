@@ -54,6 +54,8 @@
 //!   join and a call about a profile that is not read ask for it with a `ReadProfiles` notice; until
 //!   `profiles_loaded` has the result that player's pads have the defaults and the family's Confirm
 //!   button. The end of the read is an edit like any other.
+//! - Nothing writes a file under the router either (RUY-2486): the calls that change profiles work on
+//!   a draft of a shelf (`changes`), and `owners.json` goes out as a `SaveOwners` notice.
 //! - Which pads a game gets is said by the call that makes them (`pads_for`, RUY-2339) and kept with the
 //!   owner for its run, also while it is set aside: Xbox 360 ones, or matched ones, where a
 //!   PlayStation pad's is a DualSense and a Nintendo pad's a Switch Pro (`matched`, 06 §5.5). The
@@ -75,13 +77,15 @@ use crate::accounts::Accounts;
 use crate::acl;
 use crate::activity::ActivityGate;
 use crate::battery::Reading;
-use crate::book::{Book, Ended, Loaded, ProfileStore, SaveAnswer, Summary, Whose};
+use crate::book::{Book, Loaded, ProfileStore, Summary, Whose};
 use crate::caps::{self, Capability};
 use crate::engine::Engine;
 use crate::mapping::{Axis, Button, Confirm, KeyBoard, KeyEvent, Mapper, NavKey};
 use crate::matched::{Address, Clock, Kind, Motors, NodePart};
 use crate::origin::{self, Foreign, Origin, UINPUT_NODE};
-use crate::owners::Owners;
+use crate::owners::{Owners, OwnersWrite};
+
+mod changes;
 use crate::pad::{
     diff, OutEvent, PadAxis, PadButton, PadChoice, PadInput, PadKind, PadState, Rumble, TestEvent,
     ALL_AXES, PAD_PHYS_PREFIX, STICK_MAX, STICK_MIN, TRIGGER_MAX,
@@ -90,6 +94,7 @@ use crate::place::{Level, Running};
 use crate::seats::{Joined, Player, Seats, SEATS};
 use crate::sensors::{Beat, Sensors};
 use crate::udev::UdevEvent;
+pub use changes::ProfileChanges;
 use ruya_flatpak::{installation_for, valid_session_app_id, Installation};
 use ruya_ids::{user_of, valid_profile_id};
 
@@ -301,6 +306,8 @@ pub enum Notice {
         pads: PadChoice,
         status: Status,
     },
+    /// `owners.json` must be written: `OwnersWrite::write`, not under the router's lock. No signal.
+    SaveOwners(OwnersWrite),
     /// The controller profiles of a console profile must be read: `book::read` with
     /// `profile_store`, not under the router's lock, and its result to `profiles_loaded`. No signal.
     ReadProfiles {
@@ -2959,34 +2966,6 @@ impl<B: Backend> Router<B> {
         }
     }
 
-    /// `SetConfirmButton`: `mode` is "family" | "south" | "east" for one controller (`device`, a
-    /// stable id; it need not be connected) of a profile account (RUY-603). It applies from that
-    /// pad's next press on; a key held now is released as it was pressed.
-    pub fn set_confirm_button(&mut self, profile: &str, device: &str, mode: &str) -> Status {
-        if !self.console_ok(profile) {
-            return Status::UnknownProfile;
-        }
-        let Some(mode) = Confirm::parse(mode) else {
-            return Status::Invalid;
-        };
-        if !crate::profile::valid_device(device) {
-            return Status::Invalid;
-        }
-        let before = self.active_mode();
-        let status = self.book.set_confirm_button(profile, device, mode);
-        self.drain_book();
-        if status == Status::Ok {
-            self.journal(format!(
-                "confirm button of ruya-{profile} on {device}: {}",
-                mode.as_str()
-            ));
-            if profile == self.profile && self.active_mode() != before {
-                self.notices.push(Notice::ConfirmButtonChanged);
-            }
-        }
-        status
-    }
-
     // ---- controller profiles (06 §7) --------------------------------------------------------
 
     /// Asks for the controller profiles of `profile`, unless they are read or a read is under way.
@@ -3016,24 +2995,20 @@ impl<B: Backend> Router<B> {
     /// The end of the read that `ReadProfiles` asked for: an edit of that console profile's controls
     /// (`profiles_changed`), and the Confirm button's change when the active pad has another one than
     /// the family's. A read that failed changes nothing and is no signal, so no client asks again
-    /// because of it; one whose console profile was forgotten meanwhile brings nothing either.
+    /// because of it.
     pub fn profiles_loaded(&mut self, profile: &str, read: Loaded) {
         let before = self.active_mode();
-        let ended = self.book.end_read(profile, read);
+        let ok = self.book.end_read(profile, read);
         self.drain_book();
-        match ended {
-            Ended::Read => {
-                self.profiles_changed(profile);
-                if self.active_mode() != before {
-                    self.notices.push(Notice::ConfirmButtonChanged);
-                }
+        if ok {
+            self.profiles_changed(profile);
+            if self.active_mode() != before {
+                self.notices.push(Notice::ConfirmButtonChanged);
             }
-            Ended::Dropped { again: true } => self.ask_read(profile),
-            Ended::Dropped { again: false } | Ended::Failed => {}
         }
         self.notices.push(Notice::ProfilesRead {
             profile: profile.to_owned(),
-            ok: ended != Ended::Failed,
+            ok,
         });
     }
 
@@ -3100,6 +3075,9 @@ impl<B: Backend> Router<B> {
     fn drain_owners(&mut self) {
         for line in self.owners.take_journal() {
             self.journal(line);
+        }
+        if let Some(write) = self.owners.take_write() {
+            self.notices.push(Notice::SaveOwners(write));
         }
     }
 
@@ -3177,50 +3155,9 @@ impl<B: Backend> Router<B> {
         Book::validate(json)
     }
 
-    /// `Input1.SaveProfile`.
-    pub fn save_profile(&mut self, profile: &str, json: &str) -> SaveAnswer {
-        if !self.console_ok(profile) {
-            return (Status::UnknownProfile, String::new(), Vec::new());
-        }
-        let answer = self.book.save(profile, json);
-        self.drain_book();
-        if answer.0 == Status::Ok {
-            self.journal(format!(
-                "controller profile {} of ruya-{profile} saved",
-                answer.1
-            ));
-            self.profiles_changed(profile);
-        }
-        answer
-    }
-
-    /// `Input1.DeleteProfile`.
-    pub fn delete_profile(&mut self, profile: &str, profile_id: &str) -> Status {
-        if !self.console_ok(profile) {
-            return Status::UnknownProfile;
-        }
-        let status = self.book.delete(profile, profile_id);
-        self.drain_book();
-        if status == Status::Ok {
-            self.journal(format!(
-                "controller profile {profile_id} of ruya-{profile} deleted"
-            ));
-            self.profiles_changed(profile);
-        }
-        status
-    }
-
-    /// `Input1.ForgetConsoleProfile` (RUY-468): the console profile (deleted, or a guest that went)
-    /// loses its controller profiles. Not a profile account check: the account is gone by now; the
-    /// id rule alone keeps the removal inside the state directory. A pad still seated with it takes
-    /// `default`, as a profile without files does, and a read under way brings nothing back; one
-    /// `ProfilesChanged` (also after a failure: what was read of it is dropped either way).
-    pub fn forget_console_profile(&mut self, profile: &str) -> Status {
-        if !valid_profile_id(profile) {
-            return Status::Invalid;
-        }
-        let status = self.book.forget(profile);
-        self.drain_book();
+    /// After the files of a forgotten console profile went (`ForgetConsoleProfile`): what
+    /// remembered it lets go.
+    fn console_forgotten(&mut self, profile: &str, status: Status) {
         if status == Status::Ok {
             self.journal(format!("controller profiles of ruya-{profile} removed"));
         }
@@ -3236,46 +3173,6 @@ impl<B: Backend> Router<B> {
         }
         self.guests.remove(profile);
         self.profiles_changed(profile);
-        status
-    }
-
-    /// `Input1.StoredConsoleProfiles`: the console profiles with a directory of controller
-    /// profiles (the shell's start sweep, RUY-468).
-    pub fn stored_console_profiles(&mut self) -> (Status, Vec<String>) {
-        let out = self.book.stored_consoles();
-        self.drain_book();
-        match out {
-            Ok(list) => (Status::Ok, list),
-            Err(status) => (status, Vec::new()),
-        }
-    }
-
-    /// `Input1.AssignProfile`: for all games, or for one item (`Level::parse`).
-    pub fn assign_profile(
-        &mut self,
-        profile: &str,
-        scope: &str,
-        scope_id: &str,
-        profile_id: &str,
-    ) -> Status {
-        if !self.console_ok(profile) {
-            return Status::UnknownProfile;
-        }
-        let status = self.book.assign(profile, scope, scope_id, profile_id);
-        self.drain_book();
-        if status == Status::Ok {
-            let slot = if scope_id.is_empty() {
-                "all controllers"
-            } else {
-                scope_id
-            };
-            self.journal(format!(
-                "{}'s {scope} controller profile for {slot} is '{profile_id}'",
-                user_of(profile)
-            ));
-            self.profiles_changed(profile);
-        }
-        status
     }
 
     /// Before the controls of a removed game go (`ForgetItemControls` with profile ""): a game that
@@ -3303,25 +3200,6 @@ impl<B: Backend> Router<B> {
     /// The items `profile` has controls for (`StoredItems`), once its profiles are read.
     pub fn console_items(&self, profile: &str) -> Result<BTreeSet<String>, Status> {
         self.book.items(profile)
-    }
-
-    /// `Input1.ForgetItemControls`: the controls of one item go, for every slot. One `ProfilesChanged`
-    /// when there was something.
-    pub fn forget_item_controls(&mut self, profile: &str, item: &str) -> Status {
-        if !self.console_ok(profile) {
-            return Status::UnknownProfile;
-        }
-        if ruya_ids::parse_item(item).is_none() {
-            return Status::Invalid;
-        }
-        let (status, changed) = self.book.forget_item(profile, item);
-        self.drain_book();
-        if changed {
-            let user = user_of(profile);
-            self.journal(format!("{user}'s controls for {item} removed"));
-            self.profiles_changed(profile);
-        }
-        status
     }
 
     /// Whose controls the pads of `player` have, seated or not, with the signed-in profile's games;
@@ -7350,32 +7228,6 @@ mod tests {
     }
 
     #[test]
-    fn a_forgotten_profiles_late_read_brings_nothing_back() {
-        for asked_again in [false, true] {
-            let mut r = stored();
-            let a = r.add_pad(pad("a"), t0());
-            tap(&mut r, a);
-            signed_in(&mut r, "p1");
-            app(&mut r, "i1", STK, "p1");
-            let late = crate::book::read(&*r.profile_store(), "p1");
-            assert_eq!(r.forget_console_profile("p1"), Status::Ok);
-            assert_eq!(profiles_changed(&mut r), ["p1"], "the forget's own");
-            if asked_again {
-                assert!(r.awaits_profiles("p1"));
-                assert!(asked(&mut r).0.is_empty(), "one read at a time");
-            }
-            r.profiles_loaded("p1", late);
-            let (reads, said) = asked(&mut r);
-            assert!(!said
-                .iter()
-                .any(|n| matches!(n, Notice::ProfilesChanged { .. })));
-            assert_eq!(reads.len(), usize::from(asked_again), "{reads:?}");
-            assert_eq!(south_tap_events(&mut r, a)[0], (code::BTN_SOUTH, 1));
-            assert_eq!(r.confirm_button(), "family");
-        }
-    }
-
-    #[test]
     fn a_game_set_aside_during_the_read_has_the_controls_when_it_is_back() {
         let start = t0();
         let mut r = stored();
@@ -9635,6 +9487,11 @@ mod tests {
         let b = r.add_pad(pad("b"), t0());
         sign_in(&mut r, a, "p1");
         assert_eq!(join(&mut r, b, "p2"), 2);
+        for notice in r.take_notices() {
+            if let Notice::SaveOwners(write) = notice {
+                write.write().expect("written");
+            }
+        }
         let (mut again, _) = owner_router(vec![]);
         again.set_owners(Owners::load(dir.path().to_path_buf()));
         let b2 = again.add_pad(pad("b"), t0());

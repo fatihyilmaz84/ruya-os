@@ -13,7 +13,7 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -1014,6 +1014,15 @@ fn serve_input1(
 }
 
 pub fn run() -> io::Result<()> {
+    // Before the first thread: a stop waits for the writes under way (06 §7.1).
+    let stop: Arc<OnceLock<Arc<Shared>>> = Arc::default();
+    let stopping = stop.clone();
+    ruya_bus::stop::on_stop(move || {
+        if let Some(shared) = stopping.get() {
+            shared.finish_writes();
+        }
+        std::process::exit(0);
+    })?;
     // First of all: the wipe below would take the devices' marks from a running service.
     let first = block_on(first_look(Box::pin(instance(false)), FIRST_LOOK));
     match &first {
@@ -1079,6 +1088,7 @@ pub fn run() -> io::Result<()> {
         router.set_seat_hold(hold);
     }
     let (shared, notices) = Shared::new(router);
+    let _ = stop.set(shared.clone());
     // The navigation keyboard exists: the shell can navigate as soon as pads are found.
     notifier.send("READY=1");
 
