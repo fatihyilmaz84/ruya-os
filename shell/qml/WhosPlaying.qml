@@ -109,6 +109,9 @@ FocusScope {
     function syncCards() { entryIds.sync(entries.map(e => e.id)) }
 
     readonly property var padRecord: Input.devices.find(d => d.id === prompt.pad)
+    // `padName` without the number that tells two like pads apart.
+    readonly property string padSubject: padRecord
+        ? padName.slice(0, padName.length - DeviceIcons.padTail(padRecord.id).length) : ""
     readonly property string padName: padRecord
         ? DeviceIcons.padNameFit(padRecord.id, padRecord.name ?? "", padRecord.family ?? "", 30)
         : ""
@@ -998,13 +1001,17 @@ FocusScope {
         return Math.max(0, Math.min(Theme.avatarSize, Math.floor(free + 0.01)))
     }
 
-    // The pad line: its icon and "<pad> wants to play".
-    component PadLine: Row {
+    // The pad line: its icon and "<pad> wants to play", within `room`: the pad's name gives way (its number is
+    // kept), never the words around it. The line is as wide as what is drawn.
+    component PadLine: Item {
         id: line
         property real u: 1
         property string icon
         property string label
-        spacing: Theme.spaceS * u
+        property string subject           // the pad's name in `label`, without its number ("" for none)
+        property real room
+        readonly property real lead: (Theme.iconM + Theme.spaceS) * u
+        width: lead + padWords.contentWidth
         height: Theme.iconM * u
         Icon {
             anchors.verticalCenter: parent.verticalCenter
@@ -1012,10 +1019,14 @@ FocusScope {
             size: Theme.iconM
             name: line.icon
         }
-        Text {
+        NamedText {
+            id: padWords
+            objectName: "whosPlayingPadText"
             anchors.verticalCenter: parent.verticalCenter
-            textFormat: Text.PlainText
-            text: line.label
+            x: line.lead
+            width: line.room - line.lead
+            words: line.label
+            subject: line.subject
             color: Theme.text
             font.pixelSize: Theme.typeBody * line.u
         }
@@ -1041,6 +1052,8 @@ FocusScope {
             u: prompt.u
             icon: prompt.padIcon
             label: prompt.padLineText
+            subject: prompt.padSubject
+            room: prompt.width - 2 * prompt.marginX
         }
         Item { width: 1; height: (prompt.tight ? Theme.spaceXxs : Theme.spaceM) * prompt.u }
         Text {
@@ -1205,6 +1218,8 @@ FocusScope {
             u: prompt.u
             icon: prompt.padIcon
             label: prompt.padLineText
+            subject: prompt.padSubject
+            room: confirmCard.contentMax
         }
         // The disc over the title; compact: beside it, as one centred row. A text's room is what it may use and what is
         // around it follows its `contentWidth` (never its implicitWidth: cut with Fedora's Qt).

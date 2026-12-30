@@ -13,6 +13,7 @@ Item {
     readonly property string dualSense: "bluetooth-054c-0ce6-3f2a9c41d0b7"
     readonly property string xbox: "usb-045e-0b12-8e01c2d4a9f3"
     readonly property string longName: "Büyükanne Hatice"
+    readonly property string extra: "usb-2dc8-3106-0a1b2c3d4e5f"
 
     Component {
         id: shellComponent
@@ -221,6 +222,27 @@ Item {
                 verify(r.y >= tc.shell.marginY - 0.5 && r.bottom <= Theme.bandBottom(tc.shell.height, tc.shell.u) + 0.5,
                        name + " " + JSON.stringify(r))
             }
+        }
+
+        // A long controller name gives way in the pad line; the words around it stay whole, inside the safe area.
+        function test_a_long_controller_name_gives_way_data() {
+            return [{ tag: "720", w: 1280, h: 720 }, { tag: "1080", w: 1920, h: 1080 }]
+        }
+
+        function test_a_long_controller_name_gives_way(data) {
+            start({ lang: "tr", w: data.w, h: data.h, text: 200, edge: 0.1 })
+            const name = "WWWWWWWWW WWWWWWWWWW WWWWWWWWW"
+            compare(name.length, 30)
+            Input.mockAddDevice({ id: host.extra, name: name, family: "generic" })
+            tryVerify(() => prompt().shown && prompt().pad === host.extra, 2000)
+            tryCompare(prompt(), "opacity", 1)
+            const line = find("whosPlayingPadLine")
+            const text = findChild(line, "whosPlayingPadText")
+            tryVerify(() => text.text.indexOf("…") > 0, 2000, "the name is cut: " + text.text)
+            verify(text.text.startsWith("WWW"), text.text)
+            verify(text.text.endsWith("… oynamak istiyor"), "the sentence is whole: " + text.text)
+            verify(!text.truncated, text.text)
+            shown(line)
         }
 
         // The numbers of 04 §5.21: what gives way, and when.

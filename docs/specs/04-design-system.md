@@ -1558,6 +1558,7 @@ Sizes in `u`. No new token, component or string. **Room** = from the top safe ed
 - The shared line is used when the disc would else be smaller than **120** (at 200 %, not at 150 %). While a card has the focus it holds the detail, centred in the height; while Not now has the focus it holds the button. The button can take the focus at any time; it is only not drawn. The hint bar says "B Not now" on every card.
 - Cards: max(200, disc + 20) wide, `spaceS` apart; the name 16 narrower than the card, so that the focus scale stays in the safe area. The PIN badge ends `spaceM` right of the disc. The list and the detail are as wide as the safe area (today 90 % of the screen, which is too wide with a 10 % edge). The list scrolls as today; a card that is not whole in it is at `peekOpacity`.
 - The Paused pill is not drawn beside a tight column.
+- The pad line stays inside the safe area: the controller's name gives way (its number is kept), never the words around it.
 
 **Join or Switch, Move.** The card as built while it fits the room and the width (1300). Else RuyaKit's `DialogCard` with `compact` and `fitToScreen`: no pad line; the person's disc at `statusAvatarSize` (48), `spaceS`, and the title (`compactTitle` 40, DemiBold, two lines at most, left-aligned when it wraps) as one centred row; the detail (`typeBody` `textDim`, wrapped); the two buttons as today. What is still too high is scaled by the card (`cardScale`).
 
