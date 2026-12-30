@@ -94,6 +94,10 @@ public:
     // Tests: the press of a pad is announced (ActiveInputChanged); the property follows that pad.
     void sendActiveInput(const QString &deviceId, const QString &family);
     // Tests: the mode stored for a controller of a console profile ("family" when none).
+    void storeConfirmButton(const QString &profile, const QString &deviceId, const QString &mode)
+    {
+        m_confirm[profile].insert(deviceId, mode);
+    }
     QString confirmButtonOf(const QString &profile, const QString &deviceId) const
     {
         return m_confirm.value(profile).value(deviceId, QStringLiteral("family")).toString();

@@ -1023,6 +1023,16 @@ Item {
             compare(Input.confirmButtons[ds], "south")
         }
 
+        // "failed" is not surely "nothing written": the choices are read again (RUY-2486).
+        function test_a_failed_change_shows_what_the_service_holds() {
+            const row = openConfirm(ds)
+            Input.mockStoreConfirmButton("p2", ds, "east")    // the file the service could not flush
+            Input.mockSetProfileStatus("SetConfirmButton", "failed")
+            keyClick(Qt.Key_Right)                       // asks for Bottom
+            tryCompare(row, "currentLabel", "Right")
+            compare(Input.confirmButtons[ds], "east")
+        }
+
         function test_the_setting_follows_the_profile() {
             const row = openConfirm(ds)
             keyClick(Qt.Key_Left)                        // Right
