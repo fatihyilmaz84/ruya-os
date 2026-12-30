@@ -26,6 +26,7 @@ Item {
         Row { Repeater { id: chips; objectName: "chips"; model: Profiles.profiles; PlayerChip { required property var modelData; profileId: modelData.id } } }
     }
     Component { id: heldComponent; PersonDisc { width: 48; name: "Ada"; dimmed: true } }
+    Component { id: heldChipComponent; PlayerChip { held: true } }
     SignalSpy { id: created; target: Profiles; signalName: "createFinished" }
 
     TestCase {
@@ -65,6 +66,32 @@ Item {
                 verify(Qt.colorEqual(ink.color, Theme.text), "in text")
                 const ratio = ThemeMath.contrast(ink.color, seen)
                 verify(ratio >= 4.5, (state.guest ? "guest" : state.fill) + " held: " + ratio.toFixed(2))
+            }
+        }
+
+        // A held chip lies on the top bar, over art: the tray gives it its ink (light over dark art, dark over light
+        // art, RUY-2508), and the letter and the guest glyph take that ink, at 4.5:1 over each colour at half strength.
+        function test_a_held_chip_reads_in_the_trays_ink_over_art_data() { return test_the_letter_reads_on_every_colour_data() }
+        function test_a_held_chip_reads_in_the_trays_ink_over_art(data) {
+            DeviceSettings.theme = data.tag
+            tryCompare(Theme, "mix", 1, 3000)
+            const arts = [{ ground: "#000000", ink: Theme.inkLight }, { ground: "#14161c", ink: Theme.inkLight },
+                          { ground: "#ffffff", ink: Theme.inkDark }, { ground: "#e6e6e6", ink: Theme.inkDark }]
+            const people = Profiles.profiles.map(p => ({ id: p.id, what: p.tint })).concat([{ id: "nobody", what: "guest" }])
+            for (const person of people) {
+                for (const art of arts) {
+                    const chip = createTemporaryObject(heldChipComponent, host, { profileId: person.id, ring: art.ink })
+                    const disc = findChild(chip, "playerAvatar")
+                    const letter = findChild(disc, person.what === "guest" ? "personGlyph" : "personInitial")
+                    verify(letter.visible && letter.opacity === 1, "at full strength")
+                    verify(Qt.colorEqual(letter.color, art.ink), person.what + " held over " + art.ground + " in the tray's ink")
+                    const over = disc.color
+                    const under = Qt.color(art.ground)
+                    const mix = (a, b) => a * over.a + b * (1 - over.a)
+                    const seen = Qt.rgba(mix(over.r, under.r), mix(over.g, under.g), mix(over.b, under.b), 1)
+                    const ratio = ThemeMath.contrast(letter.color, seen)
+                    verify(ratio >= 4.5, person.what + " over " + art.ground + ": " + ratio.toFixed(2))
+                }
             }
         }
 

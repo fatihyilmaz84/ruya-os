@@ -7,7 +7,7 @@ import RuyaShell
 // the circle by 6 u at the bottom right; it shows only while `showNumber` (two or more players). A held
 // seat draws the avatar dimmed (`PersonDisc.dimmed`) and a `schedule` glyph in the dot instead of the digit. `ring` outlines the
 // circle (a hairline): the status tray draws it in its adaptive ink (RUY-1136, 04 §5.5), so the avatar stays apart
-// from the art behind it; none elsewhere.
+// from the art behind it; none elsewhere. A held letter or glyph is in that ink too.
 Item {
     id: chip
 
@@ -51,6 +51,8 @@ Item {
         // While the dot shows, the letter and the glyph move up and left by half its overhang (04 §5.19).
         contentShift: chip.showNumber ? 3 * chip.u : 0 // token-ok: component-local, 04 §5
         dimmed: chip.held
+        // Half the colour over art: the letter takes the ink that reads there, the tray's (RUY-2508).
+        heldInk: chip.ring.a > 0 ? chip.ring : Theme.text
     }
 
     Rectangle {
