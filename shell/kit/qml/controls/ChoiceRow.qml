@@ -51,7 +51,7 @@ SettingControl {
 
     FontMetrics {
         id: valueFont
-        font: valueLabel.font
+        font.pixelSize: Theme.typeBody * row.u
     }
 
     Text {

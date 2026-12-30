@@ -311,9 +311,10 @@ FocusScope {
         text: control.labelTail
     }
 
+    // Its own font, not the Text's: reading that one's loops over its width.
     FontMetrics {
         id: detailFont
-        font: detailText.font
+        font.pixelSize: Theme.typeCaption * control.u
     }
 
     Text {
@@ -354,7 +355,9 @@ FocusScope {
             horizontalCenter: control.centered ? parent.horizontalCenter : undefined
         }
         y: control.wraps ? control.trailingCenter - height / 2 : labelText.y + labelText.height + Theme.spaceXxs * control.u
-        width: control.wraps ? Math.max(0, room) : Math.min(implicitWidth, control.textWidth)
+        // The room it may use, never its own implicit width (that loops while the sliders of a pane settle their form).
+        width: control.wraps ? Math.max(0, room) : control.textWidth
+        horizontalAlignment: control.centered ? Text.AlignHCenter : undefined
         elide: Text.ElideRight
         textFormat: Text.PlainText      // a device's battery and connection: plain words
         wrapMode: control.detailWraps ? Text.Wrap : Text.NoWrap

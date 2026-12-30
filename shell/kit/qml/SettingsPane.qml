@@ -68,14 +68,20 @@ FocusScope {
     function mayLead(list, k) {
         return ownerIndex(list, k) >= k
     }
-    // A note that does not fit into the pane together with its row is a stop of its own (04 §5.20).
+    // A note that does not fit into the pane together with its row, and what lies between them, is a stop of its own
+    // (04 §5.20). One that the pane does not hold by itself is none: a stop would show no more of it.
     function updateStops(list) {
         for (let k = 0; k < list.length; ++k) {
             if (!isNote(list[k]))
                 continue
             const note = list[k]
-            const row = list[ownerIndex(list, k)]
-            const stop = row !== note && note.naturalHeight + column.spacing + row.height > pane.height + 0.5
+            const owner = ownerIndex(list, k)
+            const row = list[owner]
+            let span = -column.spacing
+            for (let j = Math.min(k, owner); j <= Math.max(k, owner); ++j)
+                span += column.spacing + (isNote(list[j]) ? list[j].naturalHeight : list[j].height)
+            const stop = row !== note && span > pane.height + 0.5
+                         && note.naturalHeight + 2 * Theme.spaceXs * u <= pane.height + 0.5
             if (!stop && note.activeFocus)
                 row.forceActiveFocus()
             note.stop = stop

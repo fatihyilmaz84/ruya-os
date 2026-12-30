@@ -1396,8 +1396,9 @@ Item {
             tryVerify(() => find("aboutVersion").activeFocus)
             for (let i = 0; i < 4; ++i)
                 keyClick(Qt.Key_Down)
-            verify(find("aboutWindowsRunner").activeFocus)
+            // It and the row it is under do not fit into the pane together: a stop of its own (04 §5.20).
             const note = find("aboutAvatarCredit")
+            tryVerify(() => note.activeFocus, 2000, "the credit has the focus")
             compare(note.text, data.credit)
             verify(note.visible)
             verify(note.y > find("aboutLicenceNote").y && note.y < find("aboutWindowsRunner").y, "under the licence")

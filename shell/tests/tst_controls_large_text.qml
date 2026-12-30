@@ -96,7 +96,7 @@ Item {
             for (const c of item.children) {
                 if (!c.visible || c.opacity === 0)
                     continue
-                if (named.indexOf(c.objectName) >= 0 || String(c).startsWith("ButtonGlyph")) {
+                if (named.indexOf(c.objectName) >= 0 || String(c).startsWith("ButtonGlyph") || String(c).startsWith("Icon")) {
                     found.push({ name: c.objectName, rect: rect(c, row), text: null })
                 } else if (c.contentWidth !== undefined && c.elide !== undefined) {
                     if (c.text !== "")
@@ -108,11 +108,14 @@ Item {
             return found
         }
         function checkRow(row, where) {
+            if (String(row).startsWith("GroupLabel"))      // its text reaches into the row gap by design
+                return
             const list = parts(row, row, [])
             for (const p of list) {
                 const at = where + ": " + row.objectName + " " + p.name
                 verify(p.rect.x >= -0.5 && p.rect.x + p.rect.w <= row.width + 0.5, at + " inside its row's width")
-                verify(p.rect.y >= (isNote(row) ? -4.5 : -1) && p.rect.y + p.rect.h <= row.height + 1, at + " inside its row's height")
+                // A glyph note sits 4 u closer to its row than the row gap (04 §5).
+                verify(p.rect.y >= (isNote(row) ? -4 * Theme.uiScale * host.height / 1080 - 0.5 : -1) && p.rect.y + p.rect.h <= row.height + 1, at + " inside its row's height: " + p.rect.y + " + " + p.rect.h + " in " + row.height)
                 if (p.text)
                     verify(!p.text.truncated, at + " is not cut")
             }

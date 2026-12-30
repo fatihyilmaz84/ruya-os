@@ -243,7 +243,14 @@ Item {
             const view = find("gameOptionsBody").viewport
             const inView = item => item.mapToItem(view, 0, 0).y >= -0.5
                                    && item.mapToItem(view, 0, item.height).y <= view.height + 0.5
-            tryVerify(() => inView(note) && inView(row()), 2000, "the line and the row are whole in the pane")
+            tryVerify(() => inView(row()), 2000, "the row is whole in the pane")
+            // A note is never on top without the row it stands under (04 §5.20): where the two and this row do not fit
+            // together, the line is read from Play with.
+            if (!inView(note)) {
+                keyClick(Qt.Key_Up)
+                tryVerify(() => find("playWithRow").activeFocus, 2000)
+            }
+            tryVerify(() => inView(note), 2000, "the line is whole in the pane")
             verify(note.width <= view.width + 0.5 && note.implicitWidth > 0)
         }
 
