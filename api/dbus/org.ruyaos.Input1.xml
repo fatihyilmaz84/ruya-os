@@ -521,8 +521,10 @@
          none of it. A service that stops makes the writes already asked for first; a call it has not
          answered then ends with the bus's error.
          "failed" from a member that writes means "not surely done": all, a part or nothing of it
-         may be there. The service then has what the files say (a restart reads the same), and
-         a change of the profiles that shows there is one ProfilesChanged, as for "ok". -->
+         may be there. The service then has what the files say, when they can be read (a restart
+         reads the same), and
+         a change that shows there, also one an earlier failure left, is one ProfilesChanged, as for
+         "ok", or the change of ConfirmButton. -->
     <method name="ListProfiles">
       <arg name="profile" type="s" direction="in"/>
       <arg name="status" type="s" direction="out"/>

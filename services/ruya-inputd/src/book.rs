@@ -463,7 +463,7 @@ pub type SaveAnswer = (Status, String, Vec<String>);
 type Assignments = BTreeMap<(Level, Slot), String>;
 
 /// What a book knows of one console profile.
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone)]
 struct Shelf {
     profiles: BTreeMap<String, Profile>,
     assigned: Assignments,
@@ -892,10 +892,11 @@ impl Book {
     }
 
     /// Takes the shelf of `console` as `draft` left it (none: forgotten), and its journal; true
-    /// when that is another one than this book had.
+    /// when its profiles or assignments are others than this book had (not the Confirm choices).
     pub fn adopt(&mut self, console: &str, mut draft: Book) -> bool {
         let shelf = draft.shelves.remove(console);
-        let changed = self.shelves.get(console) != shelf.as_ref();
+        let controls = |s: Option<&Shelf>| s.map(|s| (s.profiles.clone(), s.assigned.clone()));
+        let changed = controls(self.shelves.get(console)) != controls(shelf.as_ref());
         match shelf {
             Some(shelf) => self.shelves.insert(console.to_owned(), shelf),
             None => self.shelves.remove(console),

@@ -14,15 +14,17 @@ pub trait ProfileChanges<B: Backend> {
     /// `f` on the router, which is held for `f` alone: never while a file is read or written.
     fn router<T>(&mut self, f: impl FnOnce(&mut Router<B>) -> T) -> T;
 
-    /// `write` on a draft of the shelf of `profile`, then `say` with what it answered, whether the
-    /// shelf is another one now (also after a failure) and the Confirm button of before.
+    /// `write` on a draft of the shelf of `profile`, then `say` with what it answered and whether
+    /// the profiles or assignments are others now; `say` answers whether it announces them anyway.
+    /// What did change is announced for every member, also after a failure (`settle` can bring what
+    /// an earlier one left in the files): `ProfilesChanged`, the Confirm button.
     #[doc(hidden)]
     fn change<T>(
         &mut self,
         profile: &str,
         mut draft: Book,
         write: impl FnOnce(&mut Book) -> T,
-        say: impl FnOnce(&mut Router<B>, &T, bool, Confirm),
+        say: impl FnOnce(&mut Router<B>, &T, bool) -> bool,
     ) -> T {
         let out = write(&mut draft);
         draft.settle(profile);
@@ -30,7 +32,12 @@ pub trait ProfileChanges<B: Backend> {
             let before = r.active_mode();
             let changed = r.book.adopt(profile, draft);
             r.drain_book();
-            say(r, &out, changed, before);
+            if say(r, &out, changed) || changed {
+                r.profiles_changed(profile);
+            }
+            if r.active_mode() != before {
+                r.notices.push(Notice::ConfirmButtonChanged);
+            }
         });
         out
     }
@@ -50,14 +57,15 @@ pub trait ProfileChanges<B: Backend> {
             profile,
             draft,
             |book| book.save(profile, json),
-            |r, answer, changed, _| {
-                if answer.0 == Status::Ok {
+            |r, answer, _| {
+                let ok = answer.0 == Status::Ok;
+                if ok {
                     r.journal(format!(
                         "controller profile {} of ruya-{profile} saved",
                         answer.1
                     ));
                 }
-                r.announce(profile, answer.0, changed);
+                ok
             },
         )
     }
@@ -71,13 +79,13 @@ pub trait ProfileChanges<B: Backend> {
             profile,
             draft,
             |book| book.delete(profile, profile_id),
-            |r, &status, changed, _| {
+            |r, &status, _| {
                 if status == Status::Ok {
                     r.journal(format!(
                         "controller profile {profile_id} of ruya-{profile} deleted"
                     ));
                 }
-                r.announce(profile, status, changed);
+                status == Status::Ok
             },
         )
     }
@@ -97,7 +105,7 @@ pub trait ProfileChanges<B: Backend> {
             profile,
             draft,
             |book| book.assign(profile, scope, scope_id, profile_id),
-            |r, &status, changed, _| {
+            |r, &status, _| {
                 if status == Status::Ok {
                     let slot = if scope_id.is_empty() {
                         "all controllers"
@@ -109,7 +117,7 @@ pub trait ProfileChanges<B: Backend> {
                         user_of(profile)
                     ));
                 }
-                r.announce(profile, status, changed);
+                status == Status::Ok
             },
         )
     }
@@ -131,16 +139,14 @@ pub trait ProfileChanges<B: Backend> {
             profile,
             draft,
             |book| book.set_confirm_button(profile, device, mode),
-            |r, status, _, before| {
-                if *status == Status::Ok {
+            |r, &status, _| {
+                if status == Status::Ok {
                     r.journal(format!(
                         "confirm button of ruya-{profile} on {device}: {}",
                         mode.as_str()
                     ));
                 }
-                if profile == r.profile && r.active_mode() != before {
-                    r.notices.push(Notice::ConfirmButtonChanged);
-                }
+                false
             },
         )
     }
@@ -158,15 +164,12 @@ pub trait ProfileChanges<B: Backend> {
             profile,
             draft,
             |book| book.forget_item(profile, item),
-            |r, &status, changed, _| {
-                if !changed {
-                    return;
-                }
-                if status == Status::Ok {
+            |r, &status, changed| {
+                if changed && status == Status::Ok {
                     let user = user_of(profile);
                     r.journal(format!("{user}'s controls for {item} removed"));
                 }
-                r.profiles_changed(profile);
+                false
             },
         )
     }
@@ -185,7 +188,10 @@ pub trait ProfileChanges<B: Backend> {
             profile,
             draft,
             |book| book.forget(profile),
-            |r, status, _, _| r.console_forgotten(profile, *status),
+            |r, &status, _| {
+                r.console_forgotten(profile, status);
+                true
+            },
         )
     }
 
@@ -194,7 +200,7 @@ pub trait ProfileChanges<B: Backend> {
     fn stored_console_profiles(&mut self) -> (Status, Vec<String>) {
         // No console profile's shelf is concerned: "" is no id.
         let draft = self.router(|r| r.book.draft(""));
-        match self.change("", draft, Book::stored_consoles, |_, _, _, _| {}) {
+        match self.change("", draft, Book::stored_consoles, |_, _, _| false) {
             Ok(list) => (Status::Ok, list),
             Err(status) => (status, Vec::new()),
         }

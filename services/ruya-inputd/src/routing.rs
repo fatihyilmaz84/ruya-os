@@ -3155,14 +3155,6 @@ impl<B: Backend> Router<B> {
         Book::validate(json)
     }
 
-    /// The end of a change of the profiles: announced when it worked, and also when it failed but
-    /// left them other than they were.
-    fn announce(&mut self, profile: &str, status: Status, changed: bool) {
-        if status == Status::Ok || changed {
-            self.profiles_changed(profile);
-        }
-    }
-
     /// After the files of a forgotten console profile went (`ForgetConsoleProfile`): what
     /// remembered it lets go.
     fn console_forgotten(&mut self, profile: &str, status: Status) {
@@ -3180,7 +3172,6 @@ impl<B: Backend> Router<B> {
             self.owner_changed(&id);
         }
         self.guests.remove(profile);
-        self.profiles_changed(profile);
     }
 
     /// Before the controls of a removed game go (`ForgetItemControls` with profile ""): a game that

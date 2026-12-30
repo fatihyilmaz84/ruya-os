@@ -216,6 +216,8 @@ public:
     Q_INVOKABLE void mockUserActive();
     // The mode the mock service holds for a controller of a console profile ("family" with none).
     Q_INVOKABLE QString mockConfirmButton(const QString &profile, const QString &deviceId) const;
+    // The service's file holds this choice, whatever it answered (a write it could not flush).
+    Q_INVOKABLE void mockStoreConfirmButton(const QString &profile, const QString &deviceId, const QString &mode);
     // While true the mock's GetConfirmButtons answers 300 ms late, with what it held when asked
     // (the late-reply test).
     Q_INVOKABLE void mockDelayConfirmButtons(bool delayed);

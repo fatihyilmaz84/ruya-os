@@ -1855,6 +1855,42 @@ mod reading_tests {
     }
 
     #[test]
+    fn what_the_files_say_after_a_later_failure_is_announced() {
+        // The save's file is in place, unflushed, and cannot be read: memory keeps the old one.
+        let rig = Rig::read();
+        failed_move(&rig, &[Word::Ok, Word::NotFlushed, Word::Fails]);
+        assert_eq!(rig.announced(), (1, 0), "out of its place");
+        rig.hold();
+        let iface = rig.iface();
+        let mut set = Box::pin(iface.set_confirm_button("p1", "a", "south"));
+        pending(&mut set);
+        rig.words(&[Word::Fails, Word::Ok]); // the choice, then the look that works
+        assert_eq!(within_a_minute(set), "failed");
+        assert_eq!(rig.announced(), (1, 0), "the profile the files have");
+
+        // And the other way: a choice that was not read back, found by a failed save.
+        let rig = Rig::read();
+        rig.tap();
+        assert_eq!(rig.sign_in(), Status::Ok);
+        rig.tap();
+        rig.announced();
+        rig.hold();
+        let iface = rig.iface();
+        let mut set = Box::pin(iface.set_confirm_button("p1", "a", "south"));
+        pending(&mut set);
+        rig.words(&[Word::NotFlushed, Word::Fails]);
+        assert_eq!(within_a_minute(set), "failed");
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "east");
+        let changed = profile("mine", "Changed");
+        let mut save = Box::pin(iface.save_profile("p1", &changed));
+        pending(&mut save);
+        rig.words(&[Word::Fails, Word::Ok]);
+        assert_eq!(within_a_minute(save).0, "failed");
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "south");
+        assert_eq!(rig.announced(), (0, 1));
+    }
+
+    #[test]
     fn a_save_that_cannot_take_the_profile_out_of_its_place_changes_nothing() {
         let rig = Rig::read();
         let before = rig.files();
