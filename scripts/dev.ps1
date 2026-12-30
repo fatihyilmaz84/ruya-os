@@ -2148,7 +2148,7 @@ function Test-CiLines {
     & (Join-Path $PSScriptRoot "lint-ci-lines.ps1")
     Record "CI lines lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-ci-lines.ps1") -SelfTest
-    Record "CI lines lint self-test (equal, drifted package, drifted flag, drifted generator)" ($LASTEXITCODE -eq 0)
+    Record "CI lines lint self-test (equal, drifted package, drifted flag, drifted generator, a typed test part)" ($LASTEXITCODE -eq 0)
 }
 
 # The rules live in scripts\lint-tokens.ps1 (shared with CI).

@@ -3,7 +3,9 @@
 # the package set (order-free), the cmake -D flags (order-free) and the generator (-G) of the two files and
 # names every difference. It also holds scripts/ci-services-linux.sh to the `services` job (RUY-2192): every `run:`
 # line of the job is the script's ci_test or one of its ci_not_here lines, and every one of those is a line of the job.
-# -SelfTest proves the comparisons refuse a drifted package, a drifted flag and a drifted services step.
+# And it holds the parts of the Qt Quick tests to GitHub's own count (RUY-2523): `--part` is made of strategy.job-index
+# and strategy.job-total, because a number typed in the matrix can leave a part unrun with every job green.
+# -SelfTest proves the comparisons refuse a drifted package, a drifted flag, a drifted services step and a typed part.
 #
 #   .\scripts\lint-ci-lines.ps1 [-SelfTest]
 param([switch]$SelfTest)
@@ -69,6 +71,17 @@ function Compare-ServicesLines([string]$ymlText, [string]$shText) {
     foreach ($c in $here) { if ($job -cnotcontains $c) { "ci-services-linux.sh has '$c', which the services job does not run" } }
 }
 
+# Returns what is wrong with the `--part` of ci.yml's run-qml-tests.sh calls (empty = nothing).
+function Test-PartLines([string]$ymlText) {
+    $calls = @($ymlText -split "\r?\n" | Where-Object { $_ -notmatch '^\s*#' -and $_ -match 'run-qml-tests\.sh\s' })
+    if ($calls.Count -eq 0) { return "ci.yml: no run-qml-tests.sh call found" }
+    foreach ($c in $calls) {
+        if (-not $c.Contains('run-qml-tests.sh --part $((${{ strategy.job-index }} + 1))/${{ strategy.job-total }} ')) {
+            "ci.yml: --part must be `$((`${{ strategy.job-index }} + 1))/`${{ strategy.job-total }}, or a part can stay unrun: $($c.Trim())"
+        }
+    }
+}
+
 if ($SelfTest) {
     $base = "run: dnf -y install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ gawk`nrun: cmake -S shell -B shell/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRUYA_COMPOSITOR=ON && cmake --build shell/build`n"
     $reordered = "dnf -y install --setopt=install_weak_deps=False gawk gcc-c++ ninja-build cmake >/logs/dnf.log 2>&1`ncmake -S shell -B shell/build -DRUYA_COMPOSITOR=ON -G Ninja -DCMAKE_BUILD_TYPE=Release >/logs/build.log 2>&1`n"
@@ -104,6 +117,20 @@ if ($SelfTest) {
         if (-not $pass) { $ok = $false }
         Write-Host ("    self-test {0}: {1} ({2} difference(s))" -f $c.Name, $(if ($pass) { "ok" } else { "WRONG" }), $d.Count)
     }
+    $call = '          bash scripts/run-qml-tests.sh --part $((${{ strategy.job-index }} + 1))/${{ strategy.job-total }} program 3 logs'
+    $cases = @(
+        @{ Name = "test parts, counted by GitHub"; Yml = "# run-qml-tests.sh does it`n$call`n"; Expect = 0 },
+        @{ Name = "test parts, k from the matrix"; Yml = $call.Replace('$((${{ strategy.job-index }} + 1))', '${{ matrix.part }}'); Expect = 1 },
+        @{ Name = "test parts, n typed"; Yml = $call.Replace('${{ strategy.job-total }}', '3'); Expect = 1 },
+        @{ Name = "test parts, k from 0"; Yml = $call.Replace(' + 1', ''); Expect = 1 },
+        @{ Name = "test parts, no call"; Yml = "jobs:`n"; Expect = 1 }
+    )
+    foreach ($c in $cases) {
+        $d = @(Test-PartLines $c.Yml)
+        $pass = ($d.Count -eq $c.Expect)
+        if (-not $pass) { $ok = $false }
+        Write-Host ("    self-test {0}: {1} ({2} difference(s))" -f $c.Name, $(if ($pass) { "ok" } else { "WRONG" }), $d.Count)
+    }
     if (-not $ok) { exit 1 }
     exit 0
 }
@@ -111,7 +138,7 @@ if ($SelfTest) {
 $yml = [IO.File]::ReadAllText((Join-Path $Root ".github\workflows\ci.yml"))
 $sh = [IO.File]::ReadAllText((Join-Path $Root "scripts\ci-shell-linux.sh"))
 $services = [IO.File]::ReadAllText((Join-Path $Root "scripts/ci-services-linux.sh"))
-$diff = @(Compare-CiLines $yml $sh) + @(Compare-ServicesLines $yml $services)
+$diff = @(Compare-CiLines $yml $sh) + @(Compare-ServicesLines $yml $services) + @(Test-PartLines $yml)
 if ($diff.Count -gt 0) {
     foreach ($d in $diff) { Write-Host "    $d" -ForegroundColor Yellow }
     exit 1

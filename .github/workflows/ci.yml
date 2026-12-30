@@ -201,8 +201,8 @@ jobs:
           bash scripts/lint-test-members.sh shell/build/.rcc/qmllint/ruyashell.rsp /usr/lib64/qt6/bin/qmllint
           bash scripts/lint-test-members.sh shell/build/kit/.rcc/qmllint/ruyakit.rsp /usr/lib64/qt6/bin/qmllint shell/kit/tests Theme
       - name: Hand the test program to shell-tests
-        # One file: the QML, pictures and sounds are inside it, the kit and the shell are linked in. The sources it reads
-        # (shell/tests, api/dbus, the looks) are at the path built into it, the workspace of every container job.
+        # One file: the QML, pictures and sounds are inside it, the kit and the shell are linked in. The sources
+        # the tests read are in the checkout, at the path built into the program: the workspace of every container job.
         uses: actions/upload-artifact@v4
         with:
           name: tst_ruyashell
@@ -241,7 +241,7 @@ jobs:
     strategy:
       fail-fast: false  # a red part does not hide what the others find
       matrix:
-        part: [1, 2, 3]  # one more number is one more part: job-total below counts them
+        part: [1, 2, 3]  # these only count and name the jobs: which part a job runs comes from job-index and job-total below
     steps:
       - uses: actions/checkout@v4
       - *install-qt
@@ -258,7 +258,7 @@ jobs:
         # An artifact loses the exec bit.
         run: |
           chmod +x shell/build/tst_ruyashell
-          bash scripts/run-qml-tests.sh --part ${{ matrix.part }}/${{ strategy.job-total }} shell/build/tst_ruyashell 3 shell/build/qmltest
+          bash scripts/run-qml-tests.sh --part $((${{ strategy.job-index }} + 1))/${{ strategy.job-total }} shell/build/tst_ruyashell 3 shell/build/qmltest
 
   # Green only when every shell job is: what `needs` the shell needs this one. Without always() a red job before it
   # would skip this one instead of making it red.
