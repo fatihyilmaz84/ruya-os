@@ -1150,3 +1150,16 @@ fn the_newest_copies_of_a_file_are_kept_and_none_replaces_another() {
     );
     assert!(other.exists());
 }
+
+#[test]
+fn a_temporary_file_that_cannot_be_filled_is_removed() {
+    let tmp = tempfile::tempdir().expect("dir");
+    let dir = Dir::open(tmp.path()).expect("open");
+    let name = std::ffi::OsStr::new("state.tmp");
+    let full = dir.write_temp(name, 0o600, |f| {
+        std::io::Write::write_all(f, b"half")?;
+        Err(std::io::Error::other("full"))
+    });
+    assert!(full.is_err());
+    assert!(!tmp.path().join("state.tmp").exists());
+}

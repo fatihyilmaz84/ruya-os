@@ -752,20 +752,33 @@ impl Dir {
             Some(_) => ignore_missing(self.inner.unlink(&tmp))?,
             None => {}
         }
-        {
-            let mut f = self.inner.create(&tmp, mode)?;
+        self.write_temp(&tmp, mode, |f| {
             if exact {
-                imp::set_file_mode(&f, mode)?;
+                imp::set_file_mode(f, mode)?;
             }
-            f.write_all(data)?;
-            f.sync_all()?;
-        }
+            f.write_all(data)
+        })?;
         self.inner
             .rename(&tmp, &self.inner, name)
             .inspect_err(|_| {
                 let _ = self.inner.unlink(&tmp);
             })?;
         self.inner.sync()
+    }
+
+    /// A new file `tmp`, filled and flushed; one that cannot be (a full disk) is removed.
+    fn write_temp(
+        &self,
+        tmp: &OsStr,
+        mode: u32,
+        fill: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut f = self.inner.create(tmp, mode)?;
+        let filled = fill(&mut f).and_then(|()| f.sync_all());
+        drop(f);
+        filled.inspect_err(|_| {
+            let _ = self.inner.unlink(tmp);
+        })
     }
 
     /// Remove `rel` and everything in it; a link is removed, never followed. Nothing there (or a

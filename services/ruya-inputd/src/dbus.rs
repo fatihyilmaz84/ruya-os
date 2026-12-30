@@ -7,7 +7,7 @@ use std::future::Future;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use futures_lite::StreamExt;
@@ -19,7 +19,7 @@ use zbus::{OwnedVariant, Variant};
 
 use crate::book::{self, Loaded, ProfileStore, Summary};
 use crate::pad::PadChoice;
-use crate::routing::{pads_for, Backend, DeviceRecord, Notice, Router, Status};
+use crate::routing::{pads_for, Backend, DeviceRecord, Notice, ProfileChanges, Router, Status};
 use crate::seats::Player;
 
 pub const BUS_NAME: &str = "org.ruyaos.Input1";
@@ -110,6 +110,9 @@ impl Backend for DynBackend {
 
 pub type SharedRouter = Router<DynBackend>;
 
+/// Work of the profile thread.
+type Job = Box<dyn FnOnce(&Shared) + Send>;
+
 /// The router, shared by the pad threads, the udev monitor and the bus. Every call drains the
 /// router's notices: journal lines are printed, the rest go to the signal task.
 pub struct Shared {
@@ -120,8 +123,9 @@ pub struct Shared {
     /// The calls waiting for a console profile's controller profiles (RUY-2480): the profile, and
     /// where to say whether the read worked.
     readers: Mutex<Vec<(String, async_channel::Sender<bool>)>>,
-    /// Itself, for the threads that read.
-    me: Weak<Shared>,
+    /// The one queue of the profile thread: every read and write of the controller profiles' files
+    /// and of the pads' owners, in the order they were asked for.
+    jobs: mpsc::Sender<Job>,
 }
 
 /// A waiting `PreparePads` call: the preparation it asked for, and where to send its answer.
@@ -136,16 +140,69 @@ struct Waiter {
 impl Shared {
     pub fn new(router: SharedRouter) -> (Arc<Shared>, async_channel::Receiver<Notice>) {
         let (tx, rx) = async_channel::unbounded();
-        (
-            Arc::new_cyclic(|me| Shared {
-                router: Mutex::new(router),
-                notices: tx,
-                prepares: Mutex::new(Vec::new()),
-                readers: Mutex::new(Vec::new()),
-                me: me.clone(),
-            }),
-            rx,
-        )
+        let (jobs, work) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            router: Mutex::new(router),
+            notices: tx,
+            prepares: Mutex::new(Vec::new()),
+            readers: Mutex::new(Vec::new()),
+            jobs,
+        });
+        profile_thread(Arc::downgrade(&shared), work);
+        (shared, rx)
+    }
+
+    /// `job` on the profile thread, after all that was asked before it. Nothing comes back for a job
+    /// that did not end.
+    fn queue<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Shared) -> T + Send + 'static,
+    ) -> async_channel::Receiver<T> {
+        let (tx, rx) = async_channel::bounded(1);
+        // A thread that is gone drops the job, and with it `tx`.
+        let _ = self.jobs.send(Box::new(move |shared| {
+            let _ = tx.try_send(job(shared));
+        }));
+        rx
+    }
+
+    /// A change of the controller profiles of `profile`: after their read, on the profile thread.
+    /// The answer comes once the files are written; `None` when the change did not end.
+    async fn change_profiles<T: Send + 'static>(
+        &self,
+        profile: &str,
+        change: impl FnOnce(&Shared) -> T + Send + 'static,
+    ) -> Option<T> {
+        let done = self.with_profiles(profile, |_| self.queue(change)).await;
+        done.recv().await.ok()
+    }
+
+    /// The same for one that answers a status alone.
+    async fn change_status(
+        &self,
+        profile: &str,
+        change: impl FnOnce(&Shared) -> Status + Send + 'static,
+    ) -> Status {
+        let done = self.change_profiles(profile, change).await;
+        done.unwrap_or(Status::Failed)
+    }
+
+    /// Waits for what the profile thread was asked so far: a stopping service ends no write halfway.
+    pub fn finish_writes(&self) {
+        let _ = self.queue(|_| ()).recv_blocking();
+    }
+
+    /// `ForgetItemControls` for one console profile.
+    async fn forget_item_of(&self, profile: &str, item: &str) -> Status {
+        let (who, what) = (profile.to_owned(), item.to_owned());
+        self.change_status(profile, move |mut s| s.forget_item_controls(&who, &what))
+            .await
+    }
+
+    /// `StoredConsoleProfiles`: the directories are listed on the profile thread.
+    async fn list_stored(&self) -> (Status, Vec<String>) {
+        let done = self.queue(|mut s| s.stored_console_profiles()).recv().await;
+        done.unwrap_or((Status::Failed, Vec::new()))
     }
 
     fn waiters(&self) -> MutexGuard<'_, Vec<Waiter>> {
@@ -200,15 +257,34 @@ impl Shared {
         }
     }
 
-    /// The console profiles of the players that have a directory of controller profiles. The
-    /// directory is looked at without the router's lock.
+    /// `GetEffectiveProfile`: at once when the profiles it needs are read, with one account lookup;
+    /// else after their reads.
+    async fn effective_profile(
+        &self,
+        profile: &str,
+        device_id: &str,
+        app_id: &str,
+        item: &str,
+    ) -> (Status, String, Vec<String>) {
+        let ask = |r: &mut SharedRouter| r.effective_profile(profile, device_id, app_id, item);
+        let answer = self.with(ask);
+        if answer.0 != Status::Failed {
+            return answer;
+        }
+        // A guest's answer needs the signed-in profile's controls of the game too.
+        let lead = self.with(|r| r.whose(profile)?.guest_of.map(str::to_owned));
+        if let Some(lead) = lead {
+            self.with_profiles(&lead, |_| ()).await;
+        }
+        self.with_profiles(profile, ask).await
+    }
+
+    /// The console profiles of the players that have a directory of controller profiles.
     async fn player_consoles(&self) -> Result<Vec<String>, Status> {
-        let store = self.with(|r| r.profile_store());
-        let all = store.list_consoles().map_err(|e| {
-            eprintln!("ruya-inputd: listing the console profiles' directories failed: {e}");
-            Status::Failed
-        })?;
-        Ok(self.with(|r| r.player_consoles(all)))
+        match self.list_stored().await {
+            (Status::Ok, all) => Ok(self.with(|r| r.player_consoles(all))),
+            (status, _) => Err(status),
+        }
     }
 
     /// `StoredItems`: what any player has controls for. All of it, or "failed" and nothing.
@@ -235,35 +311,13 @@ impl Shared {
         };
         let mut all = Status::Ok;
         for console in consoles {
-            let status = self
-                .with_profiles(&console, |r| r.forget_item_controls(&console, item))
-                .await;
+            let status = self.forget_item_of(&console, item).await;
             // "unknown-profile": the player was deleted meanwhile, its directory goes anyway.
             if !matches!(status, Status::Ok | Status::UnknownProfile) {
                 all = Status::Failed;
             }
         }
         all
-    }
-
-    /// Reads the controller profiles of `profile` on a thread of its own: storage may take its time,
-    /// and nothing but the calls about these profiles waits for it.
-    fn read_profiles(&self, store: Arc<dyn ProfileStore>, profile: String) {
-        let me = self.me.clone();
-        let who = profile.clone();
-        let spawned = std::thread::Builder::new()
-            .name("profiles".to_owned())
-            .spawn(move || {
-                // Whatever happens, the read ends: calls wait for it.
-                let read = catch_unwind(AssertUnwindSafe(|| book::read(&*store, &who)))
-                    .unwrap_or_else(|_| Loaded::failed(io::Error::other("the read panicked")));
-                if let Some(shared) = me.upgrade() {
-                    shared.with(|r| r.profiles_loaded(&who, read));
-                }
-            });
-        if let Err(err) = spawned {
-            self.with(|r| r.profiles_loaded(&profile, Loaded::failed(err)));
-        }
     }
 
     fn lock(&self) -> MutexGuard<'_, SharedRouter> {
@@ -273,7 +327,7 @@ impl Shared {
     pub fn with<R>(&self, f: impl FnOnce(&mut SharedRouter) -> R) -> R {
         let mut router = self.lock();
         let out = f(&mut router);
-        let mut reads = Vec::new();
+        // The profile thread's work is queued under the lock: in the order the router asked.
         for notice in router.take_notices() {
             match notice {
                 Notice::Journal(line) => eprintln!("ruya-inputd: {line}"),
@@ -290,8 +344,14 @@ impl Shared {
                     !this
                 }),
                 Notice::ReadProfiles { profile } => {
-                    reads.push((router.profile_store(), profile));
+                    let store = router.profile_store();
+                    drop(self.queue(move |shared| shared.read_profiles(&*store, &profile)));
                 }
+                Notice::SaveOwners(write) => drop(self.queue(move |_| {
+                    if let Err(line) = write.write() {
+                        eprintln!("ruya-inputd: {line}");
+                    }
+                })),
                 Notice::ProfilesRead { profile, ok } => self.readers().retain(|(waits, answer)| {
                     let this = *waits == profile;
                     if this {
@@ -304,12 +364,40 @@ impl Shared {
                 }
             }
         }
-        drop(router);
-        for (store, profile) in reads {
-            self.read_profiles(store, profile);
-        }
         out
     }
+
+    /// Reads the controller profiles of `profile` (on the profile thread).
+    fn read_profiles(&self, store: &dyn ProfileStore, profile: &str) {
+        // Whatever happens, the read ends: calls wait for it.
+        let read = catch_unwind(AssertUnwindSafe(|| book::read(store, profile)))
+            .unwrap_or_else(|_| Loaded::failed(io::Error::other("the read panicked")));
+        self.with(|r| r.profiles_loaded(profile, read));
+    }
+}
+
+impl ProfileChanges<DynBackend> for &Shared {
+    fn router<T>(&mut self, f: impl FnOnce(&mut SharedRouter) -> T) -> T {
+        self.with(f)
+    }
+}
+
+/// The profile thread: storage may take its time, and only the calls about these files wait for it.
+/// It ends with its `Shared`.
+fn profile_thread(shared: Weak<Shared>, work: mpsc::Receiver<Job>) {
+    std::thread::Builder::new()
+        .name("profiles".to_owned())
+        .spawn(move || {
+            for job in work {
+                let Some(shared) = shared.upgrade() else {
+                    break;
+                };
+                if catch_unwind(AssertUnwindSafe(|| job(&shared))).is_err() {
+                    eprintln!("ruya-inputd: a read or a write of the profiles panicked");
+                }
+            }
+        })
+        .expect("the profile thread, at the start of the service");
 }
 
 /// A poisoned lock (a thread panicked) must not stop the others from releasing keys.
@@ -529,10 +617,12 @@ impl InputIface {
 
     #[zbus(out_args("status", "profile_id", "errors"))]
     async fn save_profile(&self, profile: &str, json: &str) -> (String, String, Vec<String>) {
-        let (status, id, errors) = self
+        let (who, text) = (profile.to_owned(), json.to_owned());
+        let done = self
             .shared
-            .with_profiles(profile, |r| r.save_profile(profile, json))
+            .change_profiles(profile, move |mut s| s.save_profile(&who, &text))
             .await;
+        let (status, id, errors) = done.unwrap_or((Status::Failed, String::new(), Vec::new()));
         (status.as_str().to_owned(), id, errors)
     }
 
@@ -543,24 +633,27 @@ impl InputIface {
     }
 
     async fn delete_profile(&self, profile: &str, profile_id: &str) -> String {
+        let (who, id) = (profile.to_owned(), profile_id.to_owned());
         self.shared
-            .with_profiles(profile, |r| r.delete_profile(profile, profile_id))
+            .change_status(profile, move |mut s| s.delete_profile(&who, &id))
             .await
             .as_str()
             .to_owned()
     }
 
     /// The console profile's controller profiles go with it (RUY-468).
-    fn forget_console_profile(&self, profile: &str) -> String {
-        self.shared
-            .with(|r| r.forget_console_profile(profile))
-            .as_str()
-            .to_owned()
+    async fn forget_console_profile(&self, profile: &str) -> String {
+        let who = profile.to_owned();
+        let done = self
+            .shared
+            .queue(move |mut s| s.forget_console_profile(&who));
+        let status = done.recv().await.unwrap_or(Status::Failed);
+        status.as_str().to_owned()
     }
 
     #[zbus(out_args("status", "profiles"))]
-    fn stored_console_profiles(&self) -> (String, Vec<String>) {
-        let (status, list) = self.shared.with(|r| r.stored_console_profiles());
+    async fn stored_console_profiles(&self) -> (String, Vec<String>) {
+        let (status, list) = self.shared.list_stored().await;
         (status.as_str().to_owned(), list)
     }
 
@@ -571,9 +664,10 @@ impl InputIface {
         scope_id: &str,
         profile_id: &str,
     ) -> String {
+        let [who, scope, slot, id] = [profile, scope, scope_id, profile_id].map(str::to_owned);
         self.shared
-            .with_profiles(profile, |r| {
-                r.assign_profile(profile, scope, scope_id, profile_id)
+            .change_status(profile, move |mut s| {
+                s.assign_profile(&who, &scope, &slot, &id)
             })
             .await
             .as_str()
@@ -584,9 +678,7 @@ impl InputIface {
         let status = if profile.is_empty() {
             self.shared.forget_for_everyone(item).await
         } else {
-            self.shared
-                .with_profiles(profile, |r| r.forget_item_controls(profile, item))
-                .await
+            self.shared.forget_item_of(profile, item).await
         };
         status.as_str().to_owned()
     }
@@ -607,18 +699,9 @@ impl InputIface {
         app_id: &str,
         item: &str,
     ) -> (String, String, Vec<String>) {
-        // A guest's answer needs the signed-in profile's controls of the game too.
-        let lead = self
-            .shared
-            .with(|r| r.whose(profile).guest_of.map(str::to_owned));
-        if let Some(lead) = lead {
-            self.shared.with_profiles(&lead, |_| ()).await;
-        }
         let (status, json, chain) = self
             .shared
-            .with_profiles(profile, |r| {
-                r.effective_profile(profile, device_id, app_id, item)
-            })
+            .effective_profile(profile, device_id, app_id, item)
             .await;
         (status.as_str().to_owned(), json, chain)
     }
@@ -685,8 +768,11 @@ impl InputIface {
     }
 
     async fn set_confirm_button(&self, profile: &str, device: &str, mode: &str) -> String {
+        let [who, device, mode] = [profile, device, mode].map(str::to_owned);
         self.shared
-            .with_profiles(profile, |r| r.set_confirm_button(profile, device, mode))
+            .change_status(profile, move |mut s| {
+                s.set_confirm_button(&who, &device, &mode)
+            })
             .await
             .as_str()
             .to_owned()
@@ -807,6 +893,7 @@ pub async fn announce(connection: Connection, notices: async_channel::Receiver<N
             }
             Notice::Journal(_)
             | Notice::PadsPrepared { .. }
+            | Notice::SaveOwners(_)
             | Notice::ReadProfiles { .. }
             | Notice::ProfilesRead { .. } => Ok(()),
         };
@@ -1104,14 +1191,17 @@ mod prepare_tests {
 
 #[cfg(test)]
 mod reading_tests {
-    //! The controller profiles are read on a thread of their own (RUY-2480), over storage that
-    //! answers when the test says so.
+    //! The controller profiles are read and written on a thread of their own (RUY-2480, RUY-2486),
+    //! over storage that answers when the test says so.
     use super::*;
-    use crate::accounts::FixedAccounts;
+    use crate::accounts::{Account, Accounts};
     use crate::book::{Book, Files, MemStore, ASSIGNMENTS, SETTINGS};
+    use crate::owners::Owners;
     use crate::pad::{PadButton, PadInput};
     use crate::routing::{NullBackend, PadInfo, PadKey};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use futures_lite::future::{block_on, poll_once};
+    use ruya_contract_test::pair::within_a_minute;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::thread;
 
@@ -1120,12 +1210,28 @@ mod reading_tests {
     const MINE: &str =
         r#"{"schema_version":1,"id":"mine","name":"Mine","scope":{"type":"global"}}"#;
 
-    /// Storage that has looked at the files and then waits for a word with each read.
+    /// Storage that has looked at the files and then waits for a word with each read, and, while
+    /// `hold` is set, with each call that writes, removes or lists.
     struct Slow {
         files: MemStore,
         go: Mutex<mpsc::Receiver<io::Result<()>>>,
         reads: AtomicUsize,
-        writes: AtomicUsize,
+        hold: AtomicBool,
+        /// Every call but the reads, as it was made.
+        log: Mutex<Vec<String>>,
+    }
+
+    impl Slow {
+        fn disk(&self, what: String) -> io::Result<()> {
+            locked(&self.log).push(what);
+            if !self.hold.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            match locked(&self.go).recv() {
+                Ok(word) => word,
+                Err(_) => panic!("no word: the test is over"),
+            }
+        }
     }
 
     impl ProfileStore for Slow {
@@ -1138,20 +1244,57 @@ mod reading_tests {
             }
         }
         fn write(&self, console: &str, name: &str, text: &str) -> io::Result<()> {
-            self.writes.fetch_add(1, Ordering::SeqCst);
-            self.files.write(console, name, text)
+            match self.disk(format!("write {console}/{name}")) {
+                // The new file is in place, its directory is not flushed.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                    self.files.write(console, name, text)?;
+                    Err(e)
+                }
+                word => word.and_then(|()| self.files.write(console, name, text)),
+            }
         }
         fn remove(&self, console: &str, name: &str) -> io::Result<()> {
+            self.disk(format!("remove {console}/{name}"))?;
             self.files.remove(console, name)
         }
+        fn sync(&self, console: &str) -> io::Result<()> {
+            self.disk(format!("sync {console}"))?;
+            self.files.sync(console)
+        }
         fn remove_all(&self, console: &str) -> io::Result<()> {
+            self.disk(format!("remove_all {console}"))?;
             self.files.remove_all(console)
         }
         fn set_aside(&self, console: &str, name: &str) -> io::Result<String> {
             self.files.set_aside(console, name)
         }
         fn list_consoles(&self) -> io::Result<Vec<String>> {
+            self.disk("list".to_owned())?;
             self.files.list_consoles()
+        }
+    }
+
+    /// What the disk does with a call.
+    #[derive(Clone, Copy)]
+    enum Word {
+        Ok,
+        Fails,
+        /// A write whose file is in place and whose flush failed.
+        NotFlushed,
+    }
+
+    /// The player p1 and the guest g1, and how often anybody asked for one.
+    struct Counted(Arc<AtomicUsize>);
+
+    impl Accounts for Counted {
+        fn account(&self, profile: &str) -> Option<Account> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let (uid, guest) = match profile {
+                "p1" => (1001, false),
+                "g1" => (1002, true),
+                _ => return None,
+            };
+            Some(Account { uid, guest })
         }
     }
 
@@ -1162,6 +1305,7 @@ mod reading_tests {
         notices: async_channel::Receiver<Notice>,
         store: Arc<Slow>,
         go: mpsc::Sender<io::Result<()>>,
+        lookups: Arc<AtomicUsize>,
         pad: PadKey,
     }
 
@@ -1190,11 +1334,18 @@ mod reading_tests {
                     .with("p1", SETTINGS, r#"{"confirm_buttons":{"a":"east"}}"#),
                 go: Mutex::new(wait),
                 reads: AtomicUsize::new(0),
-                writes: AtomicUsize::new(0),
+                hold: AtomicBool::new(false),
+                log: Mutex::new(Vec::new()),
             });
+            Rig::over(store, go)
+        }
+
+        /// The service started on the files of `store`.
+        fn over(store: Arc<Slow>, go: mpsc::Sender<io::Result<()>>) -> Rig {
+            let lookups = Arc::new(AtomicUsize::new(0));
             let mut router = Router::new(
                 Box::new(NullBackend) as DynBackend,
-                Box::new(FixedAccounts(vec![("p1".into(), 1001)])),
+                Box::new(Counted(lookups.clone())),
             );
             router.set_book(Book::new(store.clone()));
             let (shared, notices) = Shared::new(router);
@@ -1208,6 +1359,7 @@ mod reading_tests {
                 notices,
                 store,
                 go,
+                lookups,
                 pad,
             }
         }
@@ -1242,6 +1394,68 @@ mod reading_tests {
                 assert!(Instant::now() < end, "in time");
                 thread::yield_now();
             }
+        }
+
+        /// The service with p1's profiles read and nothing announced yet to look at.
+        fn read() -> Rig {
+            let rig = Rig::new();
+            let list = rig.list();
+            rig.go.send(Ok(())).expect("sent");
+            assert_eq!(answer(&list), ("ok".to_owned(), 3));
+            rig.announced();
+            rig
+        }
+
+        fn restarted(&self) -> Rig {
+            let rig = Rig::over(self.store.clone(), self.go.clone());
+            let list = rig.list();
+            rig.go.send(Ok(())).expect("sent");
+            assert_eq!(answer(&list).0, "ok");
+            rig.announced();
+            rig
+        }
+
+        /// The disk's words for the calls that come, while it is held.
+        fn words(&self, words: &[Word]) {
+            for word in words {
+                let word = match word {
+                    Word::Ok => Ok(()),
+                    Word::Fails => Err(io::Error::other("no")),
+                    Word::NotFlushed => Err(io::ErrorKind::Interrupted.into()),
+                };
+                self.go.send(word).expect("sent");
+            }
+        }
+
+        /// The chain of what applies to p1 on any pad with no game.
+        fn chain(&self) -> Vec<String> {
+            let iface = self.iface();
+            within_a_minute(iface.get_effective_profile("p1", "", "", "")).2
+        }
+
+        fn iface(&self) -> InputIface {
+            InputIface::new(self.shared.clone())
+        }
+
+        fn hold(&self) {
+            self.store.hold.store(true, Ordering::SeqCst);
+        }
+
+        /// The disk answers: the call that waits, and all after it.
+        fn release(&self) {
+            self.store.hold.store(false, Ordering::SeqCst);
+            self.go.send(Ok(())).expect("a call waits");
+        }
+
+        fn log(&self) -> Vec<String> {
+            locked(&self.store.log).clone()
+        }
+
+        /// The files of p1: (name, text).
+        fn files(&self) -> Vec<(String, String)> {
+            let files = self.store.files.read_all("p1").expect("p1");
+            let control = files.assignments.map(|t| (ASSIGNMENTS.to_owned(), t));
+            files.profiles.into_iter().chain(control).collect()
         }
 
         fn reads(&self) -> usize {
@@ -1308,7 +1522,7 @@ mod reading_tests {
         });
         rig.go.send(Err(io::Error::other("no"))).expect("sent");
         assert_eq!(answer(&assign), "failed");
-        assert_eq!(rig.store.writes.load(Ordering::SeqCst), 0);
+        assert_eq!(rig.log(), Vec::<String>::new());
         assert_eq!((rig.reads(), rig.announced()), (1, (0, 0)), "no signal");
         let list = rig.list();
         rig.go.send(Ok(())).expect("sent");
@@ -1317,19 +1531,450 @@ mod reading_tests {
     }
 
     #[test]
-    fn a_forget_during_a_read_answers_at_once_and_the_waiting_call_finds_nothing() {
+    fn a_forget_during_a_read_comes_after_it_and_the_next_list_finds_nothing() {
         let rig = Rig::new();
         assert_eq!(rig.sign_in(), Status::Ok);
         rig.wait_for(|rig| rig.reads() == 1);
+        let iface = rig.iface();
+        let mut forget = Box::pin(iface.forget_console_profile("p1"));
+        assert_eq!(block_on(poll_once(&mut forget)), None);
+        rig.tap();
+        assert_eq!(rig.log(), Vec::<String>::new(), "the read first");
+        rig.go.send(Ok(())).expect("the read");
+        assert_eq!(within_a_minute(forget), "ok");
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "family");
         let list = rig.list();
-        rig.wait_for(|rig| rig.shared.readers().len() == 1);
-        let shared = rig.shared.clone();
-        let forget = move || shared.with(|r| r.forget_console_profile("p1"));
-        assert_eq!(in_time(forget), Status::Ok);
-        rig.go.send(Ok(())).expect("the late read");
-        rig.go.send(Ok(())).expect("the call's own");
+        rig.go.send(Ok(())).expect("read anew");
         assert_eq!(answer(&list), ("ok".to_owned(), 2), "the built-ins alone");
-        assert_eq!(rig.reads(), 2);
+    }
+
+    #[test]
+    fn what_applies_to_a_guest_waits_for_both_reads_and_then_takes_one_account_lookup() {
+        let rig = Rig::new();
+        assert_eq!(rig.sign_in(), Status::Ok);
+        let effective = || {
+            let iface = InputIface::new(rig.shared.clone());
+            started(move || {
+                futures_lite::future::block_on(iface.get_effective_profile("g1", "", STK, STK_ITEM))
+            })
+        };
+        let call = effective();
+        rig.wait_for(|rig| rig.shared.readers().iter().any(|(who, _)| who == "p1"));
+        rig.go.send(Ok(())).expect("p1's read");
+        rig.wait_for(|rig| rig.reads() == 2);
+        assert_eq!(call.try_recv(), Err(mpsc::TryRecvError::Empty), "g1's too");
+        rig.go.send(Ok(())).expect("g1's read");
+        let (status, _, chain) = answer(&call);
+        assert_eq!((status.as_str(), chain), ("ok", vec!["default".to_owned()]));
+
+        let before = rig.lookups.load(Ordering::SeqCst);
+        assert_eq!(answer(&effective()).0, "ok");
+        assert_eq!(rig.lookups.load(Ordering::SeqCst), before + 1);
+    }
+
+    fn profile(id: &str, name: &str) -> String {
+        format!(r#"{{"schema_version":1,"id":"{id}","name":"{name}","scope":{{"type":"global"}}}}"#)
+    }
+
+    /// Polls a call once: it has asked for its write, and has no answer yet.
+    fn pending<T: std::fmt::Debug>(call: &mut Pin<Box<impl Future<Output = T> + ?Sized>>) {
+        if let Some(answer) = block_on(poll_once(call)) {
+            panic!("answered before the disk did: {answer:?}");
+        }
+    }
+
+    #[test]
+    fn a_disk_that_does_not_answer_a_write_holds_up_no_pad_no_route_and_no_preparation() {
+        let rig = Rig::read();
+        let dir = tempfile::tempdir().expect("dir");
+        rig.shared
+            .with(|r| r.set_owners(Owners::load(dir.path().to_path_buf())));
+        rig.hold();
+        let iface = rig.iface();
+        let new = profile("new", "New");
+        let mut save = Box::pin(iface.save_profile("p1", &new));
+        pending(&mut save);
+        rig.wait_for(|rig| rig.log().len() == 1);
+        rig.tap();
+        assert_eq!(rig.sign_in(), Status::Ok);
+        rig.tap();
+        let shared = rig.shared.clone();
+        let prepare = move || block_on(shared.prepare(STK, STK_ITEM, "p1", "xbox"));
+        assert_eq!(in_time(prepare), Status::Ok);
+        let shared = rig.shared.clone();
+        let game = move || {
+            shared.with(|r| r.route_app("app", "i1", STK, "p1", "xbox", ":1.5", Instant::now()))
+        };
+        assert_eq!(in_time(game), Status::Ok);
+        rig.tap();
+        assert_eq!(answer(&rig.list()), ("ok".to_owned(), 3), "not saved yet");
+        let owners = dir.path().join("owners.json");
+        assert!(!owners.exists(), "the sign-in's owner waits its turn");
+        pending(&mut save);
+        rig.release();
+        assert_eq!(within_a_minute(save).0, "ok");
+        assert_eq!(answer(&rig.list()), ("ok".to_owned(), 4));
+        rig.shared.finish_writes();
+        let text = std::fs::read_to_string(owners).expect("written");
+        assert!(text.contains(r#""profile":"p1""#), "{text}");
+    }
+
+    #[test]
+    fn every_call_that_writes_answers_once_the_disk_has_and_holds_no_lock_meanwhile() {
+        let rig = Rig::read();
+        let iface = rig.iface();
+        let new = profile("new", "New");
+        let once = |mut call: Pin<Box<dyn Future<Output = String> + '_>>, last: &str| {
+            let before = rig.log().len();
+            rig.hold();
+            pending(&mut call);
+            rig.wait_for(|rig| rig.log().len() > before);
+            rig.tap();
+            pending(&mut call);
+            rig.release();
+            assert_eq!(within_a_minute(call), "ok", "{last}");
+            assert_eq!(rig.log().last().map(String::as_str), Some(last));
+        };
+        once(
+            Box::pin(async { iface.save_profile("p1", &new).await.0 }),
+            "write p1/new.json",
+        );
+        once(
+            Box::pin(iface.assign_profile("p1", "global", "", "nintendo")),
+            "write p1/_assignments.json",
+        );
+        once(
+            Box::pin(iface.set_confirm_button("p1", "a", "south")),
+            "write p1/_settings.json",
+        );
+        once(Box::pin(iface.delete_profile("p1", "mine")), "sync p1");
+        once(
+            Box::pin(async { iface.stored_console_profiles().await.0 }),
+            "list",
+        );
+        once(
+            Box::pin(iface.forget_console_profile("p1")),
+            "remove_all p1",
+        );
+    }
+
+    #[test]
+    fn two_calls_in_a_row_keep_what_both_wrote() {
+        let rig = Rig::read();
+        let iface = rig.iface();
+        for family in ["xbox", "nintendo"] {
+            let id = format!("own-{family}");
+            let text = format!(
+                r#"{{"schema_version":1,"id":"{id}","name":"N","scope":{{"type":"global"}},"match":{{"family":"{family}"}}}}"#
+            );
+            assert_eq!(within_a_minute(iface.save_profile("p1", &text)).0, "ok");
+        }
+        rig.hold();
+        let mut first = Box::pin(iface.assign_profile("p1", "global", "family:xbox", "own-xbox"));
+        let mut second =
+            Box::pin(iface.assign_profile("p1", "global", "family:nintendo", "own-nintendo"));
+        pending(&mut first);
+        pending(&mut second);
+        rig.release();
+        assert_eq!(within_a_minute(first), "ok");
+        assert_eq!(within_a_minute(second), "ok");
+        let files = rig.files();
+        let (_, text) = files.iter().find(|(n, _)| n == ASSIGNMENTS).expect("file");
+        for slot in ["all", "family:xbox", "family:nintendo"] {
+            assert!(text.contains(&format!("\"{slot}\"")), "{text}");
+        }
+        let (one, two) = (profile("one", "One"), profile("two", "Two"));
+        rig.hold();
+        let mut first = Box::pin(iface.save_profile("p1", &one));
+        let mut second = Box::pin(iface.save_profile("p1", &two));
+        pending(&mut first);
+        pending(&mut second);
+        rig.release();
+        assert_eq!(within_a_minute(first).0, "ok");
+        assert_eq!(within_a_minute(second).0, "ok");
+        assert_eq!(answer(&rig.list()), ("ok".to_owned(), 7));
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_memory_and_file_as_they_were() {
+        let rig = Rig::read();
+        let before = rig.files();
+        rig.hold();
+        let iface = rig.iface();
+        let changed = profile("mine", "Changed");
+        let mut save = Box::pin(iface.save_profile("p1", &changed));
+        pending(&mut save);
+        rig.words(&[Word::Fails, Word::Ok]); // the write, then the look at the files
+        assert_eq!(within_a_minute(save).0, "failed");
+        assert_eq!(rig.files(), before);
+        let (status, json) = block_on(iface.get_profile("p1", "mine"));
+        assert_eq!(status, "ok");
+        assert!(json.contains("\"Mine\""), "{json}");
+        assert_eq!(rig.announced(), (0, 0));
+    }
+
+    #[test]
+    fn a_profile_forgotten_or_deleted_while_its_write_waits_does_not_come_back() {
+        let changed = profile("mine", "Changed");
+        // Forgotten or deleted after the write was asked for.
+        let rig = Rig::read();
+        rig.hold();
+        let iface = rig.iface();
+        let mut save = Box::pin(iface.save_profile("p1", &changed));
+        let mut delete = Box::pin(iface.delete_profile("p1", "mine"));
+        pending(&mut save);
+        pending(&mut delete);
+        rig.release();
+        assert_eq!(within_a_minute(save).0, "ok");
+        assert_eq!(within_a_minute(delete), "ok");
+        assert_eq!(answer(&rig.list()), ("ok".to_owned(), 2));
+        assert!(rig.files().iter().all(|(name, _)| name != "mine.json"));
+
+        // A write asked for while the forget was still at the disk.
+        let rig = Rig::read();
+        rig.hold();
+        let iface = rig.iface();
+        let mut forget = Box::pin(iface.forget_console_profile("p1"));
+        pending(&mut forget);
+        let mut save = Box::pin(iface.save_profile("p1", &changed));
+        pending(&mut save);
+        rig.release();
+        assert_eq!(within_a_minute(forget), "ok");
+        assert_eq!(within_a_minute(save).0, "failed");
+        assert_eq!(rig.files(), Vec::new());
+        assert_eq!(rig.log(), ["remove_all p1"]);
+    }
+
+    #[test]
+    fn the_removals_of_a_forget_are_flushed_once_at_their_end() {
+        let rig = Rig::new();
+        let item = |id: &str| {
+            format!(
+                r#"{{"schema_version":1,"id":"{id}","name":"N","scope":{{"type":"game","game_id":"{STK_ITEM}"}}}}"#
+            )
+        };
+        for id in ["x", "y", "z"] {
+            let (name, text) = (format!("{id}.json"), item(id));
+            rig.store.files.write("p1", &name, &text).expect("set up");
+        }
+        let iface = rig.iface();
+        let forgotten = started(move || block_on(iface.forget_item_controls("p1", STK_ITEM)));
+        rig.go.send(Ok(())).expect("the read");
+        assert_eq!(answer(&forgotten), "ok");
+        let done = [
+            "remove p1/x.json",
+            "remove p1/y.json",
+            "remove p1/z.json",
+            "sync p1",
+        ];
+        assert_eq!(rig.log(), done);
+    }
+
+    #[test]
+    fn a_forget_whose_flush_fails_says_so_and_a_repeat_flushes_again() {
+        let rig = Rig::new();
+        let game = format!(
+            r#"{{"schema_version":1,"id":"x","name":"N","scope":{{"type":"game","game_id":"{STK_ITEM}"}}}}"#
+        );
+        rig.store
+            .files
+            .write("p1", "x.json", &game)
+            .expect("set up");
+        let list = rig.list();
+        rig.go.send(Ok(())).expect("the read");
+        assert_eq!(answer(&list), ("ok".to_owned(), 4));
+        rig.announced();
+        rig.hold();
+        let iface = rig.iface();
+        let mut forget = Box::pin(iface.forget_item_controls("p1", STK_ITEM));
+        pending(&mut forget);
+        rig.words(&[Word::Ok, Word::Fails, Word::Ok]); // the file, the flush, the look
+        assert_eq!(within_a_minute(forget), "failed");
+        assert_eq!(rig.announced(), (1, 0), "the file is gone all the same");
+        rig.store.hold.store(false, Ordering::SeqCst);
+        assert_eq!(
+            within_a_minute(iface.forget_item_controls("p1", STK_ITEM)),
+            "ok"
+        );
+        assert_eq!(rig.log().last().map(String::as_str), Some("sync p1"));
+        assert_eq!(rig.announced(), (0, 0));
+    }
+
+    #[test]
+    fn a_delete_that_fails_half_way_is_announced() {
+        // The file stays, unassigned by then.
+        let rig = Rig::read();
+        assert_eq!(rig.chain(), ["mine", "default"]);
+        rig.hold();
+        let iface = rig.iface();
+        let mut delete = Box::pin(iface.delete_profile("p1", "mine"));
+        pending(&mut delete);
+        rig.words(&[Word::Ok, Word::Fails, Word::Ok]);
+        assert_eq!(within_a_minute(delete), "failed");
+        assert_eq!(rig.announced(), (1, 0));
+        assert_eq!(rig.chain(), ["default"]);
+        assert_eq!(answer(&rig.list()), ("ok".to_owned(), 3));
+
+        // The file is gone, the flush of that fails.
+        let rig = Rig::read();
+        rig.hold();
+        let iface = rig.iface();
+        let mut delete = Box::pin(iface.delete_profile("p1", "mine"));
+        pending(&mut delete);
+        rig.words(&[Word::Ok, Word::Ok, Word::Fails, Word::Ok]);
+        assert_eq!(within_a_minute(delete), "failed");
+        assert_eq!(rig.announced(), (1, 0));
+        assert_eq!(answer(&rig.list()), ("ok".to_owned(), 2));
+        rig.store.hold.store(false, Ordering::SeqCst);
+        let retry = within_a_minute(iface.delete_profile("p1", "mine"));
+        assert_eq!(retry, "unknown-profile");
+    }
+
+    /// "mine" as a game's profile: a save of it leaves the place "all games".
+    fn mine_for_the_game() -> String {
+        format!(
+            r#"{{"schema_version":1,"id":"mine","name":"Mine","scope":{{"type":"game","game_id":"{STK_ITEM}"}}}}"#
+        )
+    }
+
+    /// The save that moves "mine", with the disk saying `words`; "failed".
+    fn failed_move(rig: &Rig, words: &[Word]) {
+        rig.hold();
+        let iface = rig.iface();
+        let moved = mine_for_the_game();
+        let mut save = Box::pin(iface.save_profile("p1", &moved));
+        pending(&mut save);
+        rig.words(words);
+        assert_eq!(within_a_minute(save).0, "failed");
+        rig.store.hold.store(false, Ordering::SeqCst);
+    }
+
+    fn save_back(rig: &Rig) {
+        let iface = rig.iface();
+        assert_eq!(within_a_minute(iface.save_profile("p1", MINE)).0, "ok");
+    }
+
+    #[test]
+    fn what_the_files_say_after_a_later_failure_is_announced() {
+        // The save's file is in place, unflushed, and cannot be read: memory keeps the old one.
+        let rig = Rig::read();
+        failed_move(&rig, &[Word::Ok, Word::NotFlushed, Word::Fails]);
+        assert_eq!(rig.announced(), (1, 0), "out of its place");
+        rig.hold();
+        let iface = rig.iface();
+        let mut set = Box::pin(iface.set_confirm_button("p1", "a", "south"));
+        pending(&mut set);
+        rig.words(&[Word::Fails, Word::Ok]); // the choice, then the look that works
+        assert_eq!(within_a_minute(set), "failed");
+        assert_eq!(rig.announced(), (1, 0), "the profile the files have");
+
+        // And the other way: a choice that was not read back, found by a failed save.
+        let rig = Rig::read();
+        rig.tap();
+        assert_eq!(rig.sign_in(), Status::Ok);
+        rig.tap();
+        rig.announced();
+        rig.hold();
+        let iface = rig.iface();
+        let mut set = Box::pin(iface.set_confirm_button("p1", "a", "south"));
+        pending(&mut set);
+        rig.words(&[Word::NotFlushed, Word::Fails]);
+        assert_eq!(within_a_minute(set), "failed");
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "east");
+        let changed = profile("mine", "Changed");
+        let mut save = Box::pin(iface.save_profile("p1", &changed));
+        pending(&mut save);
+        rig.words(&[Word::Fails, Word::Ok]);
+        assert_eq!(within_a_minute(save).0, "failed");
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "south");
+        assert_eq!(rig.announced(), (0, 1));
+    }
+
+    #[test]
+    fn a_save_that_cannot_take_the_profile_out_of_its_place_changes_nothing() {
+        let rig = Rig::read();
+        let before = rig.files();
+        failed_move(&rig, &[Word::Fails, Word::Ok]);
+        assert_eq!(rig.files(), before);
+        assert_eq!(rig.announced(), (0, 0));
+        assert_eq!(rig.chain(), ["mine", "default"]);
+    }
+
+    #[test]
+    fn a_half_done_save_leaves_no_assignment_that_comes_back() {
+        for restart in [false, true] {
+            let mut rig = Rig::read();
+            failed_move(&rig, &[Word::Ok, Word::Fails, Word::Ok]);
+            assert_eq!(rig.announced(), (1, 0), "it is assigned nowhere now");
+            assert_eq!(rig.chain(), ["default"]);
+            if restart {
+                rig = rig.restarted();
+                assert_eq!(rig.chain(), ["default"]);
+            }
+            save_back(&rig);
+            assert_eq!(rig.chain(), ["default"]);
+            assert_eq!(rig.restarted().chain(), ["default"]);
+        }
+    }
+
+    #[test]
+    fn a_write_whose_flush_failed_is_in_memory_as_a_restart_reads_it() {
+        let rig = Rig::read();
+        failed_move(&rig, &[Word::Ok, Word::NotFlushed, Word::Ok]);
+        let get = |rig: &Rig| within_a_minute(rig.iface().get_profile("p1", "mine")).1;
+        let now = get(&rig);
+        assert!(now.contains(STK_ITEM), "{now}");
+        assert_eq!(get(&rig.restarted()), now);
+
+        // The Confirm choice too, and the property follows.
+        let rig = Rig::read();
+        rig.tap(); // the pad that signs p1 in is seat 1
+        assert_eq!(rig.sign_in(), Status::Ok);
+        rig.tap();
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "east");
+        rig.announced();
+        rig.hold();
+        let iface = rig.iface();
+        let mut set = Box::pin(iface.set_confirm_button("p1", "a", "south"));
+        pending(&mut set);
+        rig.words(&[Word::NotFlushed, Word::Ok]);
+        assert_eq!(within_a_minute(set), "failed");
+        assert_eq!(rig.shared.with(|r| r.confirm_button()), "south");
+        assert_eq!(rig.announced(), (0, 1));
+    }
+
+    #[test]
+    fn a_stop_waits_for_the_writes_asked_for() {
+        let rig = Rig::read();
+        rig.hold();
+        let iface = rig.iface();
+        let (one, two) = (profile("one", "One"), profile("two", "Two"));
+        let mut first = Box::pin(iface.save_profile("p1", &one));
+        let mut second = Box::pin(iface.save_profile("p1", &two));
+        pending(&mut first);
+        pending(&mut second);
+        let shared = rig.shared.clone();
+        let stopped = started(move || shared.finish_writes());
+        rig.wait_for(|rig| rig.log().len() == 1);
+        assert_eq!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty));
+        rig.release();
+        answer(&stopped);
+        let names: Vec<String> = rig.files().into_iter().map(|(name, _)| name).collect();
+        assert!(names.contains(&"two.json".to_owned()), "{names:?}");
+    }
+
+    #[test]
+    fn a_write_that_panics_answers_failed_and_the_next_one_is_made() {
+        let mut rig = Rig::read();
+        rig.hold();
+        let iface = rig.iface();
+        let new = profile("new", "New");
+        let mut save = Box::pin(iface.save_profile("p1", &new));
+        pending(&mut save);
+        rig.go = mpsc::channel().0; // hangs up: the storage panics
+        assert_eq!(within_a_minute(save).0, "failed");
+        rig.store.hold.store(false, Ordering::SeqCst);
+        assert_eq!(within_a_minute(iface.save_profile("p1", &new)).0, "ok");
     }
 
     #[test]

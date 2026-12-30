@@ -661,6 +661,8 @@ void Input::onProfileReply(quint64 token, const QString &method, const QVariantM
             qInfo("ruya-shell: Input1 SetConfirmButton for %s answered %s", qPrintable(device), qPrintable(status));
         }
         showConfirmButtons(false);
+        if (status == QLatin1String("failed"))
+            refreshConfirmButtons();          // not surely written: the service has what its files say
         if (!ok)
             emit confirmButtonRefused(device, status);
         return;
@@ -990,6 +992,12 @@ QString Input::mockConfirmButton(const QString &profile, const QString &deviceId
 {
     auto *mock = qobject_cast<MockInputBackend *>(m_backend.get());
     return mock ? mock->confirmButtonOf(profile, deviceId) : QString();
+}
+
+void Input::mockStoreConfirmButton(const QString &profile, const QString &deviceId, const QString &mode)
+{
+    if (auto *mock = qobject_cast<MockInputBackend *>(m_backend.get()))
+        mock->storeConfirmButton(profile, deviceId, mode);
 }
 
 void Input::mockDelayConfirmButtons(bool delayed)
