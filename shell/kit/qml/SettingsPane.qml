@@ -68,15 +68,39 @@ FocusScope {
     function mayLead(list, k) {
         return ownerIndex(list, k) >= k
     }
-    // What the items lo..hi of the column take, the notes at their height without what a stop adds.
+    // What the items lo..hi of the column take, from where `lo` is scrolled to (`topOf`), the notes at their height
+    // without what a stop adds.
     function spanOf(list, lo, hi) {
-        let span = -column.spacing
+        let span = -column.spacing - headroomOf(list[lo])
         for (let j = lo; j <= hi; ++j)
             span += column.spacing + (isNote(list[j]) ? list[j].naturalHeight : list[j].height)
         return span
     }
-    // A note that does not fit into the pane together with its row, and what lies between them, is a stop of its own
-    // (04 §5.20). One that the pane does not hold by itself is none: a stop would show no more of it.
+    // The row at `list[row]` and what is seen with it, `top` to `bottom`. What stands over it (a first row's notes and
+    // their heading) keeps its place from the row up while it fits with it: a page or a group opens with it. The note
+    // right under a heading counts with its heading, so that the two are read together where the row is too much. A note
+    // under the row then counts from the topmost of those down to itself.
+    // `k`, or the heading right over it.
+    function headed(list, k) {
+        return k > 0 && (list[k - 1] as GroupLabel) ? k - 1 : k
+    }
+    function rowRange(list, row) {
+        const fits = (lo, hi) => spanOf(list, lo, hi) <= pane.height + 0.5
+        const own = k => k >= 0 && k < list.length && isNote(list[k]) && ownerIndex(list, k) === row
+        let top = row
+        while (own(top - 1) && fits(headed(list, top - 1), row))
+            --top
+        if (headed(list, top) < top && fits(headed(list, top), row))
+            top = headed(list, top)
+        let bottom = row
+        for (let k = row + 1; own(k); ++k) {
+            if (fits(top, k))
+                bottom = k
+        }
+        return { top: top, bottom: bottom }
+    }
+    // A note that is not seen with its row (`rowRange`) is a stop of its own (04 §5.20). One that the pane does not
+    // hold by itself is none: a stop would show no more of it.
     function updateStops(list) {
         for (let k = 0; k < list.length; ++k) {
             if (!isNote(list[k]))
@@ -84,7 +108,8 @@ FocusScope {
             const note = list[k]
             const owner = ownerIndex(list, k)
             const row = list[owner]
-            const stop = row !== note && spanOf(list, Math.min(k, owner), Math.max(k, owner)) > pane.height + 0.5
+            const range = rowRange(list, owner)
+            const stop = row !== note && (k < range.top || k > range.bottom)
                          && note.naturalHeight + 2 * Theme.spaceXs * u <= pane.height + 0.5
             if (!stop && note.focus)
                 takeFocus(row)         // its row's, also while the pane is away (04 T-356)
@@ -382,15 +407,12 @@ FocusScope {
             }
             return -1
         }
-        // The notes under the focused row come with it: all of them that are seen with it (the others are stops).
-        let notes = i
-        for (let k = i + 1; k < list.length && !isNote(list[i]) && isNote(list[k]) && ownerIndex(list, k) === i; ++k) {
-            if (spanOf(list, i, k) <= pane.height + 0.5)
-                notes = k
-        }
-        const ownNote = k => k >= 0 && k < list.length && isNote(list[k]) && !isNote(list[i]) && ownerIndex(list, k) === i
-        // The item over the row; a note there brings its own row.
-        let up = Math.max(0, i - 1)
+        // The notes of the focused row come with it: all of them that are seen with it (the others are stops).
+        // A focused note (a stop) comes with its heading.
+        const range = !isNote(list[i]) ? rowRange(list, i)
+                    : { top: spanOf(list, headed(list, i), i) <= pane.height + 0.5 ? headed(list, i) : i, bottom: i }
+        // The item over the row, or over its notes; a note there brings its own row.
+        let up = Math.max(0, range.top - 1)
         up = Math.min(up, ownerIndex(list, up))
         // The last stop shows what lies under it (a group label and its note, such as the credits of an app's Settings:
         // nothing else can bring them into view) when that fits, with the row above first, else without it.
@@ -406,14 +428,12 @@ FocusScope {
         let ahead = Math.min(list.length - 1, i + 1)
         if (isLabel(list[ahead]))
             ahead = Math.min(list.length - 1, ahead + 1)
-        ahead = Math.max(ahead, notes)
+        ahead = Math.max(ahead, range.bottom)
         if (top < 0)
             top = place(up, ahead)
-        // No room for the look-ahead: a group's first row still brings its label, a row the note over it.
-        if (top < 0 && i > 0 && (isLabel(list[i - 1]) || ownNote(i - 1)))
-            top = place(i - 1, notes)
-        if (top < 0 && ownNote(i - 1))
-            top = place(i - 1, i)
+        // No room for the look-ahead: the row still comes with its heading and its notes.
+        if (top < 0)
+            top = place(range.top, range.bottom)
         // Nor for the row above: what lies under the row and is no row (its note) still comes with it. A heading,
         // in any pane, is of the rows after it.
         if (top < 0 && !(list[ahead] as SettingControl) && !(list[ahead] as GroupLabel))
