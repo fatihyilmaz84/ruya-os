@@ -8971,7 +8971,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+146"/>
         <source>Press the new button for %1</source>
-        <translation>%1 için yeni düğmeye bas</translation>
+        <translation>%1 için yeni düğmeye basın</translation>
     </message>
     <message>
         <location line="+59"/>

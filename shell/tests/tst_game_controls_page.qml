@@ -244,13 +244,8 @@ Item {
             const inView = item => item.mapToItem(view, 0, 0).y >= -0.5
                                    && item.mapToItem(view, 0, item.height).y <= view.height + 0.5
             tryVerify(() => inView(row()), 2000, "the row is whole in the pane")
-            // A note is never on top without the row it stands under (04 §5.20): where the two and this row do not fit
-            // together, the line is read from Play with.
-            if (!inView(note)) {
-                keyClick(Qt.Key_Up)
-                tryVerify(() => find("playWithRow").activeFocus, 2000)
-            }
-            tryVerify(() => inView(note), 2000, "the line is whole in the pane")
+            tryVerify(() => inView(note), 2000, "the line under it is whole in the pane")
+            verify(note.mapToItem(view, 0, 0).y >= row().mapToItem(view, 0, row().height).y - 0.5, "under the row")
             verify(note.width <= view.width + 0.5 && note.implicitWidth > 0)
         }
 
@@ -277,7 +272,7 @@ Item {
             Input.mockClearProfileCalls()
             openControls()
             compare(methods().sort(), ["GetEffectiveProfile", "ListProfiles"], "a game without controls")
-            compare(find("page_controls").title, "Buttons and sticks")
+            compare(find("page_controls").title, "Buttons and sticks · Turbo Racer")
             compare(find("controlsGamesOnly").text, "Changes here count for Turbo Racer only. Menus keep their buttons.")
             compare(find("controlsBody").focusableRows().map(r => r.objectName),
                     ["rowAppliesTo", "rowLayout", "rowRemap", "rowLeftStick", "rowRightStick"], "no Export, Import or Reset")

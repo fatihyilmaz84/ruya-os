@@ -13,7 +13,7 @@ import RuyaShell
 PadControlsPage {
     id: page
 
-    title: qsTr("Remap buttons")
+    title: titleOf(qsTr("Remap buttons"))
     pane: body
 
     PadGone { page: page; padId: page.padId }
@@ -27,6 +27,8 @@ PadControlsPage {
             Notifications.show(qsTr("Connect a controller first"), "info", "", "sports_esports")
             return
         }
+        if (!GameControls.ready)
+            return                  // the profile is still being read: no dialog whose press would be dropped
         captureSlot.active = true
         page.capture.open(source, page.pad.id, GameControls.shortName(page.pad.nameBase, page.pad.nameTail), page.family)
     }

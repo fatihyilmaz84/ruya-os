@@ -24,7 +24,7 @@ PadControlsPage {
     readonly property var drive: Storage.volumes.find(v => v.removable && v.mounted && !v.readOnly)
                                  ?? Storage.volumes.find(v => v.removable && v.mounted) ?? null
 
-    title: ofGame ? qsTr("Buttons and sticks") : qsTr("Controls in games")
+    title: titleOf(ofGame ? qsTr("Buttons and sticks") : qsTr("Controls in games"))
     pane: body
 
     PadGone { page: page; padId: page.padId }

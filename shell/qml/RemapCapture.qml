@@ -15,7 +15,7 @@ import RuyaShell
 // stream: Esc waits `escGraceMs` for a press before it cancels. After a capture the dialog keeps the
 // keys until that input is released (at least `guardMs`, at most `guardMaxMs`), so the key the same
 // press sent (Enter for A) never reaches the row and opens the capture again. RuyaKit's Dialog card, at least
-// 880 u wide.
+// 880 u wide where the screen has it, inside the safe area (`fitToScreen`): its texts wrap.
 DialogCard {
     id: dialog
 
@@ -49,6 +49,8 @@ DialogCard {
     signal capturedInput(string input)
     signal cancelled()
     signal closed()
+
+    fitToScreen: true
 
     function open(source, padId, padName, family) {
         returnTo = Window.activeFocusItem
@@ -183,18 +185,21 @@ DialogCard {
     enabled: shown || closing
 
     panel.objectName: "remapCapturePanel"
-    column.width: Math.max(column.implicitWidth, 880 * dialog.u - 2 * dialog.paddingX)
+    // The texts get the room they may use, and the column follows what they fill of it.
+    column.width: Math.min(dialog.contentMax, Math.max(880 * dialog.u - 2 * dialog.paddingX, title.contentWidth, detail.contentWidth))
 
     Text {
+        id: title
         objectName: "remapCaptureTitle"
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(implicitWidth, dialog.textMax)
+        width: dialog.textMax
         textFormat: Text.PlainText
         text: qsTr("Press the new button for %1").arg(GameControls.buttonName(dialog.source, dialog.family))
         color: Theme.text
         font.pixelSize: Theme.typeTitle * dialog.u
         font.weight: Theme.weightDemiBold
-        elide: Text.ElideRight
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignHCenter
     }
 
     Row {
@@ -245,9 +250,10 @@ DialogCard {
     }
 
     Text {
+        id: detail
         objectName: "remapCaptureDetail"
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(implicitWidth, dialog.textMax)
+        width: dialog.textMax
         textFormat: Text.PlainText          // a pad's own name
         text: qsTr("Any button on the %1.").arg(dialog.padName)
         color: Theme.textDim

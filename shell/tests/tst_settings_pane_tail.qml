@@ -7,6 +7,8 @@ import RuyaShell
 // with it when they fit, with the row above first; when they do not fit, the focused row stays whole and in view.
 // And a pane too low for the row above, the focused row and what lies under it (RUY-2454): a note comes with its row before the
 // row above does, the heading of the next rows does not.
+// Several notes under one row (RUY-2499, 04 §5.20): each that the pane holds is seen whole on the way down and on the way
+// up, and a focused note that stops being a stop while the pane is away leaves the focus on its own row.
 Item {
     id: host
     width: 800
@@ -52,6 +54,24 @@ Item {
         SettingRow { objectName: "noted"; kind: "info"; label: "Noted"; value: "4" }
         SettingNote { objectName: "note"; text: "What the row above it means." }
         SettingRow { objectName: "last"; kind: "info"; label: "Last"; value: "5" }
+    }
+
+    SettingsPane {
+        id: notesPane
+        width: 800
+        height: 360
+        u: 1
+
+        SettingRow { objectName: "rowA"; kind: "info"; label: "A"; value: "1" }
+        SettingRow { objectName: "rowB"; kind: "info"; label: "B"; value: "2" }
+        SettingNote {
+            objectName: "note1"
+            text: "The first note under B, long enough to take two lines of a pane this wide, so that it and the ones under it do not all come with their row in a low pane."
+        }
+        SettingNote { objectName: "note2"; text: "The second note under B." }
+        SettingNote { id: third; objectName: "note3"; text: "The third note under B." }
+        SettingRow { objectName: "rowC"; kind: "info"; label: "C"; value: "3" }
+        SettingRow { objectName: "rowD"; kind: "info"; label: "D"; value: "4" }
     }
 
     TestCase {
@@ -139,6 +159,64 @@ Item {
         function test_a_low_pane_shows_the_note_of_the_focused_row() {
             stepInALowPane("underHeading", "noted", "note")
             verify(inView(findChild(lowPane, "note"), lowPane), "with its note")
+        }
+
+        function note(n) { return findChild(notesPane, "note" + n) }
+        // Every step of a walk from `from` with `key` to `to`, noting the notes that are whole in view on the way.
+        function walk(key, from, to, seen) {
+            findChild(notesPane, from).forceActiveFocus()
+            notesPane.ensureFocusedVisible()
+            const last = findChild(notesPane, to)
+            for (let step = 0; step < 12; ++step) {
+                for (let n = 1; n <= 3; ++n) {
+                    if (note(n).visible && inView(note(n), notesPane))
+                        seen[n] = true
+                }
+                if (last.activeFocus)
+                    break
+                keyClick(key)
+            }
+            verify(last.activeFocus, "the walk reached " + to)
+        }
+
+        function test_every_note_under_a_row_is_seen_whole_data() {
+            const rows = []
+            for (const notes of [2, 3]) {
+                for (let h = 130; h <= 470; h += 10)
+                    rows.push({ tag: notes + " notes, " + h, notes: notes, h: h })
+            }
+            return rows
+        }
+        function test_every_note_under_a_row_is_seen_whole(data) {
+            third.visible = data.notes === 3
+            notesPane.height = data.h
+            notesPane.forceActiveFocus()
+            tryVerify(() => note(1).height > 0 && findChild(notesPane, "rowD").y > note(data.notes).y)
+            wait(0)
+            for (const [key, from, to] of [[Qt.Key_Down, "rowA", "rowD"], [Qt.Key_Up, "rowD", "rowA"]]) {
+                const seen = ({})
+                walk(key, from, to, seen)
+                for (let n = 1; n <= data.notes; ++n) {
+                    if (note(n).naturalHeight + 2 * Theme.spaceXs <= data.h)
+                        verify(seen[n], "note " + n + " was whole on the way " + (key === Qt.Key_Down ? "down" : "up"))
+                }
+            }
+        }
+
+        function test_a_note_that_is_no_stop_any_more_leaves_the_focus_on_its_row() {
+            third.visible = false
+            notesPane.height = 130
+            notesPane.forceActiveFocus()
+            findChild(notesPane, "rowB").forceActiveFocus()
+            tryVerify(() => note(1).stop, 2000, "too long for the pane with its row")
+            keyClick(Qt.Key_Down)
+            verify(note(1).activeFocus, "the note has the focus")
+            pane.forceActiveFocus()                 // the pane is away
+            notesPane.height = 470
+            tryVerify(() => !note(1).stop)
+            verify(!notesPane.activeFocus)
+            notesPane.forceActiveFocus()
+            tryVerify(() => findChild(notesPane, "rowB").activeFocus, 2000, "its row, not the first one")
         }
 
         function test_a_low_pane_keeps_the_row_above_over_the_next_heading() {

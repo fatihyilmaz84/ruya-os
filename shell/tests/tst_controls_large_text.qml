@@ -282,6 +282,67 @@ Item {
             walk(page, findChild(page, "controllerBody"), where)
         }
 
+        // The capture dialog with the longest button name: card and texts inside the safe area, nothing cut.
+        function test_the_capture_dialog_stays_in_the_safe_area_data() {
+            const rows = []
+            for (const lang of ["en", "tr"]) {
+                for (const edge of [0.05, 0.1])
+                    rows.push({ tag: lang + " edge " + Math.round(edge * 100), lang: lang, scale: 200, w: 1920, h: 1080, edge: edge })
+            }
+            return rows
+        }
+        function openLongestCapture() {
+            const page = open("controlsRemap", { id: ds }, "remapBody")
+            const longest = GameControls.sources.slice().sort((a, b) => GameControls.buttonName(b, page.family).length
+                                                                        - GameControls.buttonName(a, page.family).length)[0]
+            page.startCapture(longest)
+            tryVerify(() => find("remapCapturePanel") !== null && !find("remapBody").activeFocus, 2000, "the dialog is open")
+            wait(Theme.pageMs + 100)
+        }
+        function test_the_capture_dialog_stays_in_the_safe_area(data) {
+            start(data)
+            openLongestCapture()
+            const left = data.edge * host.width
+            const top = data.edge * host.height
+            const inside = (item, name) => {
+                const a = item.mapToItem(host, 0, 0)
+                const b = item.mapToItem(host, item.width, item.height)
+                verify(a.x >= left - 0.5 && b.x <= host.width - left + 0.5, name + " across: " + a.x + " to " + b.x)
+                verify(a.y >= top - 0.5 && b.y <= host.height - top + 0.5, name + " down: " + a.y + " to " + b.y)
+            }
+            inside(find("remapCapturePanel"), "the card")
+            const panel = find("remapCapturePanel")
+            const card = panel.mapToItem(host, 0, 0)
+            const end = panel.mapToItem(host, panel.width, panel.height)
+            for (const name of ["remapCaptureTitle", "remapCaptureDetail"]) {
+                const text = find(name)
+                // What it paints, centred in its item; mapped by its corners, as a tall card is scaled down.
+                const from = text.mapToItem(host, (text.width - text.contentWidth) / 2, 0)
+                const to = text.mapToItem(host, (text.width + text.contentWidth) / 2, text.contentHeight)
+                verify(from.x >= card.x - 0.5 && to.x <= end.x + 0.5 && from.y >= card.y - 0.5 && to.y <= end.y + 0.5,
+                       name + " is in the card: " + from.x + " to " + to.x + " in " + card.x + " to " + end.x)
+                verify(!text.truncated, name + " is not cut")
+            }
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("remapBody").activeFocus, 3000)
+        }
+
+        function test_no_capture_while_the_profile_is_read() {
+            start({ lang: "en", scale: 100, w: 1920, h: 1080 })
+            open("controlsRemap", { id: ds }, "remapBody")
+            const read = GameControls.loadedKey
+            GameControls.loadedKey = null
+            keyClick(Qt.Key_Return)
+            wait(Theme.pageMs + 100)
+            verify(find("remapBody").activeFocus, "no dialog")
+            verify(find("remapCapturePanel") === null, "it was not built")
+            GameControls.loadedKey = read
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("remapCapturePanel") !== null && !find("remapBody").activeFocus, 2000, "it opens once the profile is here")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("remapBody").activeFocus, 3000)
+        }
+
         // ---- Screenshots (dev.ps1 shots) ---------------------------------------------------------------
 
         function test_zz_screenshots_data() {
@@ -300,6 +361,46 @@ Item {
         function closePage(key) {
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("page_" + key) === null, 3000, "the page has gone")
+        }
+        // The first note that is a stop of its own, walking down from the top of the pane.
+        function shotStop(bodyName, tag) {
+            const body = find(bodyName)
+            for (let i = 0; i < 24; ++i) {
+                keyClick(Qt.Key_Down)
+                const item = body.focusedItem
+                if (item && body.isNote(item)) {
+                    shot("stop-" + bodyName, tag)
+                    return
+                }
+            }
+        }
+        function test_zz_stop_screenshots() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const tag = "tr-edge-200"
+            start({ lang: "tr", scale: 200, w: 1920, h: 1080, edge: 0.1 })
+            open("controls", { id: ds, item: racer, title: "Turbo Racer" }, "controlsBody")
+            shot("title", tag)
+            shotStop("controlsBody", tag)
+            closePage("controls")
+            openLongestCapture()
+            shot("capture-longest", tag)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("remapBody").activeFocus, 3000)
+            shotStop("remapBody", tag)
+            closePage("controlsRemap")
+            open("controlsStick", { id: ds, side: "left" }, "stickBody")
+            shotStop("stickBody", tag)
+            closePage("controlsStick")
+            open("controller", { id: ds }, "controllerBody")
+            shotStop("controllerBody", tag)
+            closePage("controller")
+            tc.shell.openPage("settings", { category: "about" })
+            tryCompare(tc.shell, "currentPage", "settings")
+            wait(Theme.pageMs + 100)
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("aboutVersion") !== null && find("aboutVersion").activeFocus, 3000)
+            shotStop("paneAbout", tag)
         }
         function test_zz_screenshots(data) {
             if (!shotsDir)

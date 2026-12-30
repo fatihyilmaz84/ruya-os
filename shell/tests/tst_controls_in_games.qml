@@ -61,6 +61,9 @@ Item {
         }
 
         function cleanup() {
+            DeviceSettings.overscan = 0.05
+            Display.setUiScale(100)
+            Input.mockFail(false)
             IdleClock.reset()
             clearToasts()
             Input.mockHoldSaves(false)
@@ -1855,6 +1858,51 @@ Item {
             settle()
             grabImage(tc.shell).save(dir + "28-controls-stick-no-controller-" + lang + suffix + ".png")
             Theme.motionFactor = 1.0
+        }
+
+        // The reset question and the import picker at the largest text and safe area (RUY-2499).
+        function test_zz_screenshots_large_data() {
+            return [{ tag: "en", language: "en" }, { tag: "tr", language: "tr" }]
+        }
+        function test_zz_screenshots_large(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            DeviceSettings.language = data.language
+            DeviceSettings.overscan = 0.1
+            Display.setUiScale(200)
+            plugStick()
+            wait(Storage.groupWindowMs + 300)
+            clearToasts()
+            openControls()
+            Storage.mockSetFile("vol-stick", "RuyaOS-controls-p2-2026-11-12.json", profileText("mine"), 1762905600)
+            focusRow("controlsBody", "rowReset")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("controlsResetConfirm").shown, 2000)
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/28-controls-reset-" + data.tag + "-edge-200.png")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowReset").activeFocus, 2000)
+            focusRow("controlsBody", "rowImport")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("controlsImport").shown && find("controlsImportFile_0") !== null, 2000)
+            settle()
+            grabImage(tc.shell).save(shotsDir + "/28-controls-import-" + data.tag + "-edge-200.png")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowImport").activeFocus, 2000)
+        }
+        // A read the service never answers ends in an error (QtDBus gives a call 25 s): the page then says so.
+        function test_a_read_that_fails_late_shows_try_again() {
+            holdProsProfile()
+            wait(300)
+            Input.mockFail(true)
+            Input.mockHoldGets(false)
+            tryVerify(() => GameControls.loadState === "failed", 2000)
+            verify(!GameControls.ready)
+            compare(calls("SaveProfile").length, 0)
+            tc.shell.openPage("controls", { id: pro })
+            tryCompare(tc.shell, "currentPage", "controls")
+            tryVerify(() => find("rowControlsRetry") !== null && find("rowControlsRetry").visible, 2000, "Try again")
+            Input.mockFail(false)
         }
 
         function test_zz_screenshots() {

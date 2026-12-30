@@ -398,7 +398,9 @@ Item {
                                 }
                                 rows.push({ tag: [lang, app.name, by, pads, running ? "running" : "idle"].join("-"), lang: lang,
                                             id: app.id, scenario: app.scenario, by: by, pads: pads, running: running,
-                                            note: said.join(" ") })
+                                            note: said.join(" "),
+                                            // The one note too long for the pane with its row.
+                                            stop: lang === "tr" && app.name === "windows" && by === "package" && pads === "match" && !running })
                             }
                         }
                     }
@@ -431,7 +433,8 @@ Item {
             tryCompare(row(), "opacity", 1)
             // A note that does not fit into the pane with its row is a stop of its own under it (04 §5.20).
             const text = find("gameControllerNote")
-            if (text.stop) {
+            compare(text.stop, data.stop)
+            if (data.stop) {
                 keyClick(Qt.Key_Down)
                 tryVerify(() => text.activeFocus, 2000, "the note has the focus")
                 const view = find("gameOptionsBody").viewport

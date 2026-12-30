@@ -22,8 +22,8 @@ PadControlsPage {
     // the focus; the right stick sends none.
     readonly property bool holdsStick: side === "left"
 
-    // No room for ControlsIntro beside the preview: the title names the game. A long name is cut at its end.
-    title: (side === "right" ? qsTr("Right stick") : qsTr("Left stick")) + (itemTitle !== "" ? " · " + itemTitle : "")
+    // The title names the game (PadControlsPage); a long name is cut at its end.
+    title: titleOf(side === "right" ? qsTr("Right stick") : qsTr("Left stick"))
     pane: body
 
     // The stick's position from the stream, -1..1 (y down, as the pad sends it).
