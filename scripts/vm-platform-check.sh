@@ -2141,7 +2141,7 @@ check_chip8() {
 c8_save_number() { sed -n 's/^ *"current": { "n": \([0-9]*\),.*/\1/p' "$1/slot.json" 2>/dev/null; }
 
 # RUY-1644 (ADR-048 A15.6, A15 amendments a and h): the image's own Flatpak installation `ruyaos`, as the image build
-# (image/flatpak/build-installation.sh) leaves it: read-only, no remote, the KDE runtime, its GL extension, the
+# (image/flatpak/build-installation.sh) leaves it: read-only, no remote, the KDE runtime, its GL extension, our runtime org.ruyaos.BasePlatform, the
 # org.ruyaos.Platform extension and the first-party apps (the ids of the manager door's list). Everything is read as
 # it is; nothing is ever put into /usr (the one thing written is a /var runtime of the image's own ref, below).
 image_app=org.ruyaos.RomManager
@@ -2152,9 +2152,9 @@ manager_apps="${PLAT_MANAGER_APPS:-/usr/share/ruyaos/platform/manager-apps}"
 not_built=org.ruyaos.Saves
 run_user="${PLAT_RUN_USER:-/run/user}"
 plat_bin="${PLAT_BIN:-/usr/bin/ruya-platform}"
-# The refs of the runtimes the installation holds (image/flatpak/pins, shell/kit/org.ruyaos.Platform.json) and the
+# The refs of the runtimes the installation holds (image/flatpak/pins, image/flatpak/runtime/metadata, shell/kit/org.ruyaos.Platform.json) and the
 # branch its apps are built on (image/flatpak/first-party: "branch": "stable").
-image_refs="runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0"
+image_refs="runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 runtime/org.ruyaos.BasePlatform/x86_64/f44 runtime/org.ruyaos.Platform/x86_64/0"
 image_branch=stable
 # What the installation's folders are labelled (the file contexts of /usr/lib).
 image_label=lib_t
@@ -2231,7 +2231,7 @@ Priority=10"
     # `flatpak list --columns=ref` prints id/arch/branch with no app/ or runtime/ prefix (RUY-1667): drop it from image_refs.
     want="$({ for id in $(active_lines "$manager_apps" | awk -v not="$not_built" '$1 != not { print $1 }'); do echo "$id/x86_64/$image_branch"; done; for p in $image_refs; do echo "${p#*/}"; done; } | sort)"
     got="$(flatpak list --installation=ruyaos --all --columns=ref 2>&1 | sort)"
-    [ "$got" = "$want" ] && ok "it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: $(echo $want)" \
+    [ "$got" = "$want" ] && ok "it holds exactly the two runtimes, the GL extension, the Platform extension and the manager apps: $(echo $want)" \
         || bad "flatpak list --installation=ruyaos: '$(echo $got)', want '$(echo $want)'"
 
     echo "--- its files are labelled $image_label"

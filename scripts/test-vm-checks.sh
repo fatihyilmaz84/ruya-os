@@ -7020,7 +7020,7 @@ printf '%s\n' 'ARG X=1' 'FROM a/b:${X} AS one' 'RUN true' 'FROM c as Two' 'FROM 
 got="$(ruya_stage_names "$tmp/Containerfile.stages" | tr '\n' ' ')"
 [ "$got" = "one Two three-3 " ] && pass "stage names: 3 named, the final FROM skipped" || fail "stage names: '$got'"
 real="$(ruya_stage_names "$here/../image/Containerfile" | tr '\n' ' ')"
-expect_contains "stage names: real Containerfile" "$real" "shell-build services-build qt-dmabuf xwayland-satellite play-runners play-runners-check flatpak-platform first-party-tools first-party"
+expect_contains "stage names: real Containerfile" "$real" "shell-build services-build qt-dmabuf xwayland-satellite play-runners play-runners-check os-packages base-runtime base-runtime-qml flatpak-platform first-party-tools flatpak-runtime first-party"
 expect_lacks "stage names: no first-party-build stage (flatpak-builder runs in build.sh's pre-stage, RUY-1643)" "$real" "first-party-build"
 
 # RUY-1014: webp_checks wants the plugin file and a journal without "Unsupported image format".
@@ -13465,6 +13465,195 @@ case "$out" in *"not under /usr"*rc=1) pass "flatpak-rt: a library outside /usr 
 out="$(rtrun "rt_init $rtd/w3 && rt_add_tree /etc; echo rc=\$?")"
 case "$out" in *"not under /usr"*rc=1) pass "flatpak-rt: a tree outside /usr fails" ;; *) fail "flatpak-rt: a tree outside /usr: $out" ;; esac
 
+#@@ section base-runtime
+# RUY-2549 (ADR-015 A5): image/flatpak/runtime/build-runtime.py, our app runtime out of the image's own packages. A small
+# image of real libraries (gcc, without a C library) with this machine's loader; every check fails on a fault of its own
+# and names the file and the package. The loader runs in a chroot of the tree, so this needs root (CI: sudo).
+echo "== build-runtime.py: the app runtime org.ruyaos.BasePlatform (RUY-2549) =="
+br_dir="$here/../image/flatpak/runtime"; br="$tmp/base-runtime"; mkdir -p "$br"
+br_root=(); [ "$(id -u)" = 0 ] || br_root=(sudo -n)
+br_() { "${br_root[@]}" python3 -I -B "$br_dir/build-runtime.py" "$@" 2>&1; }
+br_loader="$(readlink -f /lib64/ld-linux-x86-64.so.2 2>/dev/null)"
+if ! command -v gcc >/dev/null || [ -z "$br_loader" ] || ! "${br_root[@]}" true 2>/dev/null; then
+    fail "build-runtime: its fixtures need gcc, a glibc loader and root (WSL: dnf -y install gcc)"
+else
+br_lib() { # <file> <soname> <C source> [<linker argument>...]
+    printf '%s\n' "$3" > "$br/x.c"
+    gcc -shared -fPIC -nostdlib -Wl,--no-as-needed "-Wl,-soname,$2" -Wl,--unresolved-symbols=ignore-all -o "$1" "$br/x.c" "${@:4}"
+}
+br_image() { # a fresh image, its table, the config package and good lists; then the fault <function> before collect
+    "${br_root[@]}" rm -rf "$br/os" "$br/cfg" "$br/lists" "$br/out"
+    local l="$br/os/usr/lib64"
+    mkdir -p "$l/plugins" "$l/qt6/qml/QtQuick" "$br/os/etc" "$br/os/usr/share/zone/deep" "$br/cfg/etc/ld.so.conf.d" "$br/lists" "$br/out"
+    ln -s usr/lib64 "$br/os/lib64"
+    cp "$br_loader" "$l/ld-linux-x86-64.so.2"
+    br_lib "$l/libb.so.1.2" libb.so.1 'int b(void) { return 1; }'; ln -s libb.so.1.2 "$l/libb.so.1"
+    br_lib "$l/liba.so.1" liba.so.1 'extern int b(void); int a(void) { return b(); }' "$l/libb.so.1"
+    br_lib "$l/plugins/plug.so" plug.so 'extern int a(void); int p(void) { return a(); }' "$l/liba.so.1"
+    printf 'module QtQuick\n' > "$l/qt6/qml/QtQuick/qmldir"
+    echo zone > "$br/os/usr/share/zone/deep/z"; ln -s deep/z "$br/os/usr/share/zone/link"
+    echo rules > "$br/os/etc/rules.conf"; echo /app/lib > "$br/cfg/etc/ld.so.conf.d/app.conf"
+    # NVIDIA's libraries: one needs another of the driver's and one of the runtime's.
+    br_lib "$l/libnvidia-glsi.so.1.0" libnvidia-glsi.so.1.0 'extern int b(void); int g(void) { return b(); }' "$l/libb.so.1"
+    br_lib "$l/libEGL_nvidia.so.1.0" libEGL_nvidia.so.0 'extern int g(void); int e(void) { return g(); }' "$l/libnvidia-glsi.so.1.0"
+    for n in libnvidia-eglcore.so.1.0 libnvidia-egl-wayland.so.1.0 libnvidia-egl-wayland2.so.1.0 libnvidia-egl-gbm.so.1.0; do br_lib "$l/$n" "$n" 'int n(void) { return 0; }'; done
+    {
+        printf 'P\t%s\t%s\tMIT\t%s.src.rpm\t%s\n' glibc 2.1-1 glibc 100 pkg-b 1.2-1 b 300 pkg-a 1:1.0-1 a 200 plugs 5-1 plugs 50 zones 7-1 zones 60 nvidia-x 1-1 n 999
+        printf 'P\txorg-x11-drv-nvidia-libs\t1.0-1\tx\tn\t999\n'
+        printf 'F\t%s\t%s\n' glibc /lib64/ld-linux-x86-64.so.2 glibc /etc/rules.conf pkg-b /usr/lib64/libb.so.1 pkg-b /usr/lib64/libb.so.1.2 \
+            pkg-a /lib64/liba.so.1 plugs /usr/lib64/plugins/plug.so plugs /usr/lib64/qt6/qml/QtQuick/qmldir zones /usr/share/zone/deep/z zones /usr/share/zone/link
+        for n in libnvidia-glsi libEGL_nvidia libnvidia-eglcore libnvidia-egl-wayland libnvidia-egl-wayland2 libnvidia-egl-gbm; do printf 'F\txorg-x11-drv-nvidia-libs\t/usr/lib64/%s.so.1.0\n' "$n"; done
+    } > "$br/os.table"
+    printf 'P\tflatpak-runtime-config\t44-2\tMIT\tf.src.rpm\t10\nF\tflatpak-runtime-config\t/etc/ld.so.conf.d/app.conf\n' > "$br/cfg.table"
+    printf '%s\n' '# c' '' '/usr/lib64/plugins/*.so opened at run time' '/usr/lib64/qt6/qml/QtQuick/ promised' '/usr/share/zone/ data' '/etc/rules.conf data' \
+        'flatpak-runtime-config:/etc/ld.so.conf.d/app.conf the app' > "$br/lists/roots"
+    printf '%s x\n' glibc pkg-a pkg-b plugs zones flatpak-runtime-config > "$br/lists/packages"
+    ${1:-true}
+    br_out="$(br_ collect "$br/os" "$br/os.table" "$br/cfg" "$br/cfg.table" "$br/lists" "$br/out")"; br_rc=$?
+}
+br_bad() { # <name> <exit code> <output> <needle>
+    [ "$2" != 0 ] && expect_contains "build-runtime: $1" "$3" "$4" || fail "build-runtime: $1: it passed: $3"
+}
+br_image
+[ "$br_rc" = 0 ] && expect_contains "build-runtime: collect takes what roots names and what it links to" "$br_out" "14 paths of 6 packages" || fail "build-runtime: collect: exit $br_rc, $br_out"
+expect_contains "build-runtime: a library is taken because a plugin's library links to it, with its link and its package" "$(tr '\t' ' ' < "$br/out/contents")" "/usr/lib64/libb.so.1 link pkg-b image
+/usr/lib64/libb.so.1.2 file pkg-b image"
+[ "$(cat "$br/out/timestamp")" = 1970-01-01T00:05:00Z ] && pass "build-runtime: the commit's time is the newest build time of the runtime's packages, not of the image's" || fail "build-runtime: timestamp: $(cat "$br/out/timestamp")"
+expect_contains "build-runtime: runtime-packages has version, licence, source package and origin" "$(tr '\t' ' ' < "$br/out/runtime-packages")" "pkg-a 1:1.0-1 MIT a.src.rpm image"
+expect_contains "build-runtime: a package that is only in the runtime says so" "$(tr '\t' ' ' < "$br/out/runtime-packages")" "flatpak-runtime-config 44-2 MIT f.src.rpm runtime"
+[ -d "$br/out/tree/usr/lib64/GL" ] && [ "$(readlink "$br/out/tree/etc/egl") $(readlink "$br/out/tree/etc/glvnd")" = "../lib64/GL/egl ../lib64/GL/glvnd" ] \
+    && pass "build-runtime: the driver's empty folder and the two links into it" || fail "build-runtime: no lib64/GL or its links: $(ls -l "$br/out/tree/etc")"
+[ "$(cat "$br/out/tree/etc/ld.so.conf")" = /app/lib ] && pass "build-runtime: ld.so.conf itself has the sandbox's library folders (Flatpak's ldconfig sees no ld.so.conf.d)" || fail "build-runtime: ld.so.conf: $(cat "$br/out/tree/etc/ld.so.conf" 2>&1)"
+out="$(br_ links "$br/out")"; rc=$?
+[ "$rc" = 0 ] && expect_contains "build-runtime: links passes on a whole tree" "$out" "3 libraries and programs resolve" || fail "build-runtime: links: exit $rc, $out"
+out="$(br_ bytes "$br/out/contents" "$br/out/tree" "$br/os" "$br/cfg")"; rc=$?
+[ "$rc" = 0 ] && pass "build-runtime: bytes passes on the image's own files" || fail "build-runtime: bytes: exit $rc, $out"
+out="$(br_ nvidia "$br/out" "$br/os" "$br/os.table")"; rc=$?
+[ "$rc" = 0 ] && [ -z "$(ls -A "$br/out/tree/usr/lib64/GL")" ] && expect_contains "build-runtime: NVIDIA's libraries resolve against the runtime, and none stays in it" "$out" "6 of NVIDIA's libraries resolve" \
+    || fail "build-runtime: nvidia: exit $rc, $out, left: $(ls -A "$br/out/tree/usr/lib64/GL")"
+
+# links and nvidia: a missing library, a missing symbol.
+br_t="$br/out/tree/usr/lib64"
+"${br_root[@]}" rm "$br_t/libb.so.1"
+out="$(br_ links "$br/out")"; br_bad "links names the file, the package and the missing library" $? "$out" "/usr/lib64/liba.so.1 (pkg-a), in the runtime: libb.so.1 => not found"
+out="$(br_ nvidia "$br/out" "$br/os" "$br/os.table")"; br_bad "nvidia names the driver's library and what the runtime lacks, with its package" $? "$out" \
+    "NVIDIA's libnvidia-glsi.so.1.0 (xorg-x11-drv-nvidia-libs), in the runtime: libb.so.1 => not found (of pkg-b)"
+[ -z "$(ls -A "$br_t/GL")" ] && pass "build-runtime: a failed nvidia check leaves nothing of the driver either" || fail "build-runtime: nvidia left $(ls -A "$br_t/GL")"
+br_lib "$br/libb.other" libb.so.1 'int other(void) { return 1; }'; "${br_root[@]}" cp "$br/libb.other" "$br_t/libb.so.1"
+out="$(br_ links "$br/out")"; br_bad "links names a missing symbol" $? "$out" "/usr/lib64/liba.so.1 (pkg-a), in the runtime: undefined symbol: b"
+br_image
+"${br_root[@]}" rm "$br/os/usr/lib64/libnvidia-egl-gbm.so.1.0"
+out="$(br_ nvidia "$br/out" "$br/os" "$br/os.table")"; br_bad "nvidia does not pass when the image's driver has lost a library" $? "$out" "the image has no /usr/lib64/libnvidia-egl-gbm.so.*"
+
+# bytes: another content, link, a missing file, a file nobody put there; the layout of a deployed runtime.
+br_image; "${br_root[@]}" sh -c "echo other > '$br/out/tree/usr/share/zone/deep/z'"
+out="$(br_ bytes "$br/out/contents" "$br/out/tree" "$br/os")"; br_bad "bytes names a file that is not the image's" $? "$out" "/usr/share/zone/deep/z (zones): not the bytes of the image"
+br_image; "${br_root[@]}" ln -sfn other "$br/out/tree/usr/lib64/libb.so.1"
+out="$(br_ bytes "$br/out/contents" "$br/out/tree" "$br/os")"; br_bad "bytes names a link to another place" $? "$out" "/usr/lib64/libb.so.1 (pkg-b): links to other, in the image to libb.so.1.2"
+br_image; "${br_root[@]}" rm "$br/out/tree/etc/rules.conf"; "${br_root[@]}" touch "$br/out/tree/usr/extra"
+out="$(br_ bytes "$br/out/contents" "$br/out/tree" "$br/os")"; br_bad "bytes names a missing file" $? "$out" "/etc/rules.conf (glibc): missing in the runtime"
+expect_contains "build-runtime: bytes names a file the build did not put there" "$out" "usr/extra: not in the runtime's contents"
+br_image; "${br_root[@]}" cp -a "$br/out/tree/usr" "$br/deployed"; "${br_root[@]}" cp -a "$br/out/tree/etc" "$br/deployed/etc"
+"${br_root[@]}" touch "$br/deployed/.ref" "$br/deployed/etc/passwd"   # as Flatpak leaves them in every runtime
+out="$(br_ bytes "$br/out/contents" "$br/deployed" "$br/os")"; rc=$?
+[ "$rc" = 0 ] && pass "build-runtime: bytes reads a deployed runtime (etc/ inside files/) too" || fail "build-runtime: bytes on a deployed runtime: exit $rc, $out"
+"${br_root[@]}" sh -c "echo root > '$br/deployed/etc/passwd'"
+out="$(br_ bytes "$br/out/contents" "$br/deployed" "$br/os")"; br_bad "bytes lets Flatpak's own files pass only when they are empty" $? "$out" "/etc/passwd: not in the runtime's contents"
+"${br_root[@]}" rm "$br/deployed/etc/passwd"
+echo changed > "$br/os/etc/rules.conf"
+out="$(br_ bytes "$br/out/contents" "$br/deployed" "$br/os")"; br_bad "bytes on a deployed runtime names a file the image changed later" $? "$out" "/etc/rules.conf (glibc): not the bytes of the image"
+
+# versions, metadata, size.
+out="$(br_ versions "$br/out/runtime-packages" "$br/os.table")"; rc=$?
+[ "$rc" = 0 ] && expect_contains "build-runtime: versions passes and leaves out the package only the runtime has" "$out" "5 packages" || fail "build-runtime: versions: exit $rc, $out"
+sed 's/1\.2-1/1.3-1/; /^P\tzones/d' "$br/os.table" > "$br/new.table"
+out="$(br_ versions "$br/out/runtime-packages" "$br/new.table")"; br_bad "versions names a package with another version" $? "$out" "package pkg-b: 1.2-1 in the runtime, 1.3-1 in the image"
+expect_contains "build-runtime: versions names a package the image does not have" "$out" "package zones: 7-1 in the runtime, not in the image"
+printf 'NAME=x\nVERSION_ID=44\n' > "$br/os44"; printf 'NAME=x\nVERSION_ID=45\n' > "$br/os45"
+out="$(br_ metadata "$br_dir/metadata" "$br/os44")"; rc=$?
+[ "$rc" = 0 ] && expect_contains "build-runtime: the runtime's metadata declares the shared GL point as ADR-015 A5.5 has it" "$out" "declares only org.freedesktop.Platform.GL" || fail "build-runtime: metadata: exit $rc, $out"
+out="$(br_ metadata "$br_dir/metadata" "$br/os45")"; br_bad "metadata refuses a branch of another Fedora release" $? "$out" "not org.ruyaos.BasePlatform/x86_64/f45"
+{ cat "$br_dir/metadata"; printf '\n[Extension org.x.More]\ndirectory=more\n'; } > "$br/meta"
+out="$(br_ metadata "$br/meta" "$br/os44")"; br_bad "metadata refuses a second extension point" $? "$out" "[org.freedesktop.Platform.GL, org.x.More], not only"
+sed 's/^version=1.4$/version=24.08/' "$br_dir/metadata" > "$br/meta"
+out="$(br_ metadata "$br/meta" "$br/os44")"; br_bad "metadata names a setting of the point that differs" $? "$out" "org.freedesktop.Platform.GL has version=24.08, ADR-015 A5.5 says 1.4"
+echo '1 MiB' > "$br/budget"
+out="$(br_ size "$br/out/tree" "$br/budget")"; rc=$?
+[ "$rc" = 0 ] && pass "build-runtime: size passes below the budget" || fail "build-runtime: size: exit $rc, $out"
+"${br_root[@]}" sh -c "head -c 2000000 /dev/urandom > '$br/out/tree/usr/big'"
+out="$(br_ size "$br/out/tree" "$br/budget")"; br_bad "size over the budget names the biggest files" $? "$out" "the budget is 1; its biggest files: /usr/big (2 MiB)"
+
+# collect: the lists.
+br_fault() { sed -i '/^pkg-b/d' "$br/lists/packages"; }; br_image br_fault
+br_bad "a package outside the list fails, with the files it gives" "$br_rc" "$br_out" "package pkg-b is not in packages and gives /usr/lib64/libb.so.1, /usr/lib64/libb.so.1.2"
+br_fault() { echo 'nvidia-x y' >> "$br/lists/packages"; }; br_image br_fault
+br_bad "a listed package that gives nothing fails" "$br_rc" "$br_out" "package nvidia-x is in packages and gives nothing"
+br_fault() { echo 'zones y' >> "$br/lists/packages"; }; br_image br_fault
+br_bad "a package that is listed twice fails" "$br_rc" "$br_out" "zones is listed twice"
+br_fault() { echo '/usr/lib64/gone/ y' >> "$br/lists/roots"; }; br_image br_fault
+br_bad "a root that is not in the image fails" "$br_rc" "$br_out" "roots: /usr/lib64/gone/ gives no file"
+br_fault() { echo '/usr/lib64/plugins/plug.so' >> "$br/lists/roots"; }; br_image br_fault
+br_bad "a root without a reason fails" "$br_rc" "$br_out" "/usr/lib64/plugins/plug.so has no reason"
+br_fault() { rm "$br/os/usr/share/zone/deep/z"; echo q > "$br/os/usr/share/zone/deep/q"; printf 'F\tzones\t/usr/share/zone/deep/q\n' >> "$br/os.table"; }; br_image br_fault
+br_bad "a dangling link fails" "$br_rc" "$br_out" "/usr/share/zone/link (zones): a link to nothing"
+br_fault() { echo x > "$br/os/usr/share/zone/loose"; }; br_image br_fault
+br_bad "a file no package owns fails" "$br_rc" "$br_out" "/usr/share/zone/loose: no package of image owns it"
+br_fault() { rm "$br/os/usr/lib64/libb.so.1"; }; br_image br_fault
+br_bad "a library the image itself lacks fails" "$br_rc" "$br_out" "/usr/lib64/liba.so.1 (pkg-a), in the image: libb.so.1 => not found"
+
+# qml: a scanner that answers as Qt's does (an import it cannot find has no path).
+br_image; mkdir -p "$br/src/qml" "$br/src/tests"
+printf 'qt_add_qml_module(x\n    URI OurKit\n)\n' > "$br/src/list.txt"
+printf 'import QtQuick\nimport OurKit\nimport QtQuick.Controls\n' > "$br/src/qml/ImportsMore.qml"; printf 'import QtTest\n' > "$br/src/tests/tst.qml"
+cat > "$br/scanner" <<'PYEOF'
+#!/usr/bin/env python3
+import json, os, re, sys
+args = sys.argv[1:]
+files, path = args[args.index("-qmlFiles") + 1:args.index("-importPath")], args[-1]
+out = []
+for name in dict.fromkeys(m for f in files for m in re.findall(r"^import (\S+)", open(f).read(), re.M)):
+    entry = {"name": name, "type": "module"}
+    if os.path.exists(path + "/" + name.replace(".", "/") + "/qmldir"):
+        entry["path"] = path + "/" + name.replace(".", "/")
+    out.append(entry)
+print(json.dumps(out))
+PYEOF
+chmod +x "$br/scanner"
+out="$(br_ qml "$br/out/tree" "$br/scanner" "$br/src")"; rc=$?; br_bad "qml names a module that is missing and the file that imports it" $rc "$out" \
+    "the QML module QtQuick.Controls is not in the runtime (imported from $br/src/qml/ImportsMore.qml"
+expect_lacks "build-runtime: qml leaves out the folder's own module" "$out" "OurKit is not"
+expect_lacks "build-runtime: qml leaves out the tests" "$out" "QtTest"
+sed -i '/Controls/d' "$br/src/qml/ImportsMore.qml"
+out="$(br_ qml "$br/out/tree" "$br/scanner" "$br/src")"; rc=$?
+[ "$rc" = 0 ] && pass "build-runtime: qml passes when every module is there" || fail "build-runtime: qml: exit $rc, $out"
+
+# export: the same files give the same commit, whatever their times and the order they were made in.
+if command -v flatpak >/dev/null && command -v ostree >/dev/null; then
+    out="$(br_ export "$br/out" "$br_dir/metadata" "$br/repo1")"; c1="$(echo "$out" | sed -n 's/.* is commit \([0-9a-f]*\) of .*/\1/p')"
+    br_image; "${br_root[@]}" find "$br/out/tree" -exec touch -h -d 2001-02-03 {} +; "${br_root[@]}" chmod g+w "$br/out/tree/etc/rules.conf"
+    out2="$(br_ export "$br/out" "$br_dir/metadata" "$br/repo2")"; c2="$(echo "$out2" | sed -n 's/.* is commit \([0-9a-f]*\) of .*/\1/p')"
+    [ -n "$c1" ] && [ "$c1" = "$c2" ] && pass "build-runtime: two builds of the same packages are the same commit" || fail "build-runtime: export: '$c1' and '$c2': $out / $out2"
+    "${br_root[@]}" sh -c "echo x >> '$br/out/tree/etc/rules.conf'"
+    c3="$(br_ export "$br/out" "$br_dir/metadata" "$br/repo3" | sed -n 's/.* is commit \([0-9a-f]*\) of .*/\1/p')"
+    [ -n "$c3" ] && [ "$c3" != "$c1" ] && pass "build-runtime: another content is another commit" || fail "build-runtime: export of a changed file: '$c3'"
+else
+    echo "    note build-runtime: no flatpak and ostree here; the same commit from the same packages is tested where they are (WSL)"
+fi
+"${br_root[@]}" rm -rf "$br"
+fi
+# The repository's own lists, and how the Containerfile uses the script.
+br_cf="$here/../image/Containerfile"
+out="$(awk '!/^#/ && NF { print $1 }' "$br_dir/packages" | sort | uniq -d)"
+[ -z "$out" ] && pass "runtime/packages names no package twice" || fail "runtime/packages: twice: $out"
+br_stage="$(sed -n '/ AS base-runtime$/,/^FROM /p' "$br_cf")"
+for c in collect bytes links nvidia metadata size export; do
+    grep -Eq "(^|; |  )r $c /" <<<"$br_stage" && pass "Containerfile: base-runtime runs $c" || fail "Containerfile: the stage base-runtime does not run $c"
+done
+br_final="$(sed -n "$(grep -n '^FROM ' "$br_cf" | tail -1 | cut -d: -f1),\$p" "$br_cf")"
+grep -qx 'FROM os-packages' <<<"$br_final" && grep -q 'r bytes /ctx/base-runtime/out/contents .*/active/files / ' <<<"$br_final" && grep -q 'r versions /usr/share/ruyaos/flatpak/runtime-packages ' <<<"$br_final" \
+    && pass "Containerfile: the final stage starts from os-packages and holds the deployed runtime against itself (bytes, versions)" || fail "Containerfile: the final stage does not start from os-packages or does not check the runtime"
+expect_lacks "Containerfile: the final stage installs no package after os-packages" "$(grep -E 'dnf[^#]* install|rpm -[iU]' <<<"$br_final" || true)" "install"
+
 #@@ section flatpak-installation
 # RUY-1643: image/flatpak/build-installation.sh, the image build's ruyaos installation (ADR-048 A15.6). The pin grammar,
 # each check of `assert` on a fake installation tree (a fake flatpak answers `remotes`), the delta layer of `delta`, and
@@ -13475,7 +13664,7 @@ bi="$here/../image/flatpak/build-installation.sh"
 fi_="$tmp/flatpak-inst"; mkdir -p "$fi_/bin"
 cat > "$fi_/bin/flatpak" <<'FP'
 #!/bin/sh
-case "$1" in remotes) [ -z "${FAKE_REMOTES:-}" ] || echo "$FAKE_REMOTES" ;; *) exit 3 ;; esac
+case "$1" in remotes) [ -z "${FAKE_REMOTES:-}" ] || echo "$FAKE_REMOTES" ;; remote-add) [ -n "${FAKE_REFS:-}" ] || exit 3 ;; remote-ls) echo "$FAKE_REFS" ;; *) exit 3 ;; esac
 FP
 chmod +x "$fi_/bin/flatpak"
 bi_() { PATH="$fi_/bin:$PATH" bash "$bi" "$@" 2>&1; }
@@ -13619,6 +13808,7 @@ d="$fi_/out$fr"
     && pass "build-installation: delta carries the changed and the new files" || fail "build-installation: delta: exit $rc, $out"
 [ ! -e "$d/repo/keep" ] && [ ! -e "$d/runtime" ] && [ ! -e "$d/repo/config" ] \
     && pass "build-installation: delta leaves out what did not change (the runtime layer stays as it is)" || fail "build-installation: delta copied unchanged paths: $(cd "$d" && find . | head -20)"
+[ -z "$(find "$fi_/out" -newermt @0 -print -quit)" ] && pass "build-installation: every time in the delta is 0 (the same content is the same layer)" || fail "build-installation: the delta has times: $(find "$fi_/out" -newermt @0 | head -3)"
 expect_contains "build-installation: delta counts the changed file, the new file and its two new folders" "$out" "delta: 4 new or changed path(s)"
 rm "$fr/repo/keep"; rm -rf "$fi_/out"
 out="$(bi_ delta "$fr" "$fi_/base.list" "$fi_/out")"; rc=$?
@@ -13627,8 +13817,8 @@ out="$(bi_ delta "$fr" "$fi_/base.list" "$fi_/out")"; rc=$?
 # The final stage copies the two stages' results and runs no flatpak command (bootc's /var stays the image's own).
 cf="$here/../image/Containerfile"
 final="$(sed -n "$(grep -n '^FROM ' "$cf" | tail -1 | cut -d: -f1),\$p" "$cf")"
-grep -q '^COPY --from=flatpak-platform /usr/lib/ruyaos/flatpak/ /usr/lib/ruyaos/flatpak/$' <<<"$final" && grep -q '^COPY --from=first-party /delta/ /$' <<<"$final" \
-    && pass "Containerfile: the final stage copies the runtime layer and the first-party delta" || fail "Containerfile: the final stage does not copy flatpak-platform and first-party"
+grep -q '^COPY --from=flatpak-platform /usr/lib/ruyaos/flatpak/ /usr/lib/ruyaos/flatpak/$' <<<"$final" && grep -q '^COPY --from=flatpak-runtime /runtime-delta/ /$' <<<"$final" && grep -q '^COPY --from=first-party /delta/ /$' <<<"$final" \
+    && pass "Containerfile: the final stage copies the two runtime layers and the first-party delta" || fail "Containerfile: the final stage does not copy flatpak-platform, flatpak-runtime and first-party"
 expect_lacks "Containerfile: the final stage runs no flatpak command" "$(grep -E '(^RUN|&&|;|\|)[[:space:]]*flatpak[[:space:]]' <<<"$final" || true)" "flatpak"
 conf="$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf"
 [ "$(sed -n 's/^Path=//p' "$conf")" = /usr/lib/ruyaos/flatpak ] && grep -q '^\[Installation "ruyaos"\]$' "$conf" \
@@ -13647,11 +13837,17 @@ out="$(FLATPAK_SYSTEM_DIR="$fi_/sys" bi_ sdk "$fi_/pins")"; rc=$?
 rm -rf "$fi_/sys"; mkdir -p "$fi_/sys"
 out="$(FLATPAK_SYSTEM_DIR="$fi_/sys" bi_ sdk "$fi_/pins")"; rc=$?
 [ "$rc" != 0 ] && pass "build-installation: sdk installs (here: the fake flatpak's install fails) when the volume has no SDK" || fail "build-installation: sdk skipped an SDK that is not deployed: $out"
+# Our own runtime (RUY-2549): its stage takes only a repository with that one ref, and the first-party stage needs it installed.
+mkdir -p "$fi_/rt-repo" "$fi_/inst-empty"; : > "$fi_/rt-repo/config"; printf '[Installation "ruyaos"]\nPath=%s\n' "$fi_/inst-empty" > "$fi_/rt.conf"
+out="$(FAKE_REFS="app/org.x.App/x86_64/stable" RUYA_FLATPAK_CONF="$fi_/rt.conf" bi_ runtime "$fi_/pins" "$fi_/rt-repo" "$fi_/base.list" "$fi_/out3" "$fi_/rt.list")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: runtime refuses a repository with another ref" "$out" "holds app/org.x.App/x86_64/stable, not only the runtime org.ruyaos.BasePlatform" || fail "build-installation: runtime took another ref: $out"
+out="$(RUYA_FLATPAK_CONF="$fi_/rt.conf" bi_ install "$fi_/pins" "$fi_/rt-repo" "$fi_/manager-apps" "$fi_/base.list" "$fi_/out2" "$here/../image/security-baseline.json")"; rc=$?
+[ "$rc" != 0 ] && expect_contains "build-installation: install without our runtime below it names the stage" "$out" "org.ruyaos.BasePlatform is not installed (the stage flatpak-runtime)" || fail "build-installation: install without our runtime: exit $rc, $out"
 mkdir -p "$fi_/empty-repo"
 out="$(RUYA_FLATPAK_CONF=/nonexistent bi_ install "$fi_/pins" "$fi_/empty-repo" "$fi_/manager-apps" "$fi_/base.list" "$fi_/out2" "$here/../image/security-baseline.json")"; rc=$?
 [ "$rc" != 0 ] && expect_contains "build-installation: install without output/flatpak-repo names build.sh" "$out" "scripts/build.sh builds output/flatpak-repo before podman build" \
     || fail "build-installation: install with an empty repository: exit $rc, $out"
-fp_stage="$(sed -n '/^FROM flatpak-platform AS first-party$/,/^FROM /p' "$cf")"
+fp_stage="$(sed -n '/^FROM flatpak-runtime AS first-party$/,/^FROM /p' "$cf")"
 grep -Eq '^RUN --mount=type=bind,source=output/flatpak-repo,target=/src/repo \\$' <<<"$fp_stage" && grep -q 'build-installation.sh install /src/flatpak/pins /src/repo ' <<<"$fp_stage" \
     && pass "Containerfile: the stage first-party installs from the bind-mounted output/flatpak-repo" || fail "Containerfile: the stage first-party does not bind-mount output/flatpak-repo at /src/repo"
 bi_file="$here/../image/flatpak/build-installation.sh"
@@ -13780,7 +13976,7 @@ sed "s|^Path=.*|Path=$ii_root|" "$here/../image/rootfs/usr/share/ruyaos/flatpak/
 cp "$here/../image/rootfs/usr/share/ruyaos/platform/manager-apps" "$ii/manager-apps"
 # The reserved refs as the image build writes them for the fake's installation (RUY-1668).
 printf '%s\n' "flathub org.freedesktop.Platform.GL." "name org.fedoraproject.KDE6Platform" "name org.fedoraproject.Platform.GL" "name org.fedoraproject.Platform.GL.default" \
-    "name org.ruyaos.Platform" "name org.ruyaos.RomManager" "prefix org.fedoraproject.Platform.GL." "prefix org.ruyaos.Platform." > "$ii/reserved-refs"
+    "name org.ruyaos.BasePlatform" "name org.ruyaos.Platform" "name org.ruyaos.RomManager" "prefix org.fedoraproject.Platform.GL." "prefix org.ruyaos.Platform." > "$ii/reserved-refs"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$ii/fake.py" <<'PYEOF'
 import json, os, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
@@ -13832,7 +14028,7 @@ if tool == "flatpak":
         if image and "--columns=ref" in args:
             # What `flatpak list --columns=ref` really prints: id/arch/branch, with no app/ or runtime/ prefix (RUY-1667).
             refs = ["org.fedoraproject.KDE6Platform/x86_64/f44", "org.fedoraproject.Platform.GL.default/x86_64/f44",
-                    "org.ruyaos.Platform/x86_64/0", "%s/x86_64/stable" % APP]
+                    "org.ruyaos.BasePlatform/x86_64/f44", "org.ruyaos.Platform/x86_64/0", "%s/x86_64/stable" % APP]
             if "list_missing" in bugs:
                 refs.pop(1)
             if "list_extra" in bugs:
@@ -14238,7 +14434,7 @@ grep -q 'fp_ran_from "\$dir/info" "\$image_app" "\$image_root"' "$here/vm-sessio
 # stale instance folder and a late record or sandbox root
 out="$(imginst)"
 for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_root" "PASS: the installation has no remote" "PASS: its repo/config names no remote" "PASS: it ships no overrides/" \
-    "PASS: it holds exactly the runtime, its GL extension, the Platform extension and the manager apps: org.fedoraproject.KDE6Platform/x86_64/f44 org.fedoraproject.Platform.GL.default/x86_64/f44 org.ruyaos.Platform/x86_64/0 $ii_app/x86_64/stable" \
+    "PASS: it holds exactly the two runtimes, the GL extension, the Platform extension and the manager apps: org.fedoraproject.KDE6Platform/x86_64/f44 org.fedoraproject.Platform.GL.default/x86_64/f44 org.ruyaos.BasePlatform/x86_64/f44 org.ruyaos.Platform/x86_64/0 $ii_app/x86_64/stable" \
     "PASS: $ii_root is system_u:object_r:lib_t:s0" "PASS: $ii_root/app/$ii_app/current is system_u:object_r:lib_t:s0" "PASS: Launch $ii_app: ruya-app-ruya-p1-$ii_app.service" \
     "info: [Instance] app-path=$ii_root/app/$ii_app/x86_64/stable/c0/files" "info: [Instance] extra-args=--device=input;--usb-list=;--usb-list=;" "info: [Instance] original-app-path=(none)" \
     "info: [Instance] instance-id=100000001" "info: [Instance] runtime-path=$ii_root/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c1/files" "info: [Instance] original-runtime-path=(none)" \
@@ -14394,6 +14590,8 @@ grep -q '^image_root="${PLAT_IMAGE_ROOT:-/usr/lib/ruyaos/flatpak}"$' "$here/vm-p
 for ref in runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedoraproject.Platform.GL.default/x86_64/f44; do
     grep -q "^$ref ship " "$here/../image/flatpak/pins" && grep -qF "$ref" "$here/vm-platform-check.sh" && pass "platform imageinst: the ref $ref is one of image/flatpak/pins (ship)" || fail "platform imageinst: $ref is not a shipped pin the script names"
 done
+grep -qx 'runtime=org.ruyaos.BasePlatform/x86_64/f44' "$here/../image/flatpak/runtime/metadata" && grep -qF runtime/org.ruyaos.BasePlatform/x86_64/f44 "$here/vm-platform-check.sh" \
+    && pass "platform imageinst: our runtime's ref is the one image/flatpak/runtime/metadata has" || fail "platform imageinst: our runtime's ref differs from image/flatpak/runtime/metadata"
 grep -q '"org.ruyaos.Platform": {' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" && grep -q '"version": "0"' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" && grep -q '"branch": "stable"' "$here/../apps/rom-manager/org.ruyaos.RomManager.json" \
     && grep -q 'runtime/org.ruyaos.Platform/x86_64/0' "$here/vm-platform-check.sh" && grep -q '^image_branch=stable$' "$here/vm-platform-check.sh" \
     && pass "platform imageinst: the extension's version and the apps' branch are the manifests'" || fail "platform imageinst: the extension ref or the apps' branch differ from the manifests"

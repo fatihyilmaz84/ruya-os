@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The image's own Flatpak installation `ruyaos` (ADR-048 A15.6, ADR-015 A1.2 and A2; RUY-1643): the KDE
-# runtime and its GL extension from Fedora, the org.ruyaos.Platform extension and the first-party apps,
-# built at image build time into the folder that image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf
-# names (Path=), read-only on the console and with no remote. Run by two stages of image/Containerfile
+# runtime and its GL extension from Fedora, our runtime org.ruyaos.BasePlatform (ADR-015 A5, RUY-2549),
+# the org.ruyaos.Platform extension and the first-party apps, built at image build time into the folder that image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf
+# names (Path=), read-only on the console and with no remote. Run by three stages of image/Containerfile
 # and by the pre-stage of scripts/build.sh (scripts/lib-flatpak-repo.sh: flatpak-builder needs bwrap,
 # which cannot start inside `podman build`); the final image only copies the stages' results (it never
 # runs flatpak: that would write /var).
@@ -13,6 +13,9 @@
 #       installs every `ship` ref from Fedora's OCI image by its pinned digest into the ruyaos
 #       installation, deletes every remote, checks the installation (assert) and writes the tree's list
 #       (list) to <list>, the base the first-party stage's delta is measured against.
+#   build-installation.sh runtime <pins> <repo> <list> <out> <new list>      stage flatpak-runtime
+#       installs our runtime from <repo> (the stage base-runtime's, its one ref), checks the installation, writes
+#       the delta since <list> to <out> and the whole tree's list to <new list>, the first-party stage's base.
 #   build-installation.sh sdk <pins>                        build.sh's pre-stage
 #       installs every `build` ref (the SDK) the same way into the system installation
 #       ($FLATPAK_SYSTEM_DIR, default /var/lib/flatpak: there the pre-stage's named volume, never an
@@ -25,7 +28,7 @@
 #       installation from file:// without GPG (the image's signature covers the result), deletes every
 #       remote, writes the reserved refs (below), checks the installation against the pins, <repo>,
 #       <manager-apps> and the reserved refs, then writes the delta to <out>: only what is new or
-#       changed since <list>, so the runtime stays a layer of its own, and the reserved refs to
+#       changed since <list>, so the runtimes stay layers of their own, and the reserved refs to
 #       <out>/usr/share/ruyaos/flatpak/reserved-refs.
 #   build-installation.sh assert <root> <refs> [<manager-apps> [<reserved-refs> <baseline>]]
 #       the checks alone, on any tree (scripts/test-vm-checks.sh runs them on host fixtures): no
@@ -47,13 +50,15 @@
 #   build-installation.sh delta <root> <list> <out>
 #       the tree's list (path, type, mode, owner, link target, SHA-256), and the delta of <root> since
 #       <list> copied to <out><root> with the folders above each entry; a path that <list> has and
-#       <root> lost fails (a layer on top cannot remove a file of the layer below).
+#       <root> lost fails (a layer on top cannot remove a file of the layer below). Every time in the delta is 0,
+#       as ostree has it on the console: the same content is the same layer, which an update does not download again.
 set -euo pipefail
 umask 022
 
 CONF="${RUYA_FLATPAK_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
 INSTALLATION=ruyaos
 EXTENSION=org.ruyaos.Platform
+BASE_RUNTIME=org.ruyaos.BasePlatform
 # Apps of manager-apps whose door is built and which are not in the image yet: the Saves app (RUY-2214).
 NOT_BUILT="org.ruyaos.Saves"
 # Where the console reads the reserved refs (ruya_flatpak::reserved::RESERVED_REFS).
@@ -295,6 +300,7 @@ delta() {
     n="$(grep -c . "$work/changed" || true)"
     mkdir -p "$out$root"
     (cd "$root" && tar --no-recursion --verbatim-files-from -T "$work/entries" -cf -) | tar -C "$out$root" -xpf - --numeric-owner
+    find "$out" -exec touch -h -d @0 {} +
     say "delta: $n new or changed path(s) of $root, $(du -sh "$out" | cut -f1) in $out"
 }
 
@@ -346,12 +352,9 @@ build() {
     rm -rf "$state" "$app"
 }
 
-install_first_party() {
-    local pins="$1" repo="$2" apps="$3" list="$4" out="$5" baseline="$6" root ref refs=()
-    check_pins "$pins"
-    [ -f "$repo/config" ] ||
-        die "$repo: no Flatpak repository (scripts/build.sh builds output/flatpak-repo before podman build; a plain podman build has none)"
-    root="$(installation_root)"
+# repo_refs <repo>: add the local repository as the remote ruyaos-first-party and set `refs` to every ref it holds.
+repo_refs() {
+    local repo="$1"
     # The repository is an archive repo: a file's mode lives in the object's content, never in the
     # object file's own mode. A build that made it on a filesystem without Unix modes (WSL on NTFS:
     # every file rwxrwxrwx) would still hand those modes to the installation's metadata objects, and
@@ -363,19 +366,48 @@ install_first_party() {
     flatpak remote-add --installation="$INSTALLATION" --no-gpg-verify ruyaos-first-party "file://$repo"
     mapfile -t refs < <(flatpak remote-ls --installation="$INSTALLATION" --all --columns=ref ruyaos-first-party | LC_ALL=C sort -u)
     [ "${#refs[@]}" -gt 0 ] || die "$repo holds no ref"
+}
+
+# install_refs <root>: install `refs` from that remote, then delete it.
+install_refs() {
+    say "installing ${refs[*]}"
+    mkdir -p "$work/no-triggers"
+    FLATPAK_TRIGGERSDIR="$work/no-triggers" flatpak install --installation="$INSTALLATION" --noninteractive \
+        --no-related --no-deps ruyaos-first-party "${refs[@]}"
+    drop_remotes
+    clean_tmp "$1"
+}
+
+base_runtime() {
+    local pins="$1" repo="$2" list="$3" out="$4" newlist="$5" root refs=()
+    check_pins "$pins"
+    root="$(installation_root)"
+    repo_refs "$repo"
+    [[ "${#refs[@]}" = 1 && "${refs[0]}" == "runtime/$BASE_RUNTIME/x86_64/"* ]] ||
+        die "$repo: holds ${refs[*]}, not only the runtime $BASE_RUNTIME"
+    install_refs "$root"
+    { pins_of "$pins" ship | cut -d' ' -f1; echo "${refs[0]}"; } > "$work/want"
+    assert_installation "$root" "$work/want"
+    delta "$root" "$list" "$out"
+    list_tree "$root" > "$newlist"
+}
+
+install_first_party() {
+    local pins="$1" repo="$2" apps="$3" list="$4" out="$5" baseline="$6" root ref base refs=()
+    check_pins "$pins"
+    [ -f "$repo/config" ] ||
+        die "$repo: no Flatpak repository (scripts/build.sh builds output/flatpak-repo before podman build; a plain podman build has none)"
+    root="$(installation_root)"
+    base="$(installed_refs "$root" | grep "^runtime/$BASE_RUNTIME/")" || die "$root: $BASE_RUNTIME is not installed (the stage flatpak-runtime)"
+    repo_refs "$repo"
     for ref in "${refs[@]}"; do
         case "$ref" in
             app/*/x86_64/* | "runtime/$EXTENSION/x86_64/"*) ;;
             *) die "$repo: $ref is neither an app nor the $EXTENSION extension (a Locale, Debug or Sources ref the manifests should not make)" ;;
         esac
     done
-    say "installing ${refs[*]}"
-    mkdir -p "$work/no-triggers"
-    FLATPAK_TRIGGERSDIR="$work/no-triggers" flatpak install --installation="$INSTALLATION" --noninteractive \
-        --no-related --no-deps ruyaos-first-party "${refs[@]}"
-    drop_remotes
-    clean_tmp "$root"
-    { pins_of "$pins" ship | cut -d' ' -f1; printf '%s\n' "${refs[@]}"; } > "$work/want"
+    install_refs "$root"
+    { pins_of "$pins" ship | cut -d' ' -f1; printf '%s\n' "$base" "${refs[@]}"; } > "$work/want"
     reserved_lines "$root" "$baseline" > "$work/reserved-refs"
     assert_installation "$root" "$work/want" "$apps" "$work/reserved-refs" "$baseline"
     delta "$root" "$list" "$out"
@@ -385,11 +417,12 @@ install_first_party() {
     say "$RESERVED_REFS: $(grep -c . "$out$RESERVED_REFS") line(s)"
 }
 
-[ "$#" -ge 1 ] || die "usage: build-installation.sh check-pins|platform|sdk|build|install|assert|list|delta ..."
+[ "$#" -ge 1 ] || die "usage: build-installation.sh check-pins|platform|runtime|sdk|build|install|assert|list|delta ..."
 cmd="$1"; shift
 case "$cmd:$#" in
     check-pins:1) check_pins "$1"; say "$1: ok" ;;
     platform:2) platform "$@" ;;
+    runtime:5) base_runtime "$@" ;;
     sdk:1) sdk "$@" ;;
     build:3) build "$@" ;;
     install:6) install_first_party "$@" ;;
