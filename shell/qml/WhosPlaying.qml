@@ -949,7 +949,7 @@ FocusScope {
     GlassPill {
         id: pausedPill
         objectName: "whosPlayingPausedPill"
-        visible: prompt.overGame
+        visible: prompt.overGame && !prompt.tight      // beside a tight column they would lie on each other (04 §5.21)
         x: prompt.marginX
         y: prompt.marginY
         height: 80 * prompt.u
@@ -971,6 +971,33 @@ FocusScope {
         }
     }
 
+    // ---- large text (04 §5.21, RUY-2506) ----
+    // The column of 04 §5 is `fullHeight` high; where that is more than the room, from the top safe edge to the hint band,
+    // the column is the tight one: the title and gaps give way, then the disc, then Not now's own line (it is drawn in the
+    // detail line's place while it has the focus). Sizes in design units.
+    readonly property real room: u > 0 ? (Theme.bandBottom(height, u) - Theme.bandTop(height)) / u : 0
+    function lineBox(size) { return Math.round(size * Theme.lineFactor) }
+    readonly property real fullHeight: Theme.iconM + Theme.spaceM + lineBox(Theme.typeDisplay) + Theme.spaceXxl
+                                       + Theme.cardProfileHeight + 2 * Theme.spaceL
+                                       + (wakeMode ? 0 : Theme.spaceL + Theme.rowHeight)
+    readonly property bool tight: height > 0 && fullHeight > room + 0.5
+    // Under a disc: the name and the Player badge.
+    readonly property real underDisc: Theme.spaceXs + lineBox(Theme.typeBody) + Theme.spaceXxs
+                                      + lineBox(Theme.typeMicro) + Theme.spaceXs
+    readonly property real tightTop: Theme.iconM + Theme.spaceXxs + lineBox(Theme.typeTitle)
+    readonly property real tightDetail: 2 * lineBox(Theme.typeCaption)
+    // What the disc gets while Not now has its own line (never drawn after a sleep).
+    readonly property real ownLineRoom: room - (tightTop + underDisc + 2 * Theme.spaceS + tightDetail
+                                                + (wakeMode ? 0 : Theme.spaceS + Theme.buttonHeight))
+    readonly property bool sharedLine: tight && !wakeMode && ownLineRoom < 120 // token-ok: 04 §5.21, the smallest disc with its own line
+    readonly property real tightGap: sharedLine ? Theme.spaceXs : Theme.spaceS
+    readonly property real disc: {
+        if (!tight)
+            return Theme.avatarSize
+        const free = sharedLine ? room - (tightTop + underDisc + 2 * Theme.spaceXs + Theme.buttonHeight) : ownLineRoom
+        return Math.max(0, Math.min(Theme.avatarSize, Math.floor(free + 0.01)))
+    }
+
     // The pad line: its icon and "<pad> wants to play".
     component PadLine: Row {
         id: line
@@ -978,6 +1005,7 @@ FocusScope {
         property string icon
         property string label
         spacing: Theme.spaceS * u
+        height: Theme.iconM * u
         Icon {
             anchors.verticalCenter: parent.verticalCenter
             u: line.u
@@ -1001,6 +1029,9 @@ FocusScope {
         id: pickStep
         objectName: "whosPlayingPick"
         anchors.centerIn: parent
+        // Tight: centred in the room, not on the screen.
+        anchors.verticalCenterOffset: prompt.tight
+            ? (Theme.bandTop(prompt.height) + Theme.bandBottom(prompt.height, prompt.u) - prompt.height) / 2 : 0
         visible: prompt.step === "pick"
         width: prompt.width
 
@@ -1011,32 +1042,34 @@ FocusScope {
             icon: prompt.padIcon
             label: prompt.padLineText
         }
-        Item { width: 1; height: Theme.spaceM * prompt.u }
+        Item { width: 1; height: (prompt.tight ? Theme.spaceXxs : Theme.spaceM) * prompt.u }
         Text {
             id: pickTitle
             objectName: "whosPlayingTitle"
             anchors.horizontalCenter: parent.horizontalCenter
             text: qsTr("Who's playing?")
             color: Theme.text
-            font.pixelSize: Theme.typeDisplay * prompt.u
-            font.weight: Theme.weightLight
+            font.pixelSize: (prompt.tight ? Theme.typeTitle : Theme.typeDisplay) * prompt.u
+            font.weight: prompt.tight ? Theme.weightDemiBold : Theme.weightLight
+            height: prompt.tight ? prompt.lineBox(Theme.typeTitle) * prompt.u : implicitHeight
+            verticalAlignment: Text.AlignVCenter
         }
-        Item { width: 1; height: Theme.spaceXxl * prompt.u }
+        Item { width: 1; height: (prompt.tight ? prompt.tightGap : Theme.spaceXxl) * prompt.u }
         Item {
             id: cardSlot
             objectName: "whosPlayingCardSlot"
             width: parent.width
-            height: Theme.cardProfileHeight * prompt.u
+            height: (prompt.tight ? prompt.disc + prompt.underDisc : Theme.cardProfileHeight) * prompt.u
 
             ListView {
                 id: cardList
                 objectName: "whosPlayingCards"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(contentWidth, prompt.width * 0.9)
+                width: Math.min(contentWidth, prompt.width - 2 * prompt.marginX)
                 height: parent.height
                 visible: Profiles.available
                 orientation: ListView.Horizontal
-                spacing: Theme.spaceXl * prompt.u
+                spacing: (prompt.tight ? Theme.spaceS : Theme.spaceXl) * prompt.u
                 interactive: false
                 keyNavigationEnabled: true
                 Accessible.role: Accessible.List
@@ -1047,6 +1080,12 @@ FocusScope {
                 delegate: ProfileCard {
                     required property string itemId
                     u: prompt.u
+                    tight: prompt.tight
+                    discSize: prompt.disc
+                    height: cardList.height
+                    // The scroll cue of a row (04 §5.21): a card that is not whole in the list is dimmed.
+                    opacity: prompt.tight && (x < cardList.contentX - 0.5 || x + width > cardList.contentX + cardList.width + 0.5)
+                             ? Theme.peekOpacity : 1
                     person: prompt.entries.find(e => e.id === itemId) ?? ({ name: "", tint: "transparent", picture: "", hasPin: false })
                     playerSlot: {
                         const s = itemId === "" ? undefined : prompt.seatOf(itemId)
@@ -1086,36 +1125,57 @@ FocusScope {
                 font.pixelSize: Theme.typeBody * prompt.u
             }
         }
-        Item { width: 1; height: Theme.spaceL * prompt.u }
-        Text {
-            id: detailLine
-            objectName: "whosPlayingDetail"
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: prompt.width * 0.9               // fixed, so the line keeps its place in the column when empty
-            height: Theme.spaceL * prompt.u        // 36 u, reserved even when empty
-            verticalAlignment: Text.AlignVCenter
-            horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-            text: cardList.activeFocus && Profiles.available ? prompt.detailFor(prompt.entries[cardList.currentIndex]) : ""
-            color: Theme.text
-            font.pixelSize: Theme.typeBody * prompt.u
-        }
-        // Wake mode ends the column at the detail line (no Not now, so it is 120 u shorter and re-centres).
-        Item { width: 1; height: Theme.spaceL * prompt.u; visible: !prompt.wakeMode }
-        SecondaryButton {
-            id: notNowButton
-            objectName: "whosPlayingNotNow"
-            visible: !prompt.wakeMode
-            anchors.horizontalCenter: parent.horizontalCenter
-            u: prompt.u
-            width: Math.max(300 * prompt.u, implicitWidth)
-            text: qsTr("Not now")
-            acceptOnRelease: true                   // the prompt acts on the release (below)
-            Keys.onUpPressed: {
-                if (cardList.visible && cardList.count > 0) {
-                    Sfx.navigate()
-                    cardList.forceActiveFocus()
+        Item { width: 1; height: (prompt.tight ? prompt.tightGap : Theme.spaceL) * prompt.u }
+        // The detail line and Not now under it; on a shared line (04 §5.21) Not now stands in the detail's place and is
+        // drawn only while it has the focus. After a sleep the column ends at the detail (no Not now, re-centred).
+        Item {
+            id: foot
+            width: parent.width
+            readonly property real detailHeight: (!prompt.tight ? Theme.spaceL
+                                                  : prompt.sharedLine ? Theme.buttonHeight : prompt.tightDetail) * prompt.u
+            readonly property real buttonTop: prompt.sharedLine
+                ? 0 : detailHeight + (prompt.tight ? Theme.spaceS : Theme.spaceL) * prompt.u
+            height: prompt.wakeMode ? detailHeight : buttonTop + notNowButton.height
+
+            Text {
+                id: detailLine
+                objectName: "whosPlayingDetail"
+                anchors.horizontalCenter: parent.horizontalCenter
+                // Tight: two lines at most, centred in the line's room; else one line, its room reserved when empty.
+                // (A unit over two line boxes, so that the second is never elided by a rounding.)
+                y: prompt.tight ? -prompt.u / 2 : 0
+                height: foot.detailHeight + (prompt.tight ? prompt.u : 0)
+                width: prompt.width - 2 * prompt.marginX
+                verticalAlignment: Text.AlignVCenter
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: prompt.tight ? Text.Wrap : Text.NoWrap
+                maximumLineCount: prompt.tight ? 2 : 1
+                lineHeight: prompt.tight ? prompt.lineBox(Theme.typeCaption) * prompt.u : 1
+                lineHeightMode: prompt.tight ? Text.FixedHeight : Text.ProportionalHeight
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: cardList.activeFocus && Profiles.available ? prompt.detailFor(prompt.entries[cardList.currentIndex]) : ""
+                color: Theme.text
+                font.pixelSize: (prompt.tight ? Theme.typeCaption : Theme.typeBody) * prompt.u
+            }
+            SecondaryButton {
+                id: notNowButton
+                objectName: "whosPlayingNotNow"
+                visible: !prompt.wakeMode
+                // It can always take the focus; on a shared line it is only not drawn until it has it.
+                opacity: prompt.sharedLine && !activeFocus ? 0 : 1
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: foot.buttonTop
+                height: (prompt.tight ? Theme.buttonHeight : Theme.rowHeight) * prompt.u
+                u: prompt.u
+                width: Math.max(300 * prompt.u, implicitWidth)
+                text: qsTr("Not now")
+                acceptOnRelease: true                   // the prompt acts on the release (below)
+                Keys.onUpPressed: {
+                    if (cardList.visible && cardList.count > 0) {
+                        Sfx.navigate()
+                        cardList.forceActiveFocus()
+                    }
                 }
             }
         }
@@ -1132,49 +1192,80 @@ FocusScope {
         scrimShown: false
         cardShown: prompt.step === "confirm" || prompt.step === "move"
         panel.objectName: "whosPlayingConfirmPanel"
+        fitToScreen: true
+        // The card as built while it fits the room and its width; else compact, the disc beside the title (04 §5.21).
+        // Its height as built, with the longest detail (three lines).
+        readonly property real builtHeight: (2 * Theme.spaceXl + Theme.iconM + 120 + prompt.lineBox(Theme.typeTitle) // token-ok: 04 §5.19, the confirm step's disc
+                                             + 3 * prompt.lineBox(Theme.typeBody) + Theme.buttonHeight + 4 * Theme.spaceL) * u
+        compact: height > 0 && (room < maxWidth * u || builtHeight > bandBottom - bandTop)
 
         PadLine {
+            visible: !confirmCard.compact
             anchors.horizontalCenter: parent.horizontalCenter
             u: prompt.u
             icon: prompt.padIcon
             label: prompt.padLineText
         }
-        PersonDisc {
-            objectName: "whosPlayingConfirmAvatar"
+        // The disc over the title; compact: beside it, as one centred row. A text's room is what it may use and what is
+        // around it follows its `contentWidth` (never its implicitWidth: cut with Fedora's Qt).
+        Item {
+            id: confirmHead
+            readonly property real discSize: confirmCard.compact ? Theme.statusAvatarSize * prompt.u
+                                                                 : 120 * prompt.u // token-ok: 04 §5.19, the confirm step
+            readonly property real gap: (confirmCard.compact ? Theme.spaceS : Theme.spaceL) * prompt.u
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 120 * prompt.u // token-ok: 04 §5.19, the confirm step
-            name: prompt.chosenNow?.name ?? ""
-            fill: prompt.chosenNow?.tint ?? "transparent"
-            picture: prompt.chosenNow?.picture ?? ""
+            width: confirmCard.compact ? discSize + gap + confirmTitle.contentWidth : Math.max(discSize, confirmTitle.contentWidth)
+            height: confirmCard.compact ? Math.max(discSize, confirmTitle.height) : discSize + gap + confirmTitle.height
+
+            PersonDisc {
+                objectName: "whosPlayingConfirmAvatar"
+                x: confirmCard.compact ? 0 : (parent.width - width) / 2
+                y: confirmCard.compact ? (parent.height - height) / 2 : 0
+                width: confirmHead.discSize
+                name: prompt.chosenNow?.name ?? ""
+                fill: prompt.chosenNow?.tint ?? "transparent"
+                picture: prompt.chosenNow?.picture ?? ""
+            }
+            Text {
+                id: confirmTitle
+                objectName: "whosPlayingConfirmTitle"
+                x: confirmCard.compact ? confirmHead.discSize + confirmHead.gap : (parent.width - contentWidth) / 2
+                y: confirmCard.compact ? (parent.height - height) / 2 : confirmHead.discSize + confirmHead.gap
+                width: confirmCard.contentMax - (confirmCard.compact ? confirmHead.discSize + confirmHead.gap : 0)
+                wrapMode: confirmCard.compact ? Text.Wrap : Text.NoWrap
+                maximumLineCount: confirmCard.compact ? 2 : 1
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: (prompt.step === "move" ? qsTr("Move %1 to this controller?") : qsTr("Join in or switch to %1?"))
+                    .arg(prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "")
+                color: Theme.text
+                font.pixelSize: (confirmCard.compact ? confirmCard.compactTitle : Theme.typeTitle) * prompt.u
+                font.weight: Theme.weightDemiBold
+            }
         }
-        Text {
-            objectName: "whosPlayingConfirmTitle"
+        Item {
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(implicitWidth, confirmCard.contentMax)
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
-            text: (prompt.step === "move" ? qsTr("Move %1 to this controller?") : qsTr("Join in or switch to %1?"))
-                .arg(prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "")
-            color: Theme.text
-            font.pixelSize: Theme.typeTitle * prompt.u
-            font.weight: Theme.weightDemiBold
-        }
-        Text {
-            objectName: "whosPlayingConfirmDetail"
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(implicitWidth, confirmCard.textMax)
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignHCenter
-            textFormat: Text.PlainText
-            text: prompt.step === "move"
-                  ? TextTemplate.fill(qsTr("%2 stops playing as %1."),
-                                prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "",
-                                prompt.chosen ? prompt.seatPadName(prompt.chosen.id) : "")
-                  : TextTemplate.fill(qsTr("Join: %1 plays alongside %2. Switch: %1 becomes player 1, and %2's games are paused and kept."),
-                                prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "",
-                                Notifications.named(prompt.player1Name))
-            color: Theme.textDim
-            font.pixelSize: Theme.typeBody * prompt.u
+            width: confirmCard.compact ? confirmCard.textMax : confirmDetail.contentWidth
+            height: confirmDetail.height
+
+            Text {
+                id: confirmDetail
+                objectName: "whosPlayingConfirmDetail"
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: confirmCard.textMax
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                textFormat: Text.PlainText
+                text: prompt.step === "move"
+                      ? TextTemplate.fill(qsTr("%2 stops playing as %1."),
+                                    prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "",
+                                    prompt.chosen ? prompt.seatPadName(prompt.chosen.id) : "")
+                      : TextTemplate.fill(qsTr("Join: %1 plays alongside %2. Switch: %1 becomes player 1, and %2's games are paused and kept."),
+                                    prompt.chosenNow ? Notifications.named(prompt.chosenNow.name) : "",
+                                    Notifications.named(prompt.player1Name))
+                color: Theme.textDim
+                font.pixelSize: Theme.typeBody * prompt.u
+            }
         }
         Row {
             anchors.horizontalCenter: parent.horizontalCenter

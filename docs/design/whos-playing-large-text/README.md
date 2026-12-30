@@ -1,6 +1,6 @@
 # Who's playing? at large text
 
-Boards for RUY-2506 (2026-12-30): the question a new controller asks, and its confirm step, when the text is large. **Drawn, not built.** The
+Boards for RUY-2506 (2026-12-30): the question a new controller asks, and its confirm step, when the text is large. The
 numbers are in `04-design-system.md` 5.21. This folder is **repo only**; the people are invented and are letters on a colour.
 
 `Main.dc.html` draws every state (props `state`, `lang`, `size`, `edge` 5 or 10). Board names: `-tr` Turkish, `-125`, `-150`, `-200` the UI

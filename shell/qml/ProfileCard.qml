@@ -8,6 +8,10 @@ Item {
     required property var person   // {kind?, name, tint, picture, hasPin}
     property real u: 1
     property int playerSlot: 0
+    // The tight card of "Who's playing?" at large text (04 §5.21, RUY-2506): a smaller disc, the name smaller under it,
+    // the owner giving the height. `discSize` is in design units.
+    property bool tight: false
+    property real discSize: Theme.avatarSize
 
     // The Guest card of "Who's playing?" (RUY-631): `person.kind === "guest"`, the grey person (04 §5.19).
     readonly property bool isGuest: (person.kind ?? "") === "guest"
@@ -20,7 +24,7 @@ Item {
     Accessible.name: person.hasPin ? qsTr("%1, PIN protected").arg(shownName) : shownName
     Accessible.selected: focused
 
-    width: Theme.cardProfileWidth * u
+    width: (tight ? Math.max(Theme.avatarSize, discSize + Theme.spaceS + Theme.spaceXxs) : Theme.cardProfileWidth) * u
     height: Theme.cardProfileHeight * u
     scale: focused ? Theme.focusScale : 1.0
     Behavior on scale { NumberAnimation { duration: Theme.focusMs; easing.type: Easing.Bezier; easing.bezierCurve: Theme.easeGlide } }
@@ -29,7 +33,7 @@ Item {
         id: avatar
         objectName: "profileCardDisc"
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Theme.avatarSize * card.u
+        width: card.discSize * card.u
         name: card.shownName
         fill: card.isGuest ? "transparent" : card.person.tint
         picture: card.person.picture ?? ""
@@ -52,14 +56,16 @@ Item {
     Text {
         id: cardName
         objectName: "profileCardName"
-        anchors { horizontalCenter: parent.horizontalCenter; top: avatar.bottom; topMargin: Theme.spaceM * card.u }
-        width: card.width
+        anchors { horizontalCenter: parent.horizontalCenter; top: avatar.bottom; topMargin: (card.tight ? Theme.spaceXs : Theme.spaceM) * card.u }
+        // Tight: a line box of its own, and 16 u narrower than the card, so the focus scale stays in the safe area.
+        width: card.width - (card.tight ? Theme.spaceS * card.u : 0)
+        height: card.tight ? Math.round(Theme.typeBody * Theme.lineFactor) * card.u : implicitHeight
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
         textFormat: Text.PlainText
         text: card.shownName
         color: Theme.text
-        font.pixelSize: Theme.typeHeadline * card.u
+        font.pixelSize: (card.tight ? Theme.typeBody : Theme.typeHeadline) * card.u
         font.weight: card.focused ? Theme.weightDemiBold : Theme.weightRegular   // de-emphasis by weight, not by a dimmer colour
     }
 
@@ -68,14 +74,14 @@ Item {
     Badge {
         objectName: "profileCardPlayer"
         visible: card.playerSlot > 0
-        anchors { horizontalCenter: parent.horizontalCenter; top: cardName.bottom; topMargin: Theme.spaceXs * card.u }
+        anchors { horizontalCenter: parent.horizontalCenter; top: cardName.bottom; topMargin: (card.tight ? Theme.spaceXxs : Theme.spaceXs) * card.u }
         u: card.u
         text: qsTr("Player %1").arg(card.playerSlot)
     }
 
     Badge {
         visible: card.person.hasPin
-        anchors { right: avatar.right; bottom: avatar.bottom }
+        anchors { right: avatar.right; rightMargin: card.tight ? -Theme.spaceM * card.u : 0; bottom: avatar.bottom }
         u: card.u
         text: qsTr("PIN")
     }

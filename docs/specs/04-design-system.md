@@ -1537,7 +1537,7 @@ Sizes in `u`. No new token and no new component. At 100 % nothing changes but th
 
 **Focus and Back:** as today. The order is the order of the rows; Left and Back leave the page, but Left on a choice or a slider changes it.
 
-### 5.21 "Who's playing?" at large text (*drawn, **not built***; RUY-2506; boards in `docs/design/whos-playing-large-text/`, repo only, with the reasons in its README)
+### 5.21 "Who's playing?" at large text (*built*; RUY-2506; boards in `docs/design/whos-playing-large-text/`, repo only, with the reasons in its README)
 
 Sizes in `u`. No new token, component or string. **Room** = from the top safe edge to the hint band (`Theme.bandTop` to `bandBottom`): 908 at 100 %, 714 at 125 %, 584 at 150 %, 422 at 200 %; with a 10 % screen edge 512 at 150 % and 368 at 200 %. A 720p and a 1080p screen have the same.
 
