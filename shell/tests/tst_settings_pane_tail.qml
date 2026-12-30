@@ -191,6 +191,7 @@ Item {
         function test_every_note_under_a_row_is_seen_whole(data) {
             third.visible = data.notes === 3
             headingB.visible = data.heading
+            notesPane.grouped = data.heading
             notesPane.height = data.h
             notesPane.forceActiveFocus()
             tryVerify(() => note(1).height > 0 && findChild(notesPane, "rowD").y > note(data.notes).y)
@@ -208,6 +209,7 @@ Item {
         function test_a_note_that_is_no_stop_any_more_leaves_the_focus_on_its_row() {
             third.visible = false
             headingB.visible = false
+            notesPane.grouped = false
             notesPane.height = 130
             notesPane.forceActiveFocus()
             findChild(notesPane, "rowB").forceActiveFocus()
