@@ -663,6 +663,9 @@ Item {
             compare(findChild(find("setupLookRow"), "lookRowDisc").visible, bare)
             if (!bare)
                 fuzzyCompare(find("setupDisc").width, (design < 900 ? 96 : 160) * tc.shell.u, 0.5)
+            const shade = find("hintShade")
+            tryVerify(() => shade.mapToItem(tc.shell, 0, 0).y >= Theme.bandBottom(tc.shell.height, tc.shell.u) - 1, 2000,
+                      "the hint shade ends on the band: " + shade.mapToItem(tc.shell, 0, 0).y)
             assertWhole("setupNameRow")
             assertWhole("setupCreateRow")
             keyClick(Qt.Key_Down)

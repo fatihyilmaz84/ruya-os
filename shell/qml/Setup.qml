@@ -25,6 +25,8 @@ FocusScope {
     id: setup
 
     property real u: 1
+    // The admin step's button reaches the hint band (04 §2 "Hint shade").
+    readonly property bool shadeOnBand: step === stepAdmin
 
     readonly property int stepCount: 6
     // The steps, by number.
