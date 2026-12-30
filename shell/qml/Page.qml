@@ -63,6 +63,19 @@ FocusScope {
 
     default property alias content: contentArea.data
 
+    // A page with a fixed column at the left of its pane (04 §5.20): the column, `columnWidth` u wide, is kept while
+    // the pane beside it gets `pane.minWidth`; else it is not drawn and the pane has the whole content width.
+    function besideColumn(columnWidth) {
+        return (columnWidth + Theme.spaceXxl) * u
+    }
+    function keepsColumn(columnWidth, pane) {
+        return width - 2 * marginX - besideColumn(columnWidth) >= pane.minWidth - 0.5
+    }
+    // The height between the title and the hint bar.
+    readonly property real contentHeight: contentArea.height
+    // The title is wider than the page and ends in an ellipsis.
+    readonly property bool titleCut: titleFit.elidedText !== title
+
     // The Options menu (02 §1.7). A page with items that have one asks the Shell to open it:
     // optionsRequested(surface, itemId, anchor, kind) with kind "card" | "pill" | "row" | "listRow". The Shell hands
     // the page the function that lists an item's rows (to know whether to offer the Options hint) and,

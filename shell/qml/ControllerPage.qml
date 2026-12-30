@@ -117,18 +117,32 @@ Page {
     property bool forgotOnPurpose: false
     PadGone { page: page; padId: page.padId; silent: page.forgotOnPurpose }
 
+    // What the column says of the pad in words, in its order.
+    readonly property var facts: [
+        DeviceIcons.kindText("controller", pad.family, pad.model ?? ""),
+        ControllerPads.connectionText(pad.connection),
+        ControllerPads.batteryText(pad.percent, pad.state),
+        ControllerPads.playerText(pad.slot)
+    ].filter(t => t !== "")
+    readonly property bool columnShown: keepsColumn(470, body)
+
     Column {
+        id: factsColumn
         objectName: "controllerFacts"
+        visible: page.columnShown
         width: 470 * page.u
         spacing: Theme.spaceS * page.u
 
         Icon {
             objectName: "controllerGlyph"
+            // Not where the column would be taller than the pane (04 §5.20).
+            visible: height + factsColumn.spacing + padName.height + factsColumn.spacing + factLines.height <= page.contentHeight + 0.5
             u: page.u
             size: Theme.cardIconSize      // the page's literal size for the family glyph (04 §5)
             name: DeviceIcons.iconFor("controller", page.pad.family, page.pad.model)
         }
         Text {
+            id: padName
             objectName: "controllerName"
             width: parent.width
             textFormat: Text.PlainText
@@ -141,15 +155,11 @@ Page {
             elide: Text.ElideRight
         }
         Column {
+            id: factLines
             width: parent.width
             spacing: Theme.spaceXs * page.u
             Repeater {
-                model: [
-                    DeviceIcons.kindText("controller", page.pad.family, page.pad.model ?? ""),
-                    ControllerPads.connectionText(page.pad.connection),
-                    ControllerPads.batteryText(page.pad.percent, page.pad.state),
-                    ControllerPads.playerText(page.pad.slot)
-                ].filter(t => t !== "")
+                model: page.facts
                 Text {
                     required property string modelData
                     width: 470 * page.u
@@ -180,11 +190,19 @@ Page {
     SettingsPane {
         id: body
         objectName: "controllerBody"
-        anchors { left: parent.left; leftMargin: (470 + Theme.spaceXxl) * page.u; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom }
         u: page.u
         focus: true
+        twoLineRows: true
         onExitRequested: page.backRequested()
 
+        // What the column said, where it is not drawn; with the pad's name when the title cuts it.
+        SettingNote {
+            objectName: "columnNote"
+            u: page.u
+            visible: !page.columnShown
+            text: (page.titleCut ? [page.pad.name] : []).concat(page.facts).join(" · ")
+        }
         SettingRow {
             id: testRow
             objectName: "rowButtonTest"
@@ -260,6 +278,7 @@ Page {
         ChoiceRow {
             id: gamesLayoutRow
             objectName: "rowGamesLayout"
+            held: !GameControls.ready
             visible: page.layoutAvailable
             u: page.u
             label: qsTr("Button layout in games")

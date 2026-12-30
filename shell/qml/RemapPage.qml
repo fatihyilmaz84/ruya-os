@@ -57,6 +57,8 @@ PadControlsPage {
         }
     }
 
+    readonly property var sourceNames: GameControls.sources.map(source => GameControls.buttonName(source, page.family))
+
     // A row of the list: the source's glyph and name, then what it acts as.
     component RemapRow: SettingControl {
         id: row
@@ -65,16 +67,26 @@ PadControlsPage {
         property bool changed: false
         signal activated()
 
+        // Every name a button could act as, so that a capture never changes the row's form.
+        property var targetNames: []
         accessibleValue: targetName
+        tailWanted: targetGlyph.width + Theme.spaceS * u + Theme.spaceL * u
+                    + targetNames.reduce((widest, name) => Math.max(widest, targetFont.height > 0 ? targetFont.advanceWidth(name) : 0), 0)
+        FontMetrics {
+            id: targetFont
+            font.pixelSize: Theme.typeBody * row.u
+            font.weight: Theme.weightDemiBold
+        }
         // Back only while the pad is gone (the row is dimmed, ControlState.resolveHints).
         hints: [{ action: "accept", text: qsTr("Change") }, { action: "back", text: qsTr("Back") }]
-        trailingWidth: valueRow.width + Theme.spaceS * u
+        trailingWidth: wraps ? 0 : valueRow.width + Theme.spaceS * u
 
         Row {
             id: valueRow
-            anchors { right: parent.right; rightMargin: Theme.spaceL * row.u; verticalCenter: parent.verticalCenter }
+            anchors { right: parent.right; rightMargin: Theme.spaceL * row.u; verticalCenter: parent.top; verticalCenterOffset: row.trailingCenter }
             spacing: Theme.spaceS * row.u
             ButtonGlyph {
+                id: targetGlyph
                 objectName: "targetGlyph"
                 anchors.verticalCenter: parent.verticalCenter
                 u: row.u
@@ -100,8 +112,13 @@ PadControlsPage {
         Keys.onEnterPressed: event => ControlState.once(event, () => accept())
     }
 
+    readonly property bool columnShown: keepsColumn(470, body)
+
     ControlsIntro {
+        id: intro
         objectName: "remapIntro"
+        visible: page.columnShown
+        room: page.contentHeight
         u: page.u
         family: page.family
         model: page.pad ? page.pad.model : ""
@@ -112,11 +129,18 @@ PadControlsPage {
     SettingsPane {
         id: body
         objectName: "remapBody"
-        anchors { left: parent.left; leftMargin: (470 + Theme.spaceXxl) * page.u; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom }
         u: page.u
         focus: true
+        twoLineRows: true
         onExitRequested: page.backRequested()
 
+        SettingNote {
+            objectName: "columnNote"
+            u: page.u
+            visible: !page.columnShown
+            text: intro.note
+        }
         Repeater {
             model: GameControls.sources
             RemapRow {
@@ -129,6 +153,7 @@ PadControlsPage {
                 targetPosition: GameControls.targetOf(modelData)
                 targetName: GameControls.buttonName(GameControls.targetOf(modelData), page.family)
                 changed: GameControls.isChanged(modelData)
+                targetNames: page.sourceNames
                 dimmed: page.pad === null
                 onActivated: page.startCapture(modelData)
             }

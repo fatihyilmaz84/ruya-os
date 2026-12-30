@@ -25,7 +25,19 @@ SettingControl {
     Accessible.role: Accessible.Slider
     hintKind: "slider"
 
+    // The longer of its name and detail; the pane takes the longest of all its sliders, and they change their form
+    // together (04 §5.20): the number beside the name, the track, as long as there is room for, beside the detail.
+    readonly property real textWanted: Math.max(labelWanted, detailWanted)
+    readonly property real sharedText: paneColumn?.sliderText ?? 0
+    readonly property real trackFull: 320 * u           // token-ok: slider track
+    readonly property real numberWidth: 90 * u
+    readonly property bool tight: mayStack && hasDetail
+                                  && labelLeft + sharedText + Theme.spaceS * u + trackFull + Theme.spaceM * u + numberWidth + Theme.spaceL * u > width
+    trailingWidth: tight ? numberWidth + Theme.spaceS * u : 0
+
     function step(delta) {
+        if (held)
+            return
         const next = Math.min(to, Math.max(from, value + delta * stepSize))
         if (next === value)
             return
@@ -37,8 +49,11 @@ SettingControl {
     Text {
         id: valueText
         objectName: "value"
-        anchors { right: parent.right; rightMargin: Theme.spaceL * row.u; verticalCenter: parent.verticalCenter }
-        width: 90 * row.u
+        anchors {
+            right: parent.right; rightMargin: Theme.spaceL * row.u
+            verticalCenter: parent.top; verticalCenterOffset: row.tight ? row.labelCenter : row.height / 2
+        }
+        width: row.numberWidth
         horizontalAlignment: Text.AlignRight
         text: Math.round(row.shownValue) + row.unit
         color: Theme.text
@@ -66,8 +81,12 @@ SettingControl {
     Rectangle {
         id: track
         objectName: "sliderTrack"
-        anchors { right: valueText.left; rightMargin: Theme.spaceM * row.u; verticalCenter: parent.verticalCenter }
-        width: 320 * row.u          // token-ok: slider track
+        anchors {
+            right: row.tight ? parent.right : valueText.left; rightMargin: (row.tight ? Theme.spaceL : Theme.spaceM) * row.u
+            verticalCenter: parent.top; verticalCenterOffset: row.tight ? row.detailCenter : row.height / 2
+        }
+        width: row.tight ? Math.min(row.trackFull, row.width - 2 * Theme.spaceL * row.u - row.sharedText - Theme.spaceM * row.u)
+                         : row.trackFull
         height: Theme.spaceS * row.u
         radius: height / 2
         color: Qt.alpha(Theme.text, 0)

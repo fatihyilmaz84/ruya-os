@@ -454,22 +454,16 @@
     </message>
     <message>
         <location line="+29"/>
-        <location line="+1"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="-1"/>
+        <location line="+0"/>
         <source>Browse</source>
         <translation>Browse</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Select</source>
-        <translation>Select</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Loading…</source>
         <translation>Loading…</translation>
     </message>
@@ -727,7 +721,7 @@ This can&apos;t be undone.</translation>
         <translation>Your games (ROM Manager)</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+44"/>
         <source>Guests can&apos;t change these choices.</source>
         <translation>Guests can&apos;t change these choices.</translation>
     </message>
@@ -2174,7 +2168,7 @@ This can&apos;t be undone.</translation>
         <translation>Try again.</translation>
     </message>
     <message>
-        <location line="+82"/>
+        <location line="+100"/>
         <source>Button test</source>
         <translation>Button test</translation>
     </message>
@@ -2216,23 +2210,23 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+17"/>
-        <location line="+45"/>
+        <location line="+46"/>
         <source>Not available</source>
         <translation>Not available</translation>
     </message>
     <message>
-        <location line="-44"/>
-        <location line="+45"/>
+        <location line="-45"/>
+        <location line="+46"/>
         <source>%1: %2</source>
         <translation>%1: %2</translation>
     </message>
     <message>
-        <location line="-34"/>
+        <location line="-35"/>
         <source>On this controller: %1 confirms, %2 goes back.</source>
         <translation>On this controller: %1 confirms, %2 goes back.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+18"/>
         <location line="+15"/>
         <source>Button layout in games</source>
         <translation>Button layout in games</translation>
@@ -2453,7 +2447,22 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ControlsIntro</name>
     <message>
-        <location filename="../qml/ControlsIntro.qml" line="+30"/>
+        <location filename="../qml/ControlsIntro.qml" line="+21"/>
+        <source>Changes here reach games only · Profile: %1</source>
+        <translation>Changes here reach games only · Profile: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Changes here count for %1 and the games it runs · Profile: %2</source>
+        <translation>Changes here count for %1 and the games it runs · Profile: %2</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Changes here count for %1 only · Profile: %2</source>
+        <translation>Changes here count for %1 only · Profile: %2</translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <source>Changes here reach games only. Menus keep their buttons.</source>
         <translation>Changes here reach games only. Menus keep their buttons.</translation>
     </message>
@@ -2468,7 +2477,7 @@ This can&apos;t be undone.</translation>
         <translation>Changes here count for %1 only. Menus keep their buttons.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <source>Profile: %1</source>
         <translation>Profile: %1</translation>
     </message>
@@ -2516,7 +2525,7 @@ This can&apos;t be undone.</translation>
         <translation>Changed</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+56"/>
         <source>Applies to</source>
         <translation>Applies to</translation>
     </message>
@@ -2584,7 +2593,7 @@ This can&apos;t be undone.</translation>
         <translation>Reset these controls</translation>
     </message>
     <message>
-        <location line="-136"/>
+        <location line="-149"/>
         <source>Reset controls in games?</source>
         <translation>Reset controls in games?</translation>
     </message>
@@ -7749,7 +7758,7 @@ This can&apos;t be undone.</translation>
         <translation>Repeat the PIN</translation>
     </message>
     <message>
-        <location line="+129"/>
+        <location line="+132"/>
         <source>Enter an admin&apos;s PIN</source>
         <translation>Enter an admin&apos;s PIN</translation>
     </message>
@@ -7759,8 +7768,8 @@ This can&apos;t be undone.</translation>
         <translation>Enter %1&apos;s PIN</translation>
     </message>
     <message>
-        <location line="-152"/>
-        <location line="+265"/>
+        <location line="-156"/>
+        <location line="+269"/>
         <source>PINs don&apos;t match</source>
         <translation>PINs don&apos;t match</translation>
     </message>
@@ -7773,23 +7782,23 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="-295"/>
-        <location line="+299"/>
+        <location line="-299"/>
+        <location line="+303"/>
         <source>Could not sign in (%1).</source>
         <translation>Could not sign in (%1).</translation>
     </message>
     <message>
-        <location line="-320"/>
+        <location line="-323"/>
         <source>Enter PIN for %1</source>
         <translation>Enter PIN for %1</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+30"/>
         <source>Too many attempts. Try again in %1 s.</source>
         <translation>Too many attempts. Try again in %1 s.</translation>
     </message>
     <message>
-        <location line="+585"/>
+        <location line="+590"/>
         <source>Keypad</source>
         <translation>Keypad</translation>
     </message>
@@ -8845,7 +8854,7 @@ This can&apos;t be undone.</translation>
         <translation>%1, PIN protected</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+53"/>
         <source>Player %1</source>
         <translation>Player %1</translation>
     </message>
@@ -8904,7 +8913,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ProfilePicker</name>
     <message>
-        <location filename="../qml/ProfilePicker.qml" line="+55"/>
+        <location filename="../qml/ProfilePicker.qml" line="+58"/>
         <source>Who&apos;s playing?</source>
         <translation>Who&apos;s playing?</translation>
     </message>
@@ -9052,7 +9061,7 @@ This can&apos;t be undone.</translation>
         <translation>Remap buttons</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+65"/>
         <source>Change</source>
         <translation>Change</translation>
     </message>
@@ -9062,7 +9071,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="-43"/>
+        <location line="-54"/>
         <source>Connect a controller first</source>
         <translation>Connect a controller first</translation>
     </message>
@@ -10210,7 +10219,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>StickPage</name>
     <message>
-        <location filename="../qml/StickPage.qml" line="+23"/>
+        <location filename="../qml/StickPage.qml" line="+26"/>
         <source>Right stick</source>
         <translation>Right stick</translation>
     </message>
@@ -10230,17 +10239,19 @@ This can&apos;t be undone.</translation>
         <translation>Left stick reset</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+48"/>
+        <location line="+131"/>
         <source>Position</source>
         <translation>Position</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="-114"/>
+        <location line="+114"/>
         <source>Response</source>
         <translation>Response</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="-93"/>
         <source>Stick →</source>
         <translation>Stick →</translation>
     </message>
@@ -10251,11 +10262,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+10"/>
+        <location line="+116"/>
         <source>In %1 · Out %2</source>
         <translation>In %1 · Out %2</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="-106"/>
         <source>Stick</source>
         <translation>Stick</translation>
     </message>
@@ -10271,11 +10283,22 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+44"/>
+        <location line="+94"/>
         <source>Connect a controller to see the stick move.</source>
         <translation>Connect a controller to see the stick move.</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="-53"/>
+        <source>In</source>
+        <translation>In</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Out</source>
+        <translation>Out</translation>
+    </message>
+    <message>
+        <location line="+56"/>
         <source>Inner dead zone</source>
         <translation>Inner dead zone</translation>
     </message>
@@ -10315,17 +10338,17 @@ This can&apos;t be undone.</translation>
         <translation>Slow near the centre</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>Quick near the centre</source>
         <translation>Quick near the centre</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="+1"/>
         <source>Same all the way</source>
         <translation>Same all the way</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>Linear</source>
         <translation>Linear</translation>
     </message>
@@ -11780,7 +11803,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>WhosPlaying</name>
     <message>
-        <location filename="../qml/WhosPlaying.qml" line="+173"/>
+        <location filename="../qml/WhosPlaying.qml" line="+175"/>
         <location line="+349"/>
         <source>Guest</source>
         <translation>Guest</translation>
@@ -11893,7 +11916,7 @@ This can&apos;t be undone.</translation>
         <translation>Turn on a controller to play</translation>
     </message>
     <message>
-        <location line="+162"/>
+        <location line="+160"/>
         <source>Join in or switch to %1?</source>
         <translation>Join in or switch to %1?</translation>
     </message>

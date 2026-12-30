@@ -108,10 +108,29 @@ FocusScope {
     readonly property bool ringed: activeFocus && !partFocused
     // It is picked up to be moved (04 §5.7): opaque under its ring. The owner raises it.
     property bool lifted: false
+    // What the pane's column says to its rows (RowColumn): see SettingsPane.twoLineRows and rowsHeld.
+    readonly property RowColumn paneColumn: parent as RowColumn
+    // A step or a toggle does nothing and is not shown: the setting is still being read.
+    property bool held: paneColumn?.held ?? false
+    // The row may change its form when its name does not fit (04 §5.20).
+    readonly property bool mayStack: paneColumn?.twoLine ?? false
+    // What a kind draws at its right, whole and with the widest of its values, and its gap to the edge: 0 for a kind
+    // that does not take two lines. The details its second line may show, when they change with the value.
+    property real tailWanted: 0
+    property var otherDetails: []
+    readonly property real detailWanted: otherDetails.reduce((widest, text) => Math.max(widest, detailFont.advanceWidth(text)),
+                                                            detailFont.height > 0 ? detailFont.advanceWidth(detailShown) : 0)
+    // It took the two lines by itself: the label over the whole width, what stands at the right under it.
+    readonly property bool wraps: mayStack && tailWanted > 0
+                                  && labelLeft + Math.max(labelWanted, detailWanted) + Theme.spaceS * u + tailWanted > width
+    // Where the label's and the detail's lines are, for what a kind lays beside them.
+    readonly property real labelCenter: labelText.y + labelText.height / 2
+    readonly property real detailCenter: detailText.y + detailText.height / 2
+
     // A row with two lines (HomePane at a large UI size): what the subtype draws at the right stands in the bottom
     // `trailingLine` px, and the label, with its detail, has the rest over the whole width. 0: one line. Internal (RUY-2077):
     // the `height` is for both, and only a ToggleRow and a ChoiceRow know how.
-    property real trailingLine: 0
+    property real trailingLine: wraps ? nameLine : 0
     readonly property real nameLine: 56 * u         // token-ok: the label's line above it, component-local, 04 §5.7
     readonly property real trailingCenter: trailingLine > 0 ? height - trailingLine / 2 : height / 2
     // The label's colour (onPrimary on a primary action).
@@ -292,6 +311,11 @@ FocusScope {
         text: control.labelTail
     }
 
+    FontMetrics {
+        id: detailFont
+        font: detailText.font
+    }
+
     Text {
         id: labelText
         objectName: "label"
@@ -303,7 +327,7 @@ FocusScope {
             verticalCenter: parent.verticalCenter
             // With a detail the pair is centred: the label moves up by half the detail and its gap.
             verticalCenterOffset: -control.trailingLine / 2
-                                  - (control.hasDetail ? (detailText.height + Theme.spaceXxs * control.u) / 2 : 0)
+                                  - (control.hasDetail && !control.wraps ? (detailText.height + Theme.spaceXxs * control.u) / 2 : 0)
         }
         // A label that is wider than the row leaves elides (RUY-609); otherwise it stays whole.
         width: Math.min(implicitWidth, control.textWidth)
@@ -321,14 +345,16 @@ FocusScope {
     Text {
         id: detailText
         objectName: "detail"
-        visible: control.hasDetail && control.labelVisible
+        // In a row that took two lines by itself it stands under the label, left of what is at the right, when it is
+        // whole there (the accessible name keeps it).
+        readonly property real room: control.width - control.labelLeft - control.tailWanted - Theme.spaceS * control.u
+        visible: control.hasDetail && control.labelVisible && (!control.wraps || control.detailWanted <= room)
         anchors {
             left: control.centered ? undefined : labelText.left
             horizontalCenter: control.centered ? parent.horizontalCenter : undefined
-            top: labelText.bottom
-            topMargin: Theme.spaceXxs * control.u
         }
-        width: Math.min(implicitWidth, control.textWidth)
+        y: control.wraps ? control.trailingCenter - height / 2 : labelText.y + labelText.height + Theme.spaceXxs * control.u
+        width: control.wraps ? Math.max(0, room) : Math.min(implicitWidth, control.textWidth)
         elide: Text.ElideRight
         textFormat: Text.PlainText      // a device's battery and connection: plain words
         wrapMode: control.detailWraps ? Text.Wrap : Text.NoWrap

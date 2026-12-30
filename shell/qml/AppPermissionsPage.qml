@@ -335,7 +335,6 @@ Page {
                         required property string key
                         objectName: "romCaption_" + key
                         u: page.u
-                        leftPadding: Theme.spaceL * page.u
                         text: roms.captionOf(key)
                         visible: text !== ""
                         color: Theme.errorText

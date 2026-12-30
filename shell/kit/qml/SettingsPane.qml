@@ -14,23 +14,72 @@ FocusScope {
 
     // No room for a long name beside what a row draws at its right (a pane at a UI size of 200 %): such a row gives the name a
     // line of its own (`SettingControl.trailingLine`). Internal (RUY-2318).
-    readonly property bool narrow: width < 480 * u      // token-ok: component-local, 04 §5.7
+    readonly property bool narrow: width < minWidth
+    // The least a pane beside a fixed column gets (04 §5.20); under it a row is `narrow`.
+    readonly property real minWidth: 480 * u            // token-ok: component-local, 04 §5.7, §5.20
+
+    // Rows whose name does not fit beside what they draw at their right change their form (04 §5.20).
+    property bool twoLineRows: false
+    // Steps and toggles do nothing while the setting behind the rows is still being read (RUY-2499).
+    property bool rowsHeld: false
 
     // What the buttons do while this pane has focus (the hint bar, T-158): a list of
     // { button, text }. By default the focused row's own (`SettingControl.hints`, by kind, RUY-512); a pane that sets
     // `hints:` itself still wins (a pane with nothing to select sets `hints: [{ action: "back", text: qsTr("Back") }]`).
     // A dimmed row names no A: the hint bar's resolver drops it (ControlState.resolveHints, ADR-054), so a pane never filters.
-    property var hints: focusedRow ? focusedRow.hints
-                       : focusableCount > 0 ? [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Back") }]
+    property var hints: ownHints
+    // The pane's own hints: a pane that overrides `hints` for one row of its own falls back to these.
+    readonly property var ownHints: focusedRow ? focusedRow.hints
+                       : focusableCount > 0 && !isNote(focusedItem) ? [{ action: "accept", text: qsTr("Select") }, { action: "back", text: qsTr("Back") }]
                        : [{ action: "back", text: qsTr("Back") }]
 
-    // The row of the column that holds the active focus now, or null. Read from the window, so it
+    // The item of the column that holds the active focus now, or null. Read from the window, so it
     // follows every move without a handler per row.
-    readonly property Item focusedRow: {
+    readonly property Item focusedItem: {
         let item = Window.window ? Window.window.activeFocusItem : null
         while (item && item.parent !== column)
             item = item.parent
-        return item as SettingControl
+        return item
+    }
+    readonly property Item focusedRow: focusedItem as SettingControl
+
+    function isNote(item) {
+        return (item as SettingNote) !== null || (item as GlyphNote) !== null
+    }
+    function isStop(item) {
+        return ((item as SettingNote)?.stop ?? (item as GlyphNote)?.stop) === true
+    }
+    // The row the note at `list[k]` is about: the one over it, or for a note that stands first (in the column or under
+    // a heading) the one under it (04 §5.20). `k` itself for a row, and for a note with no row at all.
+    function ownerIndex(list, k) {
+        if (!isNote(list[k]))
+            return k
+        let j = k - 1
+        while (j >= 0 && isNote(list[j]))
+            --j
+        if (j >= 0 && (list[j] as SettingControl))
+            return j
+        j = k + 1
+        while (j < list.length && isNote(list[j]))
+            ++j
+        return j < list.length ? j : k
+    }
+    // A note may stand on top of the view only with its row in the view too, so not under it.
+    function mayLead(list, k) {
+        return ownerIndex(list, k) >= k
+    }
+    // A note that does not fit into the pane together with its row is a stop of its own (04 §5.20).
+    function updateStops(list) {
+        for (let k = 0; k < list.length; ++k) {
+            if (!isNote(list[k]))
+                continue
+            const note = list[k]
+            const row = list[ownerIndex(list, k)]
+            const stop = row !== note && note.naturalHeight + column.spacing + row.height > pane.height + 0.5
+            if (!stop && note.activeFocus)
+                row.forceActiveFocus()
+            note.stop = stop
+        }
     }
 
     default property alias rows: column.data
@@ -56,7 +105,8 @@ FocusScope {
     property bool grouped: false
     // A grouped pane so low that few rows fit (a sheet at a large UI size, 04 §5.8 "Room"): the next row peeks, cut, into what
     // is left under the last whole one, and is the scroll cue. A label peeks only with some of its first row.
-    property bool nextPeeks: false
+    // A pane lower than three rows does that by itself (04 §5.20).
+    property bool nextPeeks: height > 0 && height < 3 * Theme.rowHeight * u + 2 * Theme.spaceS * u
     onNextPeeksChanged: updateView()
     // Left hands the focus back as Back does (a Settings pane returns to its category list). A pane with nothing on its
     // left (a sheet, where Left and Right act only on a row that uses them) sets it false: Left then does nothing.
@@ -200,7 +250,7 @@ FocusScope {
             }
         }
         const next = nextPeeks && last >= 0 ? list.slice(last + 1).find(r => !isLabel(r)) : undefined
-        const nextShows = next !== undefined && flick.contentY + pane.height - next.y >= Theme.spaceS * u
+        const nextShows = next !== undefined && !isNote(next) && flick.contentY + pane.height - next.y >= Theme.spaceS * u
         view.height = best > 0 && !nextShows ? best : pane.height
         updatePeek()
     }
@@ -219,7 +269,7 @@ FocusScope {
             const above = list.length > 0 && top > topOf(list[0]) + 0.5 ? first : null
             const cut = list.find(r => !isLabel(r) && r.y < bottom - 0.5 && r.y + r.height > bottom + 0.5) ?? null
             const below = cut ?? (list.some(r => r.y + r.height > bottom + 0.5) ? last : null)
-            setPeek(above, below)
+            setPeek(list, above, below)
             return
         }
         let first = -1
@@ -231,26 +281,40 @@ FocusScope {
             if (r.y + r.height <= flick.contentY + view.height + 0.5)
                 last = k
         }
-        setPeek(first > 0 ? list[first] : null, last >= 0 && last < list.length - 1 ? list[last] : null)
+        // The row that peeks, cut, is the cue itself; else the last whole one is.
+        const bottom = flick.contentY + view.height
+        const cut = nextPeeks ? list.find(r => !isNote(r) && r.y < bottom - 0.5 && r.y + r.height > bottom + 0.5) : undefined
+        setPeek(list, first > 0 ? list[first] : null, cut ?? (last >= 0 && last < list.length - 1 ? list[last] : null))
     }
 
-    function setPeek(above, below) {
-        peekAbove = above && !above.activeFocus ? above : null
-        peekBelow = below && !below.activeFocus ? below : null
+    // A note is dimmed with its row, never alone and never while its row has the focus: the row of `item`.
+    function rowOf(list, item) {
+        return item ? list[ownerIndex(list, list.indexOf(item))] : null
+    }
+
+    function setPeek(list, above, below) {
+        const up = rowOf(list, above)
+        const down = rowOf(list, below)
+        peekAbove = up && !up.activeFocus ? up : null
+        peekBelow = down && !down.activeFocus ? down : null
         for (let i = 0; i < column.children.length; ++i) {
             const c = column.children[i]
-            if (c && c.opacity !== undefined)
-                c.opacity = (c === peekAbove || c === peekBelow || (soloRow && c !== soloRow)) ? Theme.peekOpacity : 1
+            if (!c || c.opacity === undefined)
+                continue
+            const row = isNote(c) && list.indexOf(c) >= 0 ? rowOf(list, c) : c
+            const peeks = !c.activeFocus && (row === peekAbove || row === peekBelow)
+            c.opacity = (peeks || (soloRow && c !== soloRow)) ? Theme.peekOpacity : 1
         }
     }
 
     // After the rows or the pane size changed: put the top edge on a row's top again.
     function relayout() {
         const list = laidOutRows()
+        updateStops(list)
         let top = grouped && list.length > 0 ? topOf(list[0]) : 0
-        for (const r of list) {
-            if (topOf(r) <= flick.contentY + 0.5)
-                top = topOf(r)
+        for (let k = 0; k < list.length; ++k) {
+            if (topOf(list[k]) <= flick.contentY + 0.5 && (list[k].activeFocus || mayLead(list, k)))
+                top = topOf(list[k])
         }
         if (Math.abs(flick.contentY - top) > 0.5)
             flick.contentY = top
@@ -289,21 +353,37 @@ FocusScope {
                 b = k
             return b
         }
-        // The top row nearest to the current one that shows rows lo..hi whole, or -1.
+        // The top row nearest to the current one that shows rows lo..hi whole, or -1. Never a note without its row
+        // on top, but for the focused one itself.
+        const leads = k => k === i || mayLead(list, k)
         const place = (lo, hi) => {
             for (let t = 0; t <= lo; ++t) {
-                if (lastFit(t) >= hi)
-                    return Math.max(t, Math.min(cur, lo))
+                if (lastFit(t) < hi)
+                    continue
+                const near = Math.max(t, Math.min(cur, lo))
+                for (let k = near; k >= t; --k) {
+                    if (leads(k))
+                        return k
+                }
+                for (let k = near + 1; k <= lo; ++k) {
+                    if (leads(k))
+                        return k
+                }
             }
             return -1
         }
+        // The notes of the focused row come with it.
+        const ownNote = k => k >= 0 && k < list.length && isNote(list[k]) && !isNote(list[i]) && ownerIndex(list, k) === i
+        // The item over the row; a note there brings its own row.
+        let up = Math.max(0, i - 1)
+        up = Math.min(up, ownerIndex(list, up))
         // The last stop shows what lies under it (a group label and its note, such as the credits of an app's Settings:
         // nothing else can bring them into view) when that fits, with the row above first, else without it.
         const lastStop = focusableRows().slice(-1)[0] === row
         const tail = list.length - 1
         let top = -1
         if (lastStop && i < tail) {
-            top = place(Math.max(0, i - 1), tail)
+            top = place(up, tail)
             if (top < 0)
                 top = place(i, tail)
         }
@@ -312,9 +392,11 @@ FocusScope {
         if (isLabel(list[ahead]))
             ahead = Math.min(list.length - 1, ahead + 1)
         if (top < 0)
-            top = place(Math.max(0, i - 1), ahead)
-        // No room for the look-ahead: a group's first row still brings its label.
-        if (top < 0 && i > 0 && isLabel(list[i - 1]))
+            top = place(up, ahead)
+        // No room for the look-ahead: a group's first row still brings its label, a row the note over it.
+        if (top < 0 && i > 0 && (isLabel(list[i - 1]) || ownNote(i - 1)))
+            top = place(i - 1, ownNote(i + 1) ? i + 1 : i)
+        if (top < 0 && ownNote(i - 1))
             top = place(i - 1, i)
         // Nor for the row above: what lies under the row and is no row (its note) still comes with it. A heading,
         // in any pane, is of the rows after it.
@@ -435,13 +517,13 @@ FocusScope {
         return list[0]
     }
 
-    // Every row of the column (a SettingControl), in column order, whatever its state.
+    // Every row of the column (a SettingControl) and every note that is a stop, in column order, whatever its state.
     function settingRows() {
         const found = []
         for (let i = 0; i < column.children.length; ++i) {
-            const row = column.children[i] as SettingControl
-            if (row)
-                found.push(row)
+            const c = column.children[i]
+            if ((c as SettingControl) || isStop(c))
+                found.push(c)
         }
         return found
     }
@@ -520,10 +602,18 @@ FocusScope {
                 boundsBehavior: Flickable.StopAtBounds
                 onContentYChanged: pane.updateView()
 
-                Column {
+                RowColumn {
                     id: column
                     width: flick.width
                     spacing: Theme.spaceS * pane.u
+                    twoLine: pane.twoLineRows
+                    held: pane.rowsHeld
+                    sliderText: {
+                        let longest = 0
+                        for (let i = 0; i < children.length; ++i)
+                            longest = Math.max(longest, (children[i] as SliderRow)?.textWanted ?? 0)
+                        return longest
+                    }
                     onHeightChanged: Qt.callLater(pane.relayout)
                     onPositioningComplete: pane.updateRules()
                 }

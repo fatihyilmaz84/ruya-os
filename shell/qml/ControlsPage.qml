@@ -70,8 +70,13 @@ PadControlsPage {
         dialog.open("custom")
     }
 
+    readonly property bool columnShown: keepsColumn(470, body)
+
     ControlsIntro {
+        id: intro
         objectName: "controlsIntro"
+        visible: page.columnShown
+        room: page.contentHeight
         u: page.u
         family: page.family
         model: page.pad ? page.pad.model : ""
@@ -82,11 +87,19 @@ PadControlsPage {
     SettingsPane {
         id: body
         objectName: "controlsBody"
-        anchors { left: parent.left; leftMargin: (470 + Theme.spaceXxl) * page.u; right: parent.right; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; leftMargin: page.columnShown ? page.besideColumn(470) : 0; right: parent.right; top: parent.top; bottom: parent.bottom }
         u: page.u
         focus: true
+        twoLineRows: true
+        rowsHeld: !GameControls.ready
         onExitRequested: page.backRequested()
 
+        SettingNote {
+            objectName: "columnNote"
+            u: page.u
+            visible: !page.columnShown
+            text: intro.note
+        }
         ChoiceRow {
             id: appliesRow
             objectName: "rowAppliesTo"
