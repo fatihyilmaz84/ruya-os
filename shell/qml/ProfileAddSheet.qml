@@ -28,7 +28,7 @@ FormSheet {
     busyText: qsTr("Creating…")
     acceptDimmed: newName === ""
     busy: addFlow.step === "creating"
-    cardShown: !pinPad.shown && !nameEntry.shown && !(look?.shown ?? false)
+    cardShown: !pinPad.shown && !nameEntry.shown && !lookSlot.shown
 
     onRefused: say(qsTr("Enter a name first."))
     onAccepted: {
@@ -41,12 +41,6 @@ FormSheet {
     function say(text) {
         Sfx.error()
         line = text
-    }
-
-    readonly property LookSheet look: lookSlot.item as LookSheet
-    function openLook() {
-        lookSlot.active = true
-        look.open()
     }
 
     function giveLook() {
@@ -75,8 +69,7 @@ FormSheet {
             pinPad.close()
         if (nameEntry.shown)
             nameEntry.close()
-        if (look?.shown)
-            look.close()
+        lookSlot.close()
     }
 
     ProfileAddFlow {
@@ -119,7 +112,7 @@ FormSheet {
         lookName: sheet.newName
         avatar: sheet.newAvatar
         colorId: sheet.newColor
-        onActivated: sheet.openLook()
+        onActivated: lookSlot.open()
     }
     ToggleRow {
         id: pinRow
@@ -148,25 +141,20 @@ FormSheet {
             }
             onCancelled: sheet.focusRow(nameRow)
         },
-        Loader {
+        LookSlot {
             id: lookSlot
             anchors.fill: parent
-            active: false               // built on its first opening, then kept
-            sourceComponent: Component {
-                LookSheet {
-                    objectName: "profileAddLook"
-                    u: sheet.u
-                    scrimShown: false
-                    personName: sheet.newName
-                    avatar: sheet.newAvatar
-                    colorId: sheet.newColor
-                    onAvatarChosen: id => sheet.newAvatar = id
-                    onColorChosen: id => sheet.newColor = id
-                    onClosed: {
-                        if (sheet.shown)
-                            sheet.focusRow(lookRow)
-                    }
-                }
+            u: sheet.u
+            scrimShown: false
+            sheetName: "profileAddLook"
+            personName: sheet.newName
+            avatar: sheet.newAvatar
+            colorId: sheet.newColor
+            onAvatarChosen: id => sheet.newAvatar = id
+            onColorChosen: id => sheet.newColor = id
+            onClosed: {
+                if (sheet.shown)
+                    sheet.focusRow(lookRow)
             }
         },
         PinPad {

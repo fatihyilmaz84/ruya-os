@@ -335,6 +335,7 @@ qt_add_qml_module(ruyashell
         qml/ProfileLooks.qml
         qml/LookRow.qml
         qml/LookSheet.qml
+        qml/LookSlot.qml
         qml/AppPermissionsPage.qml
         qml/RomKeyChoices.qml
         qml/CompatibilityPage.qml
