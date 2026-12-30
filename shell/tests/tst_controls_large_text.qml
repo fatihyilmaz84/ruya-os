@@ -341,6 +341,26 @@ Item {
             tryVerify(() => find("remapBody").activeFocus, 3000)
         }
 
+        // The import sheet at the largest text and screen edge: it and its title stay inside the safe area.
+        function test_the_import_sheet_stays_in_the_safe_area() {
+            Storage.mockPlugStick()
+            tryVerify(() => Storage.volumes.some(v => v.id === "vol-stick" && v.mounted))
+            start({ lang: "tr", scale: 200, w: 1920, h: 1080, edge: 0.1 })
+            open("controls", { id: ds }, "controlsBody")
+            const body = find("controlsBody")
+            for (let i = 0; i < 20 && !(find("rowImport") && find("rowImport").activeFocus); ++i)
+                keyClick(Qt.Key_Down)
+            verify(find("rowImport").activeFocus, "on Import")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("controlsImport") !== null && find("controlsImport").shown, 2000, "the picker opens")
+            wait(Theme.pageMs + 100)
+            verifyInSafeArea(find("controlsImportPanel"), 0.1, "the sheet")
+            verifyInSafeArea(find("controlsImportTitle"), 0.1, "its title")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => body.activeFocus, 3000)
+            Storage.mockReset()
+        }
+
         // ---- Screenshots (dev.ps1 shots) ---------------------------------------------------------------
 
         function test_zz_screenshots_data() {

@@ -107,9 +107,10 @@ FocusScope {
     }
 
     GlassSheet {
+        id: panel
         objectName: "controlsImportPanel"
         anchors.centerIn: parent
-        width: 996 * picker.u
+        width: Math.min(996 * picker.u, picker.width * (1 - 2 * Theme.safeArea))     // never past the safe area (a large UI size)
         height: content.height + 2 * Theme.spaceXl * picker.u
         u: picker.u
         shown: picker.shown
@@ -118,7 +119,7 @@ FocusScope {
     Column {
         id: content
         anchors.centerIn: parent
-        width: 900 * picker.u
+        width: panel.width - 96 * picker.u
         spacing: Theme.spaceM * picker.u
 
         Column {
