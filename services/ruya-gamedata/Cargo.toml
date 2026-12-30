@@ -13,7 +13,7 @@ ruya-fd-door = { path = "../ruya-fd-door" }  # the fd rule, the opener through t
 ruya-fs = { path = "../ruya-fs" }  # the collection's writes (0700 folders, never through a link) and the capped read of the index
 serde = { version = "1", features = ["derive"] }  # the index, unknown fields refused (already in the tree)
 serde_json = { version = "1", features = ["raw_value"] }  # the index file; raw_value keeps a left-out entry as written (a feature, no crate)
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 sha1 = "0.10"  # the mover hashes every member it copies in (RustCrypto, already in the tree for ruya-romimport)
 getrandom = "0.2"  # the entry ids' random bytes (already in the tree for ruya-play-trust)
 ruya-bus = { path = "../ruya-bus" }  # serving GameData1 on the system or session bus, the one way

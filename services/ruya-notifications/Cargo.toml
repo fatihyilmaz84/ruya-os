@@ -13,7 +13,7 @@ ruya-profiles-client = { path = "../ruya-profiles-client" }  # reading Profiles1
 ruya-profiles-follow = { path = "../ruya-profiles-follow" }  # following Profiles1, shared with ruya-platform (RUY-1098)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"  # the per-profile store files (already in the tree)
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 ruya-bus = { path = "../ruya-bus" }  # the arguments, and serving as the only process of its name (RUY-2270)
 futures-lite = "2"
 

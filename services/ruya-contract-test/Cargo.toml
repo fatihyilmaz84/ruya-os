@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service", "p2p"] }  # p2p: the Profiles1 stand-in on a connected pair (ADR-062)
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service", "p2p"] }  # p2p: the Profiles1 stand-in on a connected pair (ADR-062)
 futures-lite = "2"  # the stand-in's message stream
 async-io = "2"  # its deadline
 async-lock = "3"  # holds an answer back

@@ -12,7 +12,7 @@ ruya-profiles-client = { path = "../ruya-profiles-client" }  # the temporary gue
 ruya-profiles-follow = { path = "../ruya-profiles-follow" }  # who exists, followed: a deleted profile's data goes (ADR-062)
 ruya-fs = { path = "../ruya-fs" }  # Steam files read below the root, never through a link, with a size cap (RUY-960)
 ruya-vdf = { path = "../ruya-vdf" }  # the one Steam VDF reader (RUY-960)
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service"] }
 ruya-bus = { path = "../ruya-bus" }  # the arguments, and serving as the only process of its name (RUY-2270)
 futures-lite = "2"
 serde_json = "1"  # play.json and trust.json of a .play app; already built for ruya-play, no new download
@@ -33,4 +33,4 @@ ruya-contract-test = { path = "../ruya-contract-test" }  # the served interface 
 ruya-gamedata = { path = "../ruya-gamedata" }  # its served Entry record, decoded by roms.rs in a test (RUY-144): both ends of ListEntries agree
 ruya-systems = { path = "../ruya-systems", features = ["image-copy"] }  # the image's systems.toml in tests/views.rs
 tempfile = "3"
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service", "p2p"] }  # p2p: the interface over a connected pair, no bus (RUY-1879)
+zbus = { version = "6.11", default-features = false, features = ["default-rt", "proxy", "service", "p2p"] }  # p2p: the interface over a connected pair, no bus (RUY-1879)

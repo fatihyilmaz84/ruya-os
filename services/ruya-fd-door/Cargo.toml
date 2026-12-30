@@ -13,7 +13,7 @@ ruya-fs = { path = "../ruya-fs" }  # the confined walk, Dir::open_file_on_mount
 [target.'cfg(target_os = "linux")'.dependencies]
 # The view root's open and fstat of the opened fd (ADR-048 A10); already in the tree (ruya-fs).
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
-zbus = { version = "6.9", default-features = false }  # From<ViewFd> for the bus's OwnedFd; already in the tree
+zbus = { version = "6.11", default-features = false }  # From<ViewFd> for the bus's OwnedFd; already in the tree
 
 [dev-dependencies]
 tempfile = "3"  # the Linux tests' folders (already in the tree)
