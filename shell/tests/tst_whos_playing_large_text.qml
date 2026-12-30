@@ -298,24 +298,28 @@ Item {
             return (Math.min(r.right, to) - Math.max(r.x, from)) / (r.right - r.x)
         }
 
+        // `lit` whole cards, and at least half a disc drawn of the card beyond each end that has one. The focused card
+        // is scaled: its neighbours' places are not moved by that.
+        function rowShows(list, lit) {
+            if (list.moving)
+                return false
+            const whole = []
+            for (let j = 0; j < list.count; ++j) {
+                const card = list.itemAtIndex(j)
+                if (card !== null && card.opacity === 1)
+                    whole.push(j)
+            }
+            if (whole.length !== lit)
+                return false
+            const before = whole[0] - 1
+            const after = whole[whole.length - 1] + 1
+            return (before < 0 || (list.itemAtIndex(before) !== null && discSeen(list.itemAtIndex(before)) >= 0.49))
+                && (after >= list.count || (list.itemAtIndex(after) !== null && discSeen(list.itemAtIndex(after)) >= 0.49))
+        }
+
         function rowRight(list, lit) {
-            tryVerify(() => {
-                if (list.moving)
-                    return false
-                const whole = []
-                for (let j = 0; j < list.count; ++j) {
-                    const card = list.itemAtIndex(j)
-                    if (card !== null && card.opacity === 1)
-                        whole.push(j)
-                }
-                if (whole.length !== lit)
-                    return false
-                // The focused card is scaled: its neighbours' places are not moved by that.
-                const before = whole[0] - 1
-                const after = whole[whole.length - 1] + 1
-                return (before < 0 || (list.itemAtIndex(before) !== null && discSeen(list.itemAtIndex(before)) >= 0.49))
-                    && (after >= list.count || (list.itemAtIndex(after) !== null && discSeen(list.itemAtIndex(after)) >= 0.49))
-            }, 5000, "focus " + list.currentIndex + ": " + lit + " whole cards and half a disc beyond each end")
+            tryVerify(() => rowShows(list, lit), 5000,
+                      "focus " + list.currentIndex + ": " + lit + " whole cards and half a disc beyond each end")
         }
 
         function test_more_cards_are_seen_to_be_there(data) {
