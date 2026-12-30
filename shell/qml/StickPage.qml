@@ -22,7 +22,7 @@ PadControlsPage {
     // the focus; the right stick sends none.
     readonly property bool holdsStick: side === "left"
 
-    // The title names the game (PadControlsPage); a long name is cut at its end.
+    // The title names the game first (PadControlsPage); a long name is cut at its own end (Page).
     title: titleOf(side === "right" ? qsTr("Right stick") : qsTr("Left stick"))
     pane: body
 

@@ -1494,7 +1494,8 @@ Item {
             compare(picker.files.map(f => f.name), ["my-controls.json", "old-controls.json"], "the .json files, newest first")
             tryVerify(() => find("controlsImportFile_0").activeFocus, 2000, "focus on the first")
             tryVerify(() => find("controlsImportFile_1") !== null, 2000)
-            compare(find("controlsImportFile_1").value, "12 Nov")
+            compare(find("controlsImportFile_1").value,
+                    Qt.locale("en").toString(new Date(1731412800 * 1000), "d MMM, hh:mm"))
             compare(hintVerbs(), "accept Import|back Cancel")
             keyClick(Qt.Key_Up)
             verify(find("controlsImportFile_0").activeFocus, "Up clamps")

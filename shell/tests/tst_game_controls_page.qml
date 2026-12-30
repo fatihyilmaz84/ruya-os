@@ -276,7 +276,7 @@ Item {
             Input.mockClearProfileCalls()
             openControls()
             compare(methods().sort(), ["GetEffectiveProfile", "ListProfiles"], "a game without controls")
-            compare(find("page_controls").title, "Buttons and sticks · Turbo Racer")
+            compare(find("page_controls").title, "Turbo Racer · Buttons and sticks")
             compare(find("controlsGamesOnly").text, "Changes here count for Turbo Racer only. Menus keep their buttons.")
             compare(find("controlsBody").focusableRows().map(r => r.objectName),
                     ["rowAppliesTo", "rowLayout", "rowRemap", "rowLeftStick", "rowRightStick"], "no Export, Import or Reset")
@@ -296,7 +296,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(tc.shell, "currentPage", "controlsStick")
             tryVerify(() => find("rowInner") && find("rowInner").activeFocus, 2000)
-            compare(find("page_controlsStick").title, "Left stick · Turbo Racer")
+            compare(find("page_controlsStick").title, "Turbo Racer · Left stick")
             settled()
             compare(methods().filter(m => m === "GetEffectiveProfile").length, 1, "what lies below is asked once")
             keyClick(Qt.Key_Right)
@@ -369,7 +369,7 @@ Item {
             tryCompare(tc.shell, "currentPage", "controlsStick")
             const page = find("page_controlsStick")
             const heading = findChild(page, "pageTitle")
-            tryCompare(heading, "text", data.stick + " · Turbo Racer")
+            tryCompare(heading, "text", "Turbo Racer · " + data.stick)
             verify(heading.width <= page.width - 2 * page.marginX, "in the safe area")
         }
 

@@ -58,9 +58,10 @@ FocusScope {
         GameControls.importFrom(volumeId, files[list.currentIndex].name)
     }
 
-    // "12 Nov" in the language of the shell.
+    // "12 Nov, 13:00" in the language of the shell: two exports of one day differ by their time, which the file's name
+    // (cut before it) does not show.
     function dateText(seconds) {
-        return Qt.locale(DeviceSettings.language).toString(new Date(seconds * 1000), "d MMM")
+        return Qt.locale(DeviceSettings.language).toString(new Date(seconds * 1000), "d MMM, hh:mm")
     }
 
     Connections {

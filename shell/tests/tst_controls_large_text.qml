@@ -277,6 +277,44 @@ Item {
             walk(page, findChild(page, "controlsBody"), data.tag)
         }
 
+        // 04 §5.20 "Which game": the game first, recognisable also where its name is very long, and the page's name after
+        // it, so that the two sticks' pages differ. A screen reader hears the whole title.
+        function test_the_title_names_the_game_first_data() {
+            const out = []
+            for (const lang of ["en", "tr"]) {
+                for (const edge of [0.05, 0.1]) {
+                    for (const [kind, game] of [["short", "Doom"],
+                                                ["long", "Extraordinary Adventures of the Very Long Name: Deluxe Edition"]])
+                        out.push({ tag: lang + "-720-200-" + edge + "-" + kind, lang: lang, scale: 200, w: 1280, h: 720,
+                                   edge: edge, game: game })
+                }
+            }
+            return out
+        }
+        function test_the_title_names_the_game_first(data) {
+            start(data)
+            const shown = []
+            for (const [key, body, extra] of [["controls", "controlsBody", {}], ["controlsRemap", "remapBody", {}],
+                                              ["controlsStick", "stickBody", { side: "left" }],
+                                              ["controlsStick", "stickBody", { side: "right" }]]) {
+                const page = open(key, Object.assign({ id: ds, item: racer, title: data.game }, extra), body)
+                const heading = findChild(page, "pageTitle")
+                const where = data.tag + " " + key + " '" + heading.text + "'"
+                verify(page.title.startsWith(data.game + " · "), where + ": the game, then the page")
+                compare(heading.Accessible.name, page.title, where)
+                verify(heading.text.startsWith(data.game.slice(0, 4)), where + ": the game shows")
+                const words = page.title.slice(data.game.length + 3)
+                verify(heading.text.indexOf(" · " + words.slice(0, 3)) > 0, where + ": the page's name shows")
+                if (data.game.length < 8)
+                    verify(heading.text.startsWith(data.game + " · "), where + ": a short name is whole")
+                verify(heading.contentWidth <= page.width - 2 * page.marginX, where + ": in the safe area")
+                shown.push(heading.text)
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => find("page_" + key) === null, 3000, "the page has gone")
+            }
+            verify(shown[2] !== shown[3], data.tag + ": left and right differ: " + shown[2])
+        }
+
         function test_remap_data() { return cases() }
         function test_remap(data) {
             start(data)
@@ -417,6 +455,22 @@ Item {
         }
 
         // ---- Screenshots (dev.ps1 shots) ---------------------------------------------------------------
+
+        // A very long game name in the titles (04 §5.20 "Which game").
+        function test_zz_title_screenshots_data() {
+            return ["en", "tr"].map(lang => ({ tag: lang + "-720-edge-200", lang: lang }))
+        }
+        function test_zz_title_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const game = "Extraordinary Adventures of the Very Long Name: Deluxe Edition"
+            start({ lang: data.lang, scale: 200, w: 1280, h: 720, edge: 0.1 })
+            open("controls", { id: ds, item: racer, title: game }, "controlsBody")
+            shot("long-buttons", data.tag)
+            closePage("controls")
+            open("controlsStick", { id: ds, side: "right", item: racer, title: game }, "stickBody")
+            shot("long-stick", data.tag)
+        }
 
         function test_zz_screenshots_data() {
             return [{ tag: "en-100", lang: "en", scale: 100, w: 1920, h: 1080 }, { tag: "tr-150", lang: "tr", scale: 150, w: 1920, h: 1080 },

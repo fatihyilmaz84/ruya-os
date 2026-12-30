@@ -12,6 +12,10 @@ FocusScope {
     // fading out above it (04 §2 "Hint shade"). false: pictures run under it.
     property bool shadeOnBand: false
     property string title
+    // The name of something from outside that `title` starts with (`name · page`, "" for none): the name may take half of
+    // the title's width, more where the words after it need less, and is cut at its own end past that; the words get the
+    // rest and are cut at theirs (04 §5.20).
+    property string titleSubject: ""
     property string version      // image version, set by the shell
     property Item overlay        // full-screen layer above pages, for modals (PIN pad, keyboard)
     property var params: ({})    // plain object given to Shell.openPage(key, params)
@@ -73,7 +77,7 @@ FocusScope {
     }
     // The height between the title and the hint bar.
     readonly property real contentHeight: contentArea.height
-    // The title is wider than the page and ends in an ellipsis.
+    // The title is wider than the page: it is drawn cut.
     readonly property bool titleCut: titleFit.elidedText !== title
 
     // The Options menu (02 §1.7). A page with items that have one asks the Shell to open it:
@@ -154,12 +158,26 @@ FocusScope {
     // A title too long for the safe area elides at its right edge (RUY-1706: "Apps that play <a long system name>").
     // Measured here, not by `elide` on the Text: an eliding Text lays out on its first polish, so for a moment it has
     // no height and the content area (and the Store's rows on screen) start higher than they stay (T-377).
+    // The width the drawn title is cut for, with room to spare: what FontMetrics measures is not always what is drawn.
+    readonly property real titleRoom: Math.max(0, page.width - 2 * page.marginX - Theme.spaceXs * page.u)
+    TextMetrics {
+        id: wordsWidth
+        font: heading.font
+        text: page.title.slice(page.titleSubject.length)
+    }
+    TextMetrics {
+        id: subjectFit
+        font: heading.font
+        text: page.titleSubject
+        elide: Text.ElideRight
+        elideWidth: Math.max(page.titleRoom / 2, page.titleRoom - wordsWidth.advanceWidth)
+    }
     TextMetrics {
         id: titleFit
         font: heading.font
-        text: page.title
+        text: page.titleSubject === "" ? page.title : subjectFit.elidedText.replace(/\s+…$/, "…") + wordsWidth.text
         elide: Text.ElideRight
-        elideWidth: Math.max(0, page.width - 2 * page.marginX)
+        elideWidth: page.titleRoom
     }
 
     PageTitle {
@@ -170,6 +188,8 @@ FocusScope {
         u: page.u
         visible: !page.ownScreen
         text: page.width > 0 ? titleFit.elidedText : page.title
+        Accessible.role: Accessible.Heading
+        Accessible.name: page.title            // whole, also where the words drawn are cut
         opacity: page.headOpacity
     }
 
