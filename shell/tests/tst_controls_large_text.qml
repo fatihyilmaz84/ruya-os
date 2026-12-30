@@ -289,52 +289,52 @@ Item {
                     { tag: "en-200", lang: "en", scale: 200, w: 1920, h: 1080 }, { tag: "tr-200", lang: "tr", scale: 200, w: 1920, h: 1080 },
                     { tag: "tr-edge-200", lang: "tr", scale: 200, w: 1920, h: 1080, edge: 0.1 }]
         }
+        function shot(name, tag) {
+            wait(700)
+            grabImage(tc.shell).save(shotsDir + "/controls-large-" + name + "-" + tag + ".png")
+        }
+        function down(count) {
+            for (let i = 0; i < count; ++i)
+                keyClick(Qt.Key_Down)
+        }
+        function closePage(key) {
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("page_" + key) === null, 3000, "the page has gone")
+        }
         function test_zz_screenshots(data) {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            const shot = name => {
-                wait(700)
-                grabImage(tc.shell).save(shotsDir + "/controls-large-" + name + "-" + data.tag + ".png")
-            }
-            const down = count => {
-                for (let i = 0; i < count; ++i)
-                    keyClick(Qt.Key_Down)
-            }
-            const close = key => {
-                keyClick(Qt.Key_Escape)
-                tryVerify(() => find("page_" + key) === null, 3000, "the page has gone")
-            }
             start(data)
             open("controls", { id: ds, item: racer, title: "Turbo Racer" }, "controlsBody")
-            shot("buttons")
+            shot("buttons", data.tag)
             down(1)
-            shot("buttons-layout")
+            shot("buttons-layout", data.tag)
             down(10)
-            shot("buttons-low")
-            close("controls")
+            shot("buttons-low", data.tag)
+            closePage("controls")
             open("controlsRemap", { id: ds }, "remapBody")
-            shot("remap")
+            shot("remap", data.tag)
             down(9)
-            shot("remap-low")
+            shot("remap-low", data.tag)
             keyClick(Qt.Key_Return)
             tryVerify(() => !find("remapBody").activeFocus, 2000, "the capture has the keys")
-            shot("remap-capture")
+            shot("remap-capture", data.tag)
             keyClick(Qt.Key_Escape)
             tryVerify(() => find("remapBody").activeFocus, 3000)
-            close("controlsRemap")
+            closePage("controlsRemap")
             open("controlsStick", { id: ds, side: "left" }, "stickBody")
-            shot("stick")
+            shot("stick", data.tag)
             down(2)
-            shot("stick-anti")
+            shot("stick-anti", data.tag)
             down(3)
-            shot("stick-invert")
-            close("controlsStick")
+            shot("stick-invert", data.tag)
+            closePage("controlsStick")
             open("controller", { id: ds }, "controllerBody")
-            shot("pad")
+            shot("pad", data.tag)
             down(3)
-            shot("pad-layout")
+            shot("pad-layout", data.tag)
             down(10)
-            shot("pad-low")
+            shot("pad-low", data.tag)
         }
 
         // A step on a row while its profile is still being read is not shown, and nothing is saved.
