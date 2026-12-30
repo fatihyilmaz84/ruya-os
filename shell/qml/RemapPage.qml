@@ -45,7 +45,7 @@ PadControlsPage {
     // What a game stores for a button can be taken out with Options on its row (RUY-2500): what it acts as then, "" when
     // nothing is stored. A face button of a game with its own layout goes back to that layout.
     function belowOf(source) {
-        if (!page.ofGame || GameControls.ownMapping(source) === null)
+        if (page.pad === null || !page.ofGame || GameControls.ownMapping(source) === null)
             return ""
         return GameControls.layoutPlaces(source) ? qsTr("Same as the button layout")
                                                 : GameControls.belowText(page.pad, page.runBy, page.runByName, "remap")
@@ -104,7 +104,7 @@ PadControlsPage {
         }
         // Back only while the pad is gone (the row is dimmed, ControlState.resolveHints).
         hints: [{ action: "accept", text: qsTr("Change") },
-                ...(belowName !== "" && !dimmed ? [{ action: "options", text: belowName }] : []),
+                ...(belowName !== "" ? [{ action: "options", text: belowName }] : []),
                 { action: "back", text: qsTr("Back") }]
         trailingWidth: wraps ? 0 : valueRow.width + Theme.spaceS * u
 
@@ -138,7 +138,7 @@ PadControlsPage {
         Keys.onReturnPressed: event => ControlState.once(event, () => accept())
         Keys.onEnterPressed: event => ControlState.once(event, () => accept())
         Keys.onMenuPressed: event => {
-            if (belowName === "" || dimmed) {
+            if (belowName === "") {
                 event.accepted = false
                 return
             }

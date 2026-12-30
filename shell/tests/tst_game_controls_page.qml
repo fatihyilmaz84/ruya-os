@@ -595,6 +595,26 @@ Item {
                                                      + ": same as the button layout")
         }
 
+        // No pad: the row is dimmed, names no way back and takes no Options, though the game stores the button.
+        function test_without_a_pad_a_row_takes_nothing_back() {
+            start()
+            given(racer, "own", "", { mappings: [to("l1", "west")] })
+            for (const id of [ds, xbox, pro])
+                Input.mockRemoveDevice(id)
+            tryVerify(() => Input.devices.length === 0)
+            tc.shell.openPage("controlsRemap", { item: racer, title: "Turbo Racer" })
+            tryCompare(tc.shell, "currentPage", "controlsRemap")
+            tryVerify(() => find("remap_l1") !== null && GameControls.ownMapping("l1") !== null, 3000)
+            focusRow("remap_l1")
+            verify(find("remap_l1").dimmed)
+            verify(!hintTexts().includes("Same as all games"), hintTexts().join(", "))
+            Input.mockClearProfileCalls()
+            keyClick(Qt.Key_Menu)
+            wait(100)                           // nothing to wait for: nothing is asked
+            compare(methods(), [])
+            compare(GameControls.profiles.filter(r => GameControls.isOf(r, racer)).length, 1, "still stored")
+        }
+
         // ---- whose controls (RUY-2500) -----------------------------------------------------------------
 
         function test_the_pages_say_whose_controls_these_are_data() {

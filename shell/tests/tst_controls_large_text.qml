@@ -159,9 +159,9 @@ Item {
                 seen.add(item)
             }
             const first = shown[0]
-            // A note under a row is never on top without it (the column's first notes have their row under them).
+            // A note under a row is never on top without it (the first note of the column has its row under it).
             if (isNote(first) && !first.activeFocus)
-                verify(items.slice(0, items.indexOf(first)).every(i => isNote(i)), where + ": " + first.objectName + " is on top without its row")
+                compare(items.indexOf(first), 0, where + ": " + first.objectName + " is on top without its row")
         }
 
         // Every text the pane holds by itself has been whole in view (04 §5.20). A heading is read with what stands
