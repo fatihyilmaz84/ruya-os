@@ -1286,26 +1286,6 @@ Item {
                 wait(600)
                 grabImage(tc.shell).save(shotsDir + "/12j-setup-admin-" + size + ".png")
             }
-            // The first opening, the button and a refusal at 200 %: a wizard started afresh, so the pane stands as a player
-            // finds it.
-            const name = setup().adminName
-            setup().start()
-            goToStep(4)
-            focused("setupNameRow")
-            stands()
-            wait(600)
-            grabImage(tc.shell).save(shotsDir + "/12k-setup-admin-200-empty.png")
-            keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Down)
-            focused("setupCreateRow")
-            wait(600)
-            grabImage(tc.shell).save(shotsDir + "/12l-setup-admin-200-button.png")
-            keyClick(Qt.Key_Return)
-            tryVerify(() => find("setupMessage").visible, 2000)
-            wait(600)
-            grabImage(tc.shell).save(shotsDir + "/12m-setup-admin-200-refused.png")
-            setup().tell("", "")
-            setup().adminName = name
             Display.setUiScale(0)
             DeviceSettings.overscan = 0.05
             // RUY-1347: a create the service could not finish, with its details line.
@@ -1337,6 +1317,30 @@ Item {
             wait(600)
             grabImage(tc.shell).save(shotsDir + "/15e-setup-done-zone-failed-tr.png")
             DeviceSettings.language = "en"
+        }
+
+        // The first opening, the button and a refusal at 200 % with the widest edge: a new shell, so the pane stands as a
+        // player finds it (it keeps its scroll while the wizard lives).
+        function test_zz_screenshots_large_text() {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            Display.setUiScale(200)
+            DeviceSettings.overscan = 0.1
+            startShell()
+            goToStep(4)
+            focused("setupNameRow")
+            stands()
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12k-setup-admin-200-empty.png")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            focused("setupCreateRow")
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12l-setup-admin-200-button.png")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("setupMessage").visible, 2000)
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/12m-setup-admin-200-refused.png")
         }
     }
 }
