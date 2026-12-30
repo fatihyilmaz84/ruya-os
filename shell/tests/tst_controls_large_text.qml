@@ -303,6 +303,12 @@ Item {
                 tryVerify(() => whose.visible && whose.text === GameControls.whoseLine, 2000, key)
                 verify(GameControls.whoseLine !== "", key)
                 wait(Theme.focusMs + 100)
+                // The small preview's numbers stay inside its square, which the line has made lower.
+                if (key === "controlsStick" && findChild(page, "stickSquare").visible) {
+                    const readout = findChild(page, "stickSquareReadout")
+                    tryVerify(() => readout.height <= findChild(page, "stickSquare").height + 0.5, 2000,
+                              data.tag + ": the readout, " + readout.height + " in " + findChild(page, "stickSquare").height)
+                }
                 // One whole line over the rows, on screen from the start, the focus on a row.
                 if (whose.objectName === "whoseLine") {
                     const pane = findChild(page, body)

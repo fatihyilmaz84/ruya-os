@@ -284,12 +284,16 @@ PadControlsPage {
         }
         Column {
             objectName: "stickSquareReadout"
+            // In a square too low for four lines (the largest text, under the line about whose controls) the numbers
+            // stand alone, In over Out.
+            id: smallReadout
+            readonly property bool words: 4 * legendMetrics.height + Theme.spaceXs * page.u <= square.height
             visible: page.pad !== null
             anchors { left: smallPlot.right; leftMargin: Theme.spaceS * page.u; verticalCenter: parent.verticalCenter }
-            ReadoutText { u: page.u; text: qsTr("In") }
+            ReadoutText { u: page.u; visible: smallReadout.words; text: qsTr("In") }
             ReadoutText { u: page.u; objectName: "readoutIn"; text: page.decimal(smallPlot.r); font.weight: Theme.weightDemiBold }
             Item { width: 1; height: Theme.spaceXs * page.u }
-            ReadoutText { u: page.u; text: qsTr("Out") }
+            ReadoutText { u: page.u; visible: smallReadout.words; text: qsTr("Out") }
             ReadoutText { u: page.u; objectName: "readoutOut"; text: page.decimal(smallPlot.out); font.weight: Theme.weightDemiBold }
         }
     }
