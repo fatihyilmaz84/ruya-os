@@ -63,13 +63,14 @@ PadControlsPage {
         }
     }
 
-    // A row's second line: for a game first whether this value is stored for it or comes from below (RUY-2500),
-    // then what the setting does.
+    // A row's second line: for a game whether this value is stored for it or comes from below (RUY-2500), then what
+    // the setting does. Only wide rows have room for both beside a slider's track; else a game's row says the first.
     function detailOf(key, text) {
         if (!ofGame)
             return text
         const stored = GameControls.doc?.settings?.[side + "_stick"]?.[key] !== undefined
-        return qsTr("%1 · %2").arg(stored ? qsTr("Changed") : unsetText(side)).arg(text)
+        const origin = stored ? qsTr("Changed") : unsetText(side)
+        return body.width >= 880 * u ? qsTr("%1 · %2").arg(origin).arg(text) : origin    // token-ok: component-local, 04 §5.20
     }
 
     // "0,74" in Turkish: two decimals, the language's decimal mark.
@@ -333,7 +334,6 @@ PadControlsPage {
             objectName: "rowInner"
             u: page.u
             label: qsTr("Inner dead zone")
-            detailWraps: page.ofGame
             detail: page.detailOf("inner_deadzone", qsTr("Ignores small moves"))
             from: 0
             to: 30
@@ -348,7 +348,6 @@ PadControlsPage {
             objectName: "rowOuter"
             u: page.u
             label: qsTr("Outer dead zone")
-            detailWraps: page.ofGame
             detail: page.detailOf("outer_deadzone", qsTr("Full tilt before the edge"))
             from: 0
             to: 20
@@ -363,7 +362,6 @@ PadControlsPage {
             objectName: "rowAnti"
             u: page.u
             label: qsTr("Anti dead zone")
-            detailWraps: page.ofGame
             detail: page.detailOf("anti_deadzone", qsTr("Skips a game's dead zone"))
             from: 0
             to: 30
@@ -380,7 +378,6 @@ PadControlsPage {
             label: qsTr("Response curve")
             readonly property var curveDetails: ({ precise: qsTr("Slow near the centre"), aggressive: qsTr("Quick near the centre"),
                                                    linear: qsTr("Same all the way") })
-            detailWraps: page.ofGame
             detail: page.detailOf("curve", curveDetails[curveRow.value] ?? curveDetails.linear)
             otherDetails: Object.values(curveDetails).map(text => page.detailOf("curve", text))
             options: [{ value: "linear", label: qsTr("Linear") }, { value: "precise", label: qsTr("Precise") },
@@ -394,7 +391,6 @@ PadControlsPage {
             objectName: "rowSensitivity"
             u: page.u
             label: qsTr("Sensitivity")
-            detailWraps: page.ofGame
             detail: page.detailOf("sensitivity", qsTr("Higher: full tilt sooner"))
             from: 50
             to: 150
@@ -409,7 +405,6 @@ PadControlsPage {
             objectName: "rowInvert"
             u: page.u
             label: qsTr("Invert up and down")
-            detailWraps: page.ofGame
             detail: page.detailOf("invert_y", qsTr("Push up to look down"))
             onToggled: on => GameControls.setStick(page.side, "invert_y", on, false)
         }

@@ -282,7 +282,8 @@ Item {
         function test_a_game_another_player_navigates_data() {
             const out = []
             for (const lang of ["en", "tr"])
-                out.push({ tag: lang + "-edge-200", lang: lang, scale: 200, w: 1920, h: 1080, edge: 0.1 })
+                out.push({ tag: lang + "-edge-200", lang: lang, scale: 200, w: 1920, h: 1080, edge: 0.1 },
+                         { tag: lang + "-edge-100", lang: lang, scale: 100, w: 1920, h: 1080, edge: 0.1 })
             return out
         }
         function test_a_game_another_player_navigates(data) {
@@ -298,11 +299,18 @@ Item {
             for (const [key, body, extra] of [["controls", "controlsBody", {}], ["controlsStick", "stickBody", { side: "left" }],
                                               ["controlsRemap", "remapBody", {}]]) {
                 const page = open(key, Object.assign({ id: ds, item: racer, title: "Turbo Racer" }, extra), body)
-                const whose = findChild(page, key === "controlsStick" ? "stickNote" : "columnNote")
+                const whose = findChild(page, key === "controlsStick" ? "stickNote" : data.scale === 200 ? "columnNote" : "controlsWhose")
                 tryVerify(() => whose.visible && whose.text.startsWith(GameControls.whoseLine), 2000, key)
                 verify(GameControls.whoseLine !== "", key)
                 wait(50)
                 walk(page, findChild(page, body), data.tag + " " + key)
+                if (key === "controlsStick") {
+                    // A long second line would push the bar out: every slider keeps one to see and use.
+                    for (const name of ["rowInner", "rowOuter", "rowAnti", "rowSensitivity"]) {
+                        const track = findChild(findChild(page, name), "sliderTrack")
+                        verify(track.width >= 100 * page.u, data.tag + " " + name + ": the slider's track is " + track.width)
+                    }
+                }
                 if (key !== "controlsRemap") {
                     keyClick(Qt.Key_Escape)
                     tryVerify(() => find("page_" + key) === null, 3000, "the page has gone")

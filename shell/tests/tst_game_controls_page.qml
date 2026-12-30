@@ -51,6 +51,7 @@ Item {
             Input.mockResetProfiles()
             DeviceSettings.language = "en"
             DeviceSettings.theme = "dreamglass"
+            DeviceSettings.overscan = 0.05
             Display.setUiScale(100)
             host.width = 1280
             host.height = 720
@@ -762,6 +763,63 @@ Item {
         // ---- Screenshots (dev.ps1 shots) ---------------------------------------------------------------
 
         function settle() { wait(700) }
+
+        // RUY-2500's states: the other controller named, whose controls, a stick's stored values, the capture's offer and
+        // the Applies to question.
+        function test_zz_one_game_screenshots_data() {
+            return [{ tag: "en-100", lang: "en", scale: 100, edge: 0.05 }, { tag: "tr-100-edge", lang: "tr", scale: 100, edge: 0.1 },
+                    { tag: "tr-200-edge", lang: "tr", scale: 200, edge: 0.1 }]
+        }
+        function test_zz_one_game_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            const shot = name => {
+                settle()
+                grabImage(tc.shell).save(shotsDir + "/gamecontrols-" + name + "-" + data.tag + ".png")
+            }
+            host.width = 1920
+            host.height = 1080
+            DeviceSettings.language = data.lang
+            DeviceSettings.overscan = data.edge
+            start()
+            Display.setUiScale(data.scale)
+            tryCompare(Theme, "uiScale", data.scale / 100)
+            given(racer, "wide", "", { mappings: [to("l1", "south")], settings: { left_stick: { inner_deadzone: 0.2 } } })
+            given(racer, "own", "device:" + ds, { mappings: [to("l1", "west")], settings: { left_stick: { inner_deadzone: 0.2 } } })
+            Input.joinPlayer(pro, "p3")
+            tryVerify(() => Input.devices.find(d => d.id === pro).profile === "p3")
+            Input.setNavigator(pro)
+            tc.shell.openPage("controls", { id: ds, item: racer, title: "Turbo Racer" })
+            tryCompare(tc.shell, "currentPage", "controls")
+            tryVerify(() => find("rowAppliesTo") && find("rowAppliesTo").activeFocus && GameControls.ready, 3000)
+            tryVerify(() => find("otherPadNote").visible, 2000)
+            shot("whose-other")
+            keyClick(Qt.Key_Right)
+            tryVerify(() => find("controlsResetConfirm") && find("controlsResetConfirm").shown, 3000)
+            shot("replace")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("rowAppliesTo").activeFocus, 2000)
+            focusRow("rowRemap")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "controlsRemap")
+            tryVerify(() => find("remap_south") && find("remap_south").activeFocus && GameControls.ready, 3000)
+            focusRow("remap_l1")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => find("remapCapture") && find("remapCapture").shown, 2000)
+            shot("capture-below")
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => find("remap_l1").activeFocus, 3000)
+            keyClick(Qt.Key_Escape)
+            tryCompare(tc.shell, "currentPage", "controls")
+            tryVerify(() => find("rowRemap").activeFocus, 2000)
+            focusRow("rowLeftStick")
+            keyClick(Qt.Key_Return)
+            tryCompare(tc.shell, "currentPage", "controlsStick")
+            tryVerify(() => find("rowInner") && find("rowInner").activeFocus && GameControls.ready, 3000)
+            shot("stick-origin")
+            focusRow("rowCurve")
+            shot("stick-origin-low")
+        }
 
         function test_zz_screenshots_data() {
             return [{ tag: "en-1080", lang: "en", w: 1920, h: 1080, scale: 100 }, { tag: "tr-1080", lang: "tr", w: 1920, h: 1080, scale: 100 },
