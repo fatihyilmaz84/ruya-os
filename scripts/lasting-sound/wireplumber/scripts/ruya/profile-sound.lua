@@ -150,12 +150,13 @@ SimpleEventHook {
   end
 }:register ()
 
--- WirePlumber lets a target's name also mean a stream. An app can name its stream after a real device, and when that one
--- comes back later, whoever asks for it by name would get the app's stream. So an app's stream is nobody's target: the
--- device of that name is, or, when there is none, what the later hooks find.
+-- An app's stream is a target for nobody but the client that made it. WirePlumber also finds a stream as a target: by its
+-- name (node.name, object.path) or by a role (device.intended-roles), and an app can give its stream any. Whoever asked
+-- gets the real device of that name, else what the later hooks find, else, with node.dont-fallback, nothing yet.
 SimpleEventHook {
   name = "linking/refuse-ruya-profile-stream",
-  after = "linking/find-defined-target",
+  after = { "linking/find-defined-target", "linking/find-audio-group-target", "linking/find-filter-target",
+            "linking/find-media-role-target", "linking/find-media-role-sink-target" },
   before = { "linking/find-default-target", "linking/find-best-target", "linking/get-filter-from-target",
              "linking/prepare-link" },
   interests = {
@@ -165,7 +166,12 @@ SimpleEventHook {
   },
   execute = function (event)
     local _, om, si, si_props, si_flags, target = lutils:unwrap_select_target_event (event)
-    if target == nil or not madeByApp (target:get_associated_proxy ("node")) then
+    if target == nil then
+      return
+    end
+    local by_app, maker = madeByApp (target:get_associated_proxy ("node"))
+    local _, asker = madeByApp (si:get_associated_proxy ("node"))
+    if not by_app or (maker ~= nil and asker ~= nil and maker ["bound-id"] == asker ["bound-id"]) then
       return
     end
     log:info (si, "an app's stream is no target")
@@ -180,6 +186,10 @@ SimpleEventHook {
     si_flags.has_defined_target = device ~= nil
     si_flags.can_passthrough = false
     event:set_data ("target", device)
+    if device == nil and cutils.parseBool (si_props ["node.dont-fallback"]) then
+      log:info (si, "... waiting for the device")
+      event:stop_processing ()
+    end
   end
 }:register ()
 

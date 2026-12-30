@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ADR-074's proof (RUY-2535): does a game keep its sound when the output goes and comes back, with a real PipeWire?
 
-  python3 lasting-sound-proof.py [--only=cases,rights,fakes,profiles,restart,silent,latency] [--repeat=N] [before] [adr-074]
+  python3 lasting-sound-proof.py [--only=cases,rights,fakes,targets,graph,profiles,restart,silent,latency] [--repeat=N] [before] [adr-074]
 
 Linux, as root, in a container: it makes three users, the console (runs PipeWire, WirePlumber and the profiles' sound
 servers through with-sound-server.sh) and two profiles (run the games; they reach only their own server's socket, as on
@@ -95,7 +95,8 @@ def client(sdl, tone):
 def asker(wish, target, tone):
     """What pactl cannot ask. "move": a game asks for its own playing stream to be moved to `target` (only a client itself
     sees its streams). "kill": it asks the server to end the stream with the number `target`. "become": it gives its own
-    playing stream the class `target` and the highest priority, every 20 ms anew."""
+    playing stream the class `target` and the highest priority, every 20 ms anew. "later": after a second it gives it the
+    properties `target` ("a=1 b=2"), once. "own": it records its own playing stream and prints that."""
     lib = ctypes.CDLL("libpulse.so.0")
     for f in ("pa_mainloop_new", "pa_mainloop_get_api", "pa_context_new_with_proplist", "pa_context_new", "pa_stream_new",
               "pa_context_move_sink_input_by_name", "pa_context_move_sink_input_by_index", "pa_context_kill_sink_input",
@@ -122,7 +123,7 @@ def asker(wish, target, tone):
     while lib.pa_stream_get_state(stream) != 2:         # PA_STREAM_READY
         turn()
         time.sleep(0.001)
-    given, moved = 0, False
+    given, moved, own = 0, False, None
     while True:
         turn()
         room = min(lib.pa_stream_writable_size(stream) // 4, 4800)
@@ -138,6 +139,24 @@ def asker(wish, target, tone):
                 lib.pa_proplist_sets(props, key.encode(), value.encode())
             lib.pa_stream_proplist_update(stream, 2, props, None, None)     # PA_UPDATE_REPLACE
             time.sleep(0.02)
+        elif wish == "later" and given > RATE and not moved:
+            moved = True
+            props = ctypes.c_void_p(lib.pa_proplist_new())
+            for item in target.split():
+                lib.pa_proplist_sets(props, *(x.encode() for x in item.split("=", 1)))
+            lib.pa_stream_proplist_update(stream, 2, props, None, None)
+        elif wish == "own":
+            if own is None and given > RATE:
+                own = ctypes.c_void_p(lib.pa_stream_new(context, b"own", (ctypes.c_uint32 * 3)(3, RATE, 1), None))
+                lib.pa_stream_set_monitor_stream(own, lib.pa_stream_get_index(stream))
+                lib.pa_stream_connect_record(own, None, None, 0)
+            elif own is not None and lib.pa_stream_get_state(own) == 2:
+                data, size = ctypes.c_void_p(), ctypes.c_size_t()
+                lib.pa_stream_peek(own, ctypes.byref(data), ctypes.byref(size))
+                if size.value:
+                    sys.stdout.buffer.write(ctypes.string_at(data, size.value) if data.value else bytes(size.value))
+                    sys.stdout.buffer.flush()
+                    lib.pa_stream_drop(own)
         elif given > RATE and not moved:
             moved, index = True, lib.pa_stream_get_index(stream)
             if target.isdigit():
@@ -170,7 +189,7 @@ def level(raw, tone):
 
 
 class Refused(bytes):
-    """A recording of a stream that is there and gets nothing."""
+    """What a recorder without sound gave: nothing is linked to its stream, or (not strict) the graph stands still."""
 
 
 def said(raw, tone):
@@ -287,18 +306,24 @@ class Console:
         """What `source` gives, s16 mono; the first `lead` seconds are left out."""
         cmd = ["parec", "--raw", "--format=s16le", "--channels=1", "--rate=%d" % RATE, "--latency-msec=50"]
         cmd += (["--device=" + source] if source else []) + list(extra)
-        p = self.start(cmd, who, env)
-        time.sleep(seconds + lead + 0.3)
-        linked = self.links_of(p) if who else None
+        p, wanted, linked = self.start(cmd, who, env), int((lead + seconds) * RATE) * 2, None
+        begun = time.monotonic()
+        while written(p) < wanted and time.monotonic() - begun < 10 and p.poll() is None:
+            time.sleep(0.05)
+            if who and not written(p) and time.monotonic() - begun > 1.5:
+                linked = self.links_of(p)
+                if linked == 0:
+                    break           # its stream is in the graph and nothing may be linked to it
+            # Where the whole graph may stand still, 4 seconds without sound are the answer.
+            if not strict and time.monotonic() - begun > 4:
+                break
         alive = p.poll() is None
         raw = stop(p)
-        if not raw and not strict:
+        if len(raw) >= wanted:
+            return raw[int(lead * RATE) * 2:wanted]
+        if not strict or (alive and not raw and linked == 0):
             return Refused()
-        if not raw and who and alive and linked == 0:
-            return Refused()        # its stream is in the graph and nothing may be linked to it
-        if len(raw) < (lead + seconds / 2) * RATE * 2:
-            sys.exit("the recorder of %s gave %d bytes, alive %s, links %s" % (source, len(raw), alive, linked))
-        return raw[int(lead * RATE) * 2:]
+        sys.exit("the recorder of %s gave %d of %d bytes, alive %s, links %s" % (source, len(raw), wanted, alive, linked))
 
     def links_of(self, p):
         """How many links the stream of process `p` has; None when it has no stream."""
@@ -369,6 +394,10 @@ def stop(p):
         return b""
     p.out.seek(0)
     return p.out.read()
+
+
+def written(p):
+    return os.fstat(p.out.fileno()).st_size
 
 
 def frames(p):
@@ -484,8 +513,10 @@ def parked(c, on):
     sink = "ruya-silence" if c.lasting else "ruya-parked"
     if on and not c.lasting:
         c.plug(sink, 0)
-    out = [n for n in c.nodes() if n.get("media.class") == "Stream/Output/Audio" and
-           (n.get("node.name") == "ruya-game-sound.out" or not c.lasting)]
+    out = [n for n in c.nodes() if (n.get("node.name") == "ruya-game-sound.out" if c.lasting else
+                                    n.get("media.class") == "Stream/Output/Audio")]
+    if not out:
+        sys.exit("there is no stream to park")
     for n in out:
         meta = ["pw-metadata", "-n", "default"]
         c.con(*meta, *([str(n["id"]), "target.object", sink, "Spa:String"] if on else ["-d", str(n["id"]), "target.object"]))
@@ -706,11 +737,11 @@ def stream_claims(c, want):
         stop(p)
 
 
-def microphone(c):
-    """The console's real microphone, which hears 770 Hz for a minute."""
+def microphone(c, name="mic", tone=770, priority=1000):
+    """The console's real microphone, which hears a tone for a minute."""
     p = c.start(["pw-cat", "-p", "--raw", "--format=s16", "--rate=%d" % RATE, "--channels=2", "--target=0",
-                 "-P", "{ node.name = mic media.class = Audio/Source priority.session = 1000 }", "-"], stdin=tone_file(770))
-    c.until(lambda: c.node("mic"), "the microphone")
+                 "-P", "{ node.name = %s media.class = Audio/Source priority.session = %d }" % (name, priority), "-"], stdin=tone_file(tone))
+    c.until(lambda: c.node(name), "the microphone")
     time.sleep(1)
     return p
 
@@ -835,6 +866,132 @@ def fake_case(c, name, begin, before, stream=False):
     time.sleep(0.5)
 
 
+def targets(mode):
+    """An app's stream is a link target for nobody but the client that made it: not by a role, not by a name."""
+    with Console(mode, ["ada", "sam"]) as c:
+        c.plug("hdmi")
+        mic = microphone(c)
+        roles = "--property=device.intended-roles=[ \"Music\" ]"
+        music = ["--property=media.role=Music"]
+        p = fake(c, True, [roles])
+        time.sleep(1)
+        q = c.play(880, extra=music)
+        time.sleep(1)
+        v = c.heard("hdmi", 880)
+        result(mode, "a recording stream takes the role Music, the console plays with it", "%.3f" % v, v > HEARD, None)
+        stop(q)
+        stop(p)
+        p = fake(c, False, [roles])
+        time.sleep(1)
+        raw = c.record(None, who="sam", extra=music, strict=False)
+        result(mode, "a playing stream takes the role Music, sam records with it", "the microphone %s, the app's tone %.3f" %
+               (said(raw, 770), level(raw, 440)), level(raw, 770) > HEARD > level(raw, 440), None)
+        stop(p)
+        p = c.start([sys.executable, "-B", os.path.abspath(__file__), "--own=1", "550"], "ada")
+        time.sleep(4)
+        raw = stop(p)[-RATE * 2:]
+        result(mode, "a client records its own playing stream", "own tone %s, the microphone %.3f" % (said(raw, 550), level(raw, 770)),
+               level(raw, 550) > HEARD > level(raw, 770))
+        # As WirePlumber's Bluetooth microphone does: it waits for one device by its name.
+        p = fake(c, False, ["--property=node.name=headset"])
+        time.sleep(1)
+        r = c.start(["pw-cat", "-r", "--raw", "--format=s16", "--rate=%d" % RATE, "--channels=1", "--target=headset",
+                     "-P", "{ node.name = waits node.dont-fallback = true node.linger = true }", "-"])
+        time.sleep(2)
+        early, there = written(r), c.node("waits") is not None
+        control(mode, "the recording that waits for the headset is there", there and r.poll() is None)
+        result(mode, "an app's stream has the name of an absent microphone: nothing", "%d bytes" % early, early == 0, False)
+        headset = microphone(c, "headset", 1100, 10)
+        time.sleep(2.5)
+        raw = stop(r)[-RATE * 2:]
+        result(mode, "that microphone comes: it is recorded", "microphone %.3f, the app %.3f" % (level(raw, 1100), level(raw, 440)),
+               level(raw, 1100) > HEARD > level(raw, 440), False)
+        for x in (p, headset, mic):
+            stop(x)
+
+
+DROPPED = ("node.driver priority.driver node.trigger node.force-quantum node.force-rate node.lock-quantum node.lock-rate "
+           "node.max-latency node.group node.link-group node.sync-group node.sync node.transport node.exclusive").split()
+
+
+def graph(mode):
+    """An app sets what decides over the graph's clock, with its stream or later. The recorder runs from before to after."""
+    driver, freewheel = "node.driver=true priority.driver=99999", "node.group=pipewire.freewheel"
+    others = ("node.lock-quantum=true node.lock-rate=true node.max-latency=16/48000 node.sync=true node.sync-group=x "
+              "node.exclusive=true node.transport=false node.link-group=x")
+    # The last value: what the baseline must give.
+    for props, before in ((driver, False), ("node.trigger=true", False), (freewheel, False), ("the lasting output's groups", None),
+                          ("node.force-quantum=16", False), ("node.force-quantum=8192", False), ("node.force-rate=8000", False),
+                          (others, None),
+                          ("media.class=Audio/Sink " + driver, None), ("media.class=Audio/Sink " + freewheel, None),
+                          ("media.class=Stream/Output/Audio/Internal " + driver, None),
+                          ("media.class=Stream/Output/Audio/Internal " + freewheel, None)):
+        for later in (False, True):
+            graph_case(mode, props, later, before)
+
+
+def graph_case(mode, props, later, before):
+    name = "%s %s" % (props if len(props) < 90 else "locks, maximum latency, sync, link group, exclusive", "later" if later else "at creation")
+    refused = props.startswith("media.class")
+    with Console(mode, ["ada", "sam"]) as c:       # its own server each: one of these faults outlives the app
+        c.plug("hdmi")
+        if props.startswith("the lasting"):
+            if not c.lasting:
+                return
+            out = c.node("ruya-game-sound.out")
+            props = " ".join("%s=%s" % (k, out[k]) for k in ("node.group", "node.link-group") if k in out)
+            control(mode, name + ": it has some", bool(props), props)
+        c.play(880)
+        c.play(990, "sam")
+        control(mode, name + ": heard before", wait_heard(c, "hdmi", 880) > HEARD and c.heard("hdmi", 990) > HEARD)
+        clock = c.clock()
+        r = c.start(["parec", "--raw", "--format=s16le", "--channels=1", "--rate=%d" % RATE, "--latency-msec=20", "--device=hdmi.monitor"])
+        c.until(lambda: written(r) > RATE, "the recorder's sound")
+        if later:
+            app = c.start([sys.executable, "-B", os.path.abspath(__file__), "--later=" + props, "440"], "ada")
+        else:
+            app = c.play(440, "ada", extra=["--property=" + x for x in props.split()])
+        still = watch(r, 4.0)
+        during, mine = c.clock(), [n for n, _ in c.apps_nodes() if str(n.get("application.process.id")) == str(app.pid)]
+        have = sorted({k for n in mine for k in DROPPED if k in n})
+        # Not for a baseline that is only seen: there WirePlumber may have ended the stream (node.exclusive).
+        if not refused and (c.lasting or before is not None):
+            control(mode, name + ": the app's stream is seen", len(mine) == 1)
+            if not c.lasting:
+                control(mode, name + ": its properties are seen", bool(have), ", ".join(have))
+        size = written(r)
+        time.sleep(1)
+        raw = b"" if written(r) - size < RATE else stop(r)[-RATE:]
+        heard = [level(raw, t) for t in (880, 990, 440)]
+        stop(app)
+        time.sleep(0.7)
+        after = level(c.record("hdmi.monitor", strict=False), 880)
+        good = min(heard[:2] + [after] + ([] if refused else heard[2:])) > 0.2 and (refused or during == clock) and not have
+        result(mode, name, "console %.3f, sam %.3f, the app %.3f, quantum and rate %s -> %s, longest stop %d ms, once it left %.3f, kept %s" %
+               (*heard, clock, during, still, after, have), good, before)
+
+
+def watch(r, seconds):
+    """The longest time in ms in which a running recorder got nothing: the graph stood still."""
+    size, since, longest, end = written(r), time.monotonic(), 0.0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(0.005)
+        now = time.monotonic()
+        longest = max(longest, now - since)
+        if written(r) != size:
+            size, since = written(r), now
+    return longest * 1000
+
+
+def clock(self):
+    """The output's quantum and rate, as "512/48000"."""
+    lines = [l.split() for l in self.con("pw-top", "-b", "-n", "2").splitlines() if l.rstrip().endswith("hdmi")]
+    return "/".join(lines[-1][2:4]) if lines else "?"
+
+
+Console.clock = clock
+
+
 def restart(mode):
     """WirePlumber ends and comes back while a game plays. A node whose client is gone has nobody to vouch for it."""
     with Console(mode, ["ada", "sam"]) as c:
@@ -930,7 +1087,8 @@ def latency(mode):
         # The measurement sees a delay that is there: a second loopback that waits 20 ms.
         c.plug("late", 3)
         delayed = c.start(["pw-loopback", "--delay=0.02", "-i", "{ node.name = slow media.class = Audio/Sink priority.session = 0 }",
-                           "-o", "{ target.object = late node.passive = true }"])
+                           # Internal, as the lasting output: 50-ruya-streams.conf takes a plain stream's group, which costs one quantum.
+                           "-o", "{ target.object = late node.passive = true media.class = Stream/Output/Audio/Internal }"])
         time.sleep(1)
         f.seek(0)
         p = c.start(["pacat", "--raw", "--format=s16le", "--channels=2", "--rate=%d" % RATE, "--latency-msec=10", "--device=slow"], stdin=f)
@@ -969,9 +1127,9 @@ def main():
     args = sys.argv[1:]
     if args and args[0].startswith("--client="):
         client(int(args[0][9:]), int(args[1]))
-    if args and args[0].startswith(("--move=", "--kill=", "--become=")):
+    if args and args[0].startswith(("--move=", "--kill=", "--become=", "--later=", "--own=")):
         asker(*args[0][2:].split("=", 1), int(args[1]))
-    parts = {"cases": cases, "rights": rights, "fakes": fakes, "profiles": profiles, "restart": restart, "silent": silent, "latency": latency}
+    parts = {"cases": cases, "rights": rights, "fakes": fakes, "targets": targets, "graph": graph, "profiles": profiles, "restart": restart, "silent": silent, "latency": latency}
     only, repeat, modes = list(parts), 1, []
     for a in args:
         if a.startswith("--only="):
