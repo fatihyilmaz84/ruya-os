@@ -1495,7 +1495,7 @@ Item {
             tryVerify(() => find("controlsImportFile_0").activeFocus, 2000, "focus on the first")
             tryVerify(() => find("controlsImportFile_1") !== null, 2000)
             compare(find("controlsImportFile_1").value,
-                    Qt.locale("en").toString(new Date(1731412800 * 1000), "d MMM, hh:mm"))
+                    Qt.locale("en").toString(new Date(1731412800 * 1000), "hh:mm, d MMM"))
             compare(hintVerbs(), "accept Import|back Cancel")
             keyClick(Qt.Key_Up)
             verify(find("controlsImportFile_0").activeFocus, "Up clamps")
