@@ -3200,7 +3200,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+11"/>
         <source>These are the controls of %1. Yours don&apos;t change here.</source>
-        <translation>Bunlar %1 adlı oyuncunun kontrolleri. Seninkiler burada değişmez.</translation>
+        <translation>Bunlar %1 adlı oyuncunun kontrolleri. Sizinkiler burada değişmez.</translation>
     </message>
     <message>
         <location line="+18"/>
@@ -9136,7 +9136,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+13"/>
         <source>Move a stick for “%1”.</source>
-        <translation>“%1” için bir çubuğu oynat.</translation>
+        <translation>“%1” için bir çubuğu oynatın.</translation>
     </message>
 </context>
 <context>

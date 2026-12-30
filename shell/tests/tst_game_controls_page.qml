@@ -519,7 +519,7 @@ Item {
 
         function test_a_stick_in_the_capture_takes_one_button_back_data() {
             return [{ tag: "a game en", item: racer, lang: "en", text: "Move a stick for “Same as all games”.", value: "Same as all games" },
-                    { tag: "a game tr", item: racer, lang: "tr", text: "“Tüm oyunlarla aynı” için bir çubuğu oynat.", value: "Tüm oyunlarla aynı" },
+                    { tag: "a game tr", item: racer, lang: "tr", text: "“Tüm oyunlarla aynı” için bir çubuğu oynatın.", value: "Tüm oyunlarla aynı" },
                     { tag: "a ROM", item: rom, lang: "en", text: "Move a stick for “Same as DuckStation”.", value: "Same as DuckStation" }]
         }
         function test_a_stick_in_the_capture_takes_one_button_back(data) {
@@ -588,7 +588,7 @@ Item {
 
         function test_the_pages_say_whose_controls_these_are_data() {
             return [{ tag: "en a game", item: racer, lang: "en", text: "These are the controls of Ada. Yours don't change here." },
-                    { tag: "tr all games", item: "", lang: "tr", text: "Bunlar Ada adlı oyuncunun kontrolleri. Seninkiler burada değişmez." }]
+                    { tag: "tr all games", item: "", lang: "tr", text: "Bunlar Ada adlı oyuncunun kontrolleri. Sizinkiler burada değişmez." }]
         }
         function test_the_pages_say_whose_controls_these_are(data) {
             DeviceSettings.language = data.lang
