@@ -1499,7 +1499,7 @@ A seat whose profile is in no list (deleted, or not yet read) is drawn as the gr
 
 Sizes in `u`. No new token and no new component. At 100 % nothing changes but the edge of `SettingNote`. A 720p and a 1080p screen have the same layout.
 
-**As built.** The column rule is `Page.keepsColumn` (with `SettingsPane.minWidth` for the 480). A controls page's pane sets `twoLineRows`, which lets its rows take the forms below, and `rowsHeld` while the profile is still being read: a step or a toggle then does nothing and is not shown. The notes' stops and the low pane's peek are `SettingsPane`'s, so they hold in every pane.
+**As built.** The column rule is `Page.keepsColumn` (with `SettingsPane.minWidth` for the 480). A controls page's pane sets `twoLineRows`, which lets its rows take the forms below, and `rowsHeld` while the profile is still being read: a step or a toggle then does nothing and is not shown. The notes' stops and the low pane's peek are `SettingsPane`'s, so they hold in every pane. A note is a stop only where the pane holds it by itself (a taller one is never focused), and every note between it and its row counts into whether they fit together.
 
 **A page with a fixed left column** (Buttons and sticks, Controls in games, Remap buttons, a controller's page: 470; a stick: 760) keeps the column while the pane beside it gets at least **480**: content width - column - `spaceXxl` >= 480. Else the column is not drawn and the pane has the whole content width. At 16:9 a 470 column stays up to 150 % and goes at 200 %. A column that stays but is taller than the pane is drawn without its silhouette (and the gap under it).
 
