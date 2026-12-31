@@ -3,6 +3,8 @@
 # update-props block is read and they must name the same keys, every one with the value null:
 #   - node.rules in pipewire.conf.d/50-ruya-streams.conf (the console);
 #   - stream.rules in ruya-profile-pulse.conf (the profile's sound server).
+# The console's list has exactly one match, an app's mark (pipewire.client.access = !null). A match by class would hit
+# the console's own streams: without node.async they hear an output one quantum late.
 # A list that is not found is a finding. -SelfTest proves each rule on a temporary tree.
 #
 #   .\scripts\lint-stream-rules.ps1 [-SelfTest] [-Dir <the folder with those two>]
@@ -16,12 +18,15 @@ $Lists = @(
     @{ file = "pipewire.conf.d/50-ruya-streams.conf"; section = "node.rules" },
     @{ file = "ruya-profile-pulse.conf"; section = "stream.rules" })
 
+# What stands in "section = [ ... ]", without comments; "" when there is no such section.
+function Get-Section([string]$path, [string]$section) {
+    $text = ([IO.File]::ReadAllText($path) -replace "`r", "") -replace '(?m)#.*$', ''
+    return [regex]::Match($text, "(?ms)^$([regex]::Escape($section))\s*=\s*\[(.*?)^\]").Groups[1].Value
+}
+
 # The "key = value" lines of the section's one update-props block, or $null when there is no such list.
 function Get-DropList([string]$path, [string]$section) {
-    $text = ([IO.File]::ReadAllText($path) -replace "`r", "") -replace '(?m)#.*$', ''
-    $part = [regex]::Match($text, "(?ms)^$([regex]::Escape($section))\s*=\s*\[(.*?)^\]")
-    if (-not $part.Success) { return $null }
-    $blocks = [regex]::Matches($part.Groups[1].Value, '(?s)update-props\s*=\s*\{(.*?)\}')
+    $blocks = [regex]::Matches((Get-Section $path $section), '(?s)update-props\s*=\s*\{(.*?)\}')
     if ($blocks.Count -ne 1) { return $null }
     $list = @{}
     foreach ($line in ($blocks[0].Groups[1].Value -split "`n")) {
@@ -52,6 +57,11 @@ function Find-StreamRuleFindings([string]$dir) {
             }
         }
     }
+    $matches_ = [regex]::Matches((Get-Section (Join-Path $dir $Lists[0].file) $Lists[0].section), '(?s)\bmatches\s*=\s*\[(.*?)\]')
+    $mark = '^\s*\{\s*pipewire\.client\.access\s*=\s*!null\s*\}\s*$'
+    if ($matches_.Count -gt 0 -and ($matches_.Count -ne 1 -or $matches_[0].Groups[1].Value -cnotmatch $mark)) {
+        $found.Add("$($Lists[0].file): the one match of $($Lists[0].section) is { pipewire.client.access = !null }, an app's mark")
+    }
     return $found
 }
 
@@ -59,8 +69,8 @@ if ($SelfTest) {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("ruya-lint-streams-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force (Join-Path $tmp "pipewire.conf.d") | Out-Null
     $script:ok = $true
-    function New-Rules([string]$section, [string[]]$lines) {
-        return "$section = [`n    {`n        matches = [ { media.class = `"x`" } ]`n        actions = {`n            update-props = {`n" +
+    function New-Rules([string]$section, [string[]]$lines, [string]$match = "{ pipewire.client.access = !null }") {
+        return "$section = [`n    {`n        matches = [ $match ]`n        actions = {`n            update-props = {`n" +
             (($lines | ForEach-Object { "                $_`n" }) -join "") + "            }`n        }`n    }`n]`n"
     }
     function Test-Case([string]$name, [string]$console, [string]$profile_, [int]$want, [string]$says) {
@@ -81,16 +91,24 @@ if ($SelfTest) {
         Test-Case "value" $console (New-Rules "stream.rules" @($two[0], "node.async = false")) 1 "node.async = false"
         Test-Case "no-section" $console (New-Rules "pulse.rules" $two) 1 "ruya-profile-pulse.conf: no list found"
         Test-Case "commented" (($console -split "`n" | ForEach-Object { "# $_" }) -join "`n") (New-Rules "stream.rules" $two) 1 "50-ruya-streams.conf: no list found"
+        $says = "the one match of node.rules"
+        $server = New-Rules "stream.rules" $two "{ pipewire.ruya.lasting-output = null }"
+        Test-Case "server-match" $console $server 0 ""
+        Test-Case "class-too" (New-Rules "node.rules" $two "`n{ pipewire.client.access = !null }`n{ media.class = `"Stream/Output/Audio`" }`n") $server 1 $says
+        Test-Case "class-and" (New-Rules "node.rules" $two "{ pipewire.client.access = !null media.class = `"x`" }") $server 1 $says
+        Test-Case "class-only" (New-Rules "node.rules" $two "{ media.class = `"x`" }") $server 1 $says
+        Test-Case "no-mark" (New-Rules "node.rules" $two "{ pipewire.client.access = null }") $server 1 $says
+        Test-Case "second-rule" ($console -replace '(?m)^\]', "    { matches = [ { media.class = `"x`" } ] }`n]") $server 1 $says
     } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
     if (-not $script:ok) { exit 1 }
-    Write-Host "    lint-stream-rules self-test: ok (a missing key, an extra one, a value that is not null and a list that is not found are caught)"
+    Write-Host "    lint-stream-rules self-test: ok (a missing key, an extra one, a value that is not null, a list that is not found and a console match but the mark are caught)"
     exit 0
 }
 
 $findings = @(Find-StreamRuleFindings $Dir)
 if ($findings.Count -gt 0) {
     foreach ($f in $findings) { Write-Host "    $f" -ForegroundColor Yellow }
-    Write-Host "    the two lists of ADR-074 point 2 must drop the same properties" -ForegroundColor Yellow
+    Write-Host "    ADR-074 point 2: the two lists drop the same properties, the console's from an app's streams only" -ForegroundColor Yellow
     exit 1
 }
 Write-Host "    lint-stream-rules: ok"
