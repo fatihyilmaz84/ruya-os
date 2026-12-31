@@ -16,6 +16,7 @@ RUYA_SDL3 name another library file. The PipeWire must be the one whose source t
 from. Prints one line per case, the time of each part, then "PROOF PASSED" or what failed (exit 1).
 """
 import array
+import contextlib
 import ctypes
 import json
 import math
@@ -105,14 +106,14 @@ def asker(wish, target, tone):
     sees its streams). "kill": it asks the server to end the stream with the number `target`. "become": it gives its own
     playing stream the class `target` and the highest priority, every 20 ms anew. "later": after a second it gives it the
     properties `target` ("a=1 b=2"), once; "renew", "remove" and "false" do that too, and at SIGUSR1 it makes a new stream,
-    takes the properties away or sets them to false. "strip" first takes the console's mark off its stream, says before and
-    after whether its server still has it there, and then does as "later". "loop": `target` is a number and properties; it
+    takes the properties away or sets them to false. "strip" first takes the console's mark off its stream, prints its
+    server's answer to that, and then does as "later". "loop": `target` is a number and properties; it
     keeps that many streams, gives each the properties once and makes a new one when the server ended it (or after 0.3 s),
     and says how many it made. "own": it records its own playing stream and prints that."""
     lib = ctypes.CDLL("libpulse.so.0")
     for f in ("pa_mainloop_new", "pa_mainloop_get_api", "pa_context_new_with_proplist", "pa_context_new", "pa_stream_new",
               "pa_context_move_sink_input_by_name", "pa_context_move_sink_input_by_index", "pa_context_kill_sink_input",
-              "pa_proplist_new", "pa_stream_proplist_update", "pa_stream_proplist_remove", "pa_context_get_sink_input_info"):
+              "pa_proplist_new", "pa_stream_proplist_update", "pa_stream_proplist_remove"):
         getattr(lib, f).restype = ctypes.c_void_p
     lib.pa_stream_writable_size.restype = ctypes.c_size_t
     spec = (ctypes.c_uint32 * 3)(3, RATE, 2)            # pa_sample_spec: s16le, the rate, a byte of channels
@@ -149,8 +150,8 @@ def asker(wish, target, tone):
             lib.pa_proplist_sets(props, key.encode(), value.encode())
         lib.pa_stream_proplist_update(stream, 2, props, None, None)     # PA_UPDATE_REPLACE
 
-    def take(stream, keys):
-        lib.pa_stream_proplist_remove(stream, (ctypes.c_char_p * (len(keys) + 1))(*(k.encode() for k in keys), None), None, None)
+    def take(stream, keys, done=None):
+        lib.pa_stream_proplist_remove(stream, (ctypes.c_char_p * (len(keys) + 1))(*(k.encode() for k in keys), None), done, None)
 
     if wish == "loop":
         many, *items = target.split()
@@ -183,32 +184,6 @@ def asker(wish, target, tone):
                 print("made %d" % made, flush=True)
             time.sleep(0.002)
 
-    class Info(ctypes.Structure):                       # pa_sink_input_info, up to the properties
-        _fields_ = [("index", ctypes.c_uint32), ("name", ctypes.c_char_p), ("owner_module", ctypes.c_uint32),
-                    ("client", ctypes.c_uint32), ("sink", ctypes.c_uint32), ("spec", ctypes.c_uint32 * 3),
-                    ("channels", ctypes.c_uint8), ("map", ctypes.c_int * 32),
-                    ("volumes", ctypes.c_uint8), ("volume", ctypes.c_uint32 * 32),
-                    ("buffer_usec", ctypes.c_uint64), ("sink_usec", ctypes.c_uint64), ("resample", ctypes.c_char_p),
-                    ("driver", ctypes.c_char_p), ("mute", ctypes.c_int), ("proplist", ctypes.c_void_p)]
-
-    def marked(stream):
-        """1 when the server has the console's mark on this stream, 0 when not."""
-        seen, done = [], []
-
-        def got(_c, info, end, _u):
-            if end:
-                done.append(True)
-            elif info:
-                lib.pa_proplist_contains.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-                seen.append(lib.pa_proplist_contains(info.contents.proplist, b"pipewire.client.access"))
-        back = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(Info), ctypes.c_int, ctypes.c_void_p)(got)
-        lib.pa_context_get_sink_input_info(context, lib.pa_stream_get_index(stream), back, None)
-        end = time.monotonic() + 1
-        while not done and time.monotonic() < end:
-            turn()
-            time.sleep(0.001)
-        return seen[0] if seen else -1
-
     called = []
     signal.signal(signal.SIGUSR1, lambda *_: called.append(True))
     stream, given, moved, own = playing(), 0, False, None
@@ -229,9 +204,7 @@ def asker(wish, target, tone):
             if given > RATE and not moved:
                 moved = True
                 if wish == "strip":
-                    print("mark before %d" % marked(stream), flush=True)
-                    take(stream, ["pipewire.client.access"])
-                    print("mark after %d" % marked(stream), flush=True)
+                    take(stream, ["pipewire.client.access"], answer)
                 give(stream, wanted)
             elif called:
                 called.clear()
@@ -1110,8 +1083,8 @@ def graph_case(mode, props, how, before):
         after = [level(raw, t) for t in (880, 990, 1540)]
         stop(third)
         if how.startswith("later, mark"):
-            control(mode, name + ": the server had the mark and lost it", "mark before 1" in said_ and "mark after 0" in said_,
-                    said_.strip().replace("\n", ", "))
+            # That the mark is really gone there, taken_case shows: the server lists what the console's node has.
+            control(mode, name + ": its server took the mark away", said_.strip() == "asked, answer 1", said_.strip())
         if refused:
             del heard[2], new[2]                        # its stream is destroyed
         wanted_clock = "256/48000" if capped else clock
@@ -1188,6 +1161,23 @@ def steady(mode):
                all(v >= GOOD and n == 0 for v, n in found))
 
 
+@contextlib.contextmanager
+def changed_server(old, new):
+    """The folder of the design's configuration with one text of the profile's server changed."""
+    with tempfile.TemporaryDirectory() as folder:
+        config = folder + "/lasting-sound"
+        shutil.copytree(HERE + "/lasting-sound", config)
+        os.chmod(folder, 0o755)
+        server = config + "/pipewire/ruya-profile-pulse.conf"
+        with open(server) as f:
+            text = f.read()
+        if text.count(old) != 1:
+            sys.exit("the server's config has %r %d times" % (old, text.count(old)))
+        with open(server, "w") as f:
+            f.write(text.replace(old, new))
+        yield config
+
+
 def marks(mode):
     """An app takes the console's mark from its stream, or writes the marks itself."""
     if mode != "adr-074":
@@ -1197,6 +1187,23 @@ def marks(mode):
             graph_case(mode, cls + props, "later, mark taken away", None)
         for how in ("at creation", "later"):
             graph_case(mode, FORGED + props, how, None)
+    with changed_server("{ pipewire.ruya.lasting-output = null }", "{ pipewire.client.access = !null }") as config:
+        for wish in ("later", "strip"):
+            taken_case(mode, config, wish)
+
+
+def taken_case(mode, config, wish):
+    """Proof that the app can take the mark away: a server that goes by the mark protects the profile only until then."""
+    with Console(mode, ["ada"], config) as c:
+        c.plug("hdmi")
+        c.play(1320, "ada")
+        control(mode, "a server that goes by the mark, %s: heard before" % wish, wait_heard(c, "hdmi", 1320) > HEARD)
+        app = c.start([sys.executable, "-B", os.path.abspath(__file__), "--%s=node.trigger=true" % wish, "440"], "ada")
+        time.sleep(4)
+        found = level(c.record("hdmi.monitor", strict=False), 1320)
+        control(mode, "a server that goes by the mark, %s: another app of the profile %s" %
+                (("the app keeps it", "plays on") if wish == "later" else ("the app takes it away", "falls silent")),
+                found >= GOOD if wish == "later" else found < HEARD, "%.3f; %s" % (found, stop(app).decode().strip()))
 
 
 # ---- an app that makes new streams without end, each escaping by its class
@@ -1261,17 +1268,7 @@ def flatpak(mode):
     """A Flatpak app's mark is "flatpak", which its server puts in place of ours: the console must drop the same from it."""
     if mode != "adr-074":
         return
-    with tempfile.TemporaryDirectory() as folder:
-        config = folder + "/lasting-sound"
-        shutil.copytree(HERE + "/lasting-sound", config)
-        os.chmod(folder, 0o755)
-        server = config + "/pipewire/ruya-profile-pulse.conf"
-        with open(server) as f:
-            text = f.read()
-        if text.count('client.access = "ruya-profile"') != 1:
-            sys.exit("the server's config does not mark its clients once")
-        with open(server, "w") as f:
-            f.write(text.replace('client.access = "ruya-profile"', 'client.access = "flatpak"'))
+    with changed_server('client.access = "ruya-profile"', 'client.access = "flatpak"') as config:
         loops(mode, LOOPS[:2], config, "flatpak")
 
 
