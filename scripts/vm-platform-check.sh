@@ -2523,7 +2523,7 @@ mg_pyhold='import time; time.sleep(300)'
 # The portal's Spawn flags (org.freedesktop.portal.Flatpak): SANDBOX and EMPTY_APP.
 mg_flag_sandbox=4
 mg_flag_empty_app=256
-mg_units=""; mg_n=0; mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""; mg_a_before=""
+mg_std=""; mg_dir=""; mg_sc=""; mg_inst=""; mg_a_before=""
 
 mg_probe() { local who="$1"; shift; runuser -u "$who" -- python3 -I "$helpers/vm-platform-probe.py" "$@" 2>&1; }
 # mg_instance <uid> <app id> <a folder it must not be> [<unit>]: the newest instance's folder of the app once it is another
@@ -2586,7 +2586,7 @@ mg_stop() { [ -n "$1" ] && systemctl --user -M "$user@.host" stop "$(mg_scope "$
 mg_run() {
     local unit before
     before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
-    unit="ruya-check-manage-$mg_n"; mg_n=$((mg_n + 1)); mg_units="$mg_units $unit"
+    unit="ruya-check-manage-$BASHPID"   # one of its own: every caller has this in a $( ), where a counter is lost
     systemd-run --machine="$user@.host" --user --quiet --collect --no-ask-password --unit="$unit" -E QT_QPA_PLATFORM=offscreen \
         flatpak run "$@" </dev/null >/dev/null 2>&1
     mg_instance "$uid" "$image_app" "$before" "$unit"
@@ -2708,7 +2708,6 @@ check_manage_impersonations() {
     dir="$image_root/exports/share/dbus-1/services/$image_app.service"
     if [ -f "$dir" ]; then
         t0="$(date +%s)"
-        mg_units="$mg_units ruya-check-manage-activate"
         dir="$(fp_instance_dir "$run_user/$uid" "$image_app")"
         systemd-run --machine="$user@.host" --user --quiet --collect --no-ask-password --unit=ruya-check-manage-activate \
             busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su "$image_app" 0 </dev/null >/dev/null 2>&1
@@ -2936,9 +2935,7 @@ mg_std_drop() {
 
 # Every instance ends before anything is uninstalled: Flatpak keeps a runtime a running instance uses.
 mg_clean() {
-    local u
     systemctl kill --kill-whom=main --signal=SIGCONT ruya-session.service >/dev/null 2>&1
-    for u in $mg_units; do systemctl --user -M "$user@.host" stop "$u.service" </dev/null >/dev/null 2>&1; done
     stop_all "$image_app"
     mg_waiter_drop
     image_ext_clean

@@ -15010,6 +15010,9 @@ if tool == "probe":
     if m and i is None:
         print("manage connect FileNotFoundError")
         sys.exit(0)
+    if "term_held" in bugs and i and i.get("held"):   # the mode is stopped while a run it holds is up
+        st["held_term"] = True
+        os.kill(int(open(os.environ["FAKE_PIDFILE"]).read()), 15)
     request = ""   # the request of this probe's last Delete (the probe's own)
     for word in rest[1:]:
         if word == "register":
@@ -15077,7 +15080,7 @@ if tool == "systemd-run":
     st.setdefault("units", []).append(unit + ".service")
     cmd = next((o.split("=", 1)[1] for o in opts if o.startswith("--command=")), "")
     runs = app != MANAGER or command_runs(cmd, "--sandbox" in opts, var or any(o.startswith(("--runtime=", "--usr-path=")) for o in opts))
-    new_instance(app, "p1", False, keys, system_bus="--sandbox" not in opts, path="/var/lib/flatpak/app" if var else "/usr/lib/ruyaos/flatpak/app", runs=runs)
+    new_instance(app, "p1", False, keys, system_bus="--sandbox" not in opts, path="/var/lib/flatpak/app" if var else "/usr/lib/ruyaos/flatpak/app", runs=runs)["held"] = bool(cmd)
     save()
     sys.exit(0)
 if tool == "flatpak":
@@ -15122,7 +15125,7 @@ if tool == "systemctl":
     elif "restart" in args:
         st["restarted"], st["regranted"] = True, not st["held"]
     elif "is-active" in args:
-        # A run the check started (systemd-run --unit=ruya-check-manage-<n>) is active while the fake ran it; the rest is.
+        # A run the check started (systemd-run --unit=ruya-check-manage-<pid>) is active while the fake ran it; the rest is.
         up = not any(a.startswith("ruya-check-manage-") and a not in st.get("units", []) for a in args)
         if "--quiet" not in args:
             print("active" if up else "inactive")
@@ -15286,6 +15289,7 @@ mb_groups="no_binding,third_party,manage_open,leak_requested,role_ignored binds_
 manage "$mb/good" &
 FAKE_ARTWORK=false manage "$mb/artoff" &
 (FAKE_BUG=term manage "$mb/term" >/dev/null 2>&1; true) &
+(FAKE_BUG=term_held manage "$mb/termheld" >/dev/null 2>&1; true) &
 (MODE=clean FAKE_KEPT=false manage "$mb/clean") &
 for g in $mb_groups; do FAKE_BUG="$g" manage "$mb/bug-$g" & done
 wait
@@ -15323,6 +15327,9 @@ for want in "p1 is an admin" "Launch $mb_app through Session1: ruya-app-ruya-p1-
     expect_contains "platform manage: $want" "$out" "$want"
 done
 expect_lacks "platform manage: no FAIL when all is well" "$out" "FAIL"
+# Every run the check starts has a unit of its own: a name in use again fails on an image until the unit is collected.
+units="$(grep -o '"units": \[[^]]*\]' "$mb/good/state.json" | grep -o 'ruya-check-manage-[0-9]*')"
+[ -n "$units" ] && [ -z "$(echo "$units" | sort | uniq -d)" ] && pass "platform manage: every run of the check has a unit name of its own" || fail "platform manage: the runs' unit names: $(echo $units)"
 # RUY-1824: artwork is off for the mode (the fake fetches again after a DeleteArtwork when it is on) and as it was after
 # every end: a normal one, a TERM inside it, and `clean` after a killed run.
 expect_contains "platform manage: artwork is off for the mode" "$out" "PASS: artwork is off for the mode"
@@ -15334,6 +15341,8 @@ expect_contains "platform manage: artwork is off for the mode" "$out" "PASS: art
     && pass "platform manage: the conf is as shipped at the end" || fail "platform manage: the conf changed or its saved copy is left"
 [ ! -e "$mb/good/home/.var/app/$mb_app/data/ruya-check-waiter" ] && [ ! -e "$mb/term/home/.var/app/$mb_app/data/ruya-check-waiter" ] \
     && pass "platform manage: the waiter is removed at the end, also after a TERM" || fail "platform manage: the waiter is left in the app's data folder"
+grep -q '"held_term": true' "$mb/termheld/state.json" && ! grep -q "\"app\": \"$mb_app\"" "$mb/termheld/state.json" \
+    && pass "platform manage: a TERM while a run is held leaves no run of the manager" || fail "platform manage: after a TERM during a held run: $(grep -o '"inst": .\{0,300\}' "$mb/termheld/state.json" 2>/dev/null)"
 grep -q '"var": false' "$mb/good/state.json" && grep -q '"ext": false' "$mb/good/state.json" && grep -q '"held": false' "$mb/good/state.json" && grep -q '"std": false' "$mb/good/state.json" \
     && [ -e "$mb/good.romart.cleaned" ] && [ -e "$mb/bug-play_unanswered,seed_failed.romart.cleaned" ] \
     && pass "platform manage: the /var copy and the extension are removed, ruya-session goes on, the profile is deleted, the seed is removed (a failed one too)" \
