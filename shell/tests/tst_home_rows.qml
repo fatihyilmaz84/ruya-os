@@ -244,7 +244,7 @@ Item {
             tryCompare(column(), "pitch", 458)
             compare(topOf(find("homeRow_continue")), 670)
             compare(topOf(find("homeCards_continue")), 738)
-            compare(find("hintShade").y, 898)
+            tryCompare(find("hintShade"), "y", 898)     // it glides to its resting place
             const first = find("homeRow_continue").currentItem
             tryVerify(() => first.mapToItem(tc.shell, 0, 0).x === 96, 2000, "the first card at the safe area's edge")
             keyClick(Qt.Key_Down)
