@@ -85,8 +85,9 @@ Item {
             Input.mockClearProfileCalls()
         }
 
+        // Without StoredItems: the shell's sweep of removed games reads it at any time, asked by no page.
         function methods() {
-            return Input.mockProfileCalls().map(c => c.method)
+            return Input.mockProfileCalls().map(c => c.method).filter(m => m !== "StoredItems")
         }
         function to(source, target) {
             return { from: source, to: { type: "button", code: target } }
