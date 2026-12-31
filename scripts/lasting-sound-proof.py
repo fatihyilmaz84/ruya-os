@@ -1364,6 +1364,7 @@ def server_restart(mode):
         control(mode, "the profile's server restarts: sam is heard before", wait_heard(c, "hdmi", 1200) > HEARD)
         r = c.start(["parec", "--raw", "--format=s16le", "--channels=1", "--rate=%d" % RATE, "--latency-msec=20", "--device=hdmi.monitor"])
         c.until(lambda: written(r) > RATE, "the recorder's sound")
+        first = written(r) // 2 * 2             # a recorder's first 10 ms can be silent, before anything restarts
         for turn in (1, 2, 3):
             old = c.server_pid("ada")
             sink = c.node("ruya-game-sound", old)["id"]
@@ -1379,7 +1380,7 @@ def server_restart(mode):
             result(mode, "the profile's server restarts (%d): a new app, one sink" % turn, "%.3f, %s" % (v, ",".join(sinks)),
                    v >= GOOD and sinks == ["ruya-game-sound"])
             stop(app)
-        raw = stop(r)
+        raw = stop(r)[first:]
         v, gaps = level(raw, 1200), silent_blocks(raw, 1200)
         result(mode, "the profile's server restarts: sam is undisturbed", "%.3f, %d silent blocks in %.1f s" % (v, gaps, len(raw) / RATE / 2),
                v >= GOOD and gaps == 0)
