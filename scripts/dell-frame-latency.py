@@ -76,6 +76,29 @@ def clients(ss_text):
     return found
 
 
+def unix_sockets(pids, namespace, ss):
+    """The socket lists of every network namespace: a sandbox without network has its own, and only there are
+    both ends of its Wayland socket listed (RUY-2558, a .play game on the Dell)."""
+    seen = {}
+    for pid in pids:
+        ns = namespace(pid)
+        if ns and ns not in seen:
+            seen[ns] = ss(pid)
+    return "".join(seen.values())
+
+
+def net_namespace(pid):
+    try:
+        return os.readlink(f"/proc/{pid}/ns/net")
+    except OSError:     # gone, or a kernel thread
+        return None
+
+
+def ss_in(pid):
+    return subprocess.run(["nsenter", f"--net=/proc/{pid}/ns/net", "ss", "-xpn"], capture_output=True, text=True,
+                          check=True).stdout
+
+
 def symbol_offsets(data, names):
     """The file offsets of dynamic symbols of a 64-bit little-endian ELF, for uprobes."""
     if data[:6] != b"\x7fELF\x02\x01":
@@ -144,7 +167,7 @@ def record(seconds):
     lib = os.path.realpath(LIBRARY)
     with open(lib, "rb") as f:
         offs = symbol_offsets(f.read(), [ADVANCE, COMMITTED])
-    found = clients(subprocess.run(["ss", "-xpn"], capture_output=True, text=True, check=True).stdout)
+    found = clients(unix_sockets([p for p in os.listdir("/proc") if p.isdigit()], net_namespace, ss_in))
     before = {pid: threads(pid) for pid in found}
 
     def stop(signum, frame):
@@ -399,8 +422,8 @@ def report(r):
     out = [f"sender {r['sender']} (pid {r['sender_pid']}), a send before {r['sender_share']:.0%} of the commits",
            f"{r['seconds']:.1f} s after the first second, refresh {r['period_ms']:.2f} ms: {r['flips_per_s']:.1f} flips/s, "
            f"{r['commits_per_s']:.1f} frames/s committed in {r['buffers']} buffers",
-           f"{r['flips']} flips: {r['new']} with a new frame, {r['repeats']} repeat one; missed flips {r['missed']}; "
-           f"frames never shown {r['never_shown']}",
+           f"{r['flips']} flips: {r['new']} with a new frame, {r['repeats']} repeat one; missed flips {r['missed']} "
+           f"(refreshes without one: a game slower than the screen has many); frames never shown {r['never_shown']}",
            line("age on screen (send to vblank)", "age_on_screen"),
            line("age on screen, every flip", "age_every_flip"),
            line("age at the flip call", "age_at_flip_call"),

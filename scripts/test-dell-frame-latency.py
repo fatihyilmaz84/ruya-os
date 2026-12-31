@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Host test of scripts/dell-frame-latency.py (RUY-2558): a trace to figures, a missed flip, a repeat, a frame
-never shown, and every broken link an error. The trace's lines have the format the Dell's kernel 7.3 prints
-(its uprobe, syscall and drm events); the timings are made here, so the figures are known. Run by
-scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines; exit 1 on a failure."""
+never shown, and every broken link an error. Most traces are made here, in the line format the Dell's kernel 7.3
+prints (its uprobe, syscall and drm events), so the figures are known; test-dell-frame-latency.trace is 0.3 s
+recorded on the Dell (SuperTuxKart, image 0.0.138), cut to that game's sends. Run by scripts/test-vm-checks.sh. Prints "    ok   ..." and "    FAIL ..." lines; exit 1 on a failure."""
 import importlib.util
 import os
 import struct
@@ -141,6 +141,32 @@ u_str ESTAB 0 0 * 701 * 700 users:(("supertuxkart",pid=900,fd=30))
 got = lat.clients(ss)
 check("the Wayland clients of ruya-shell, their sockets only",
       got == {900: ("supertuxkart", {5, 9}), 950: ("xwayland-satell", {7})}, got)
+
+
+# A sandbox without network has its own network namespace, and only its socket list holds its Wayland socket.
+spaces = {1: "net:[1]", 5: "net:[1]", 9: "net:[2]", 11: None}
+host = "".join(row + "\n" for row in ss.splitlines() if "xwayland" not in row and "601" not in row)
+sandbox = """u_str ESTAB 0 0 /run/ruya-wayland/.staging/ruya-p5 800 * 801 users:(("ruya-shell",pid=2280,fd=76))
+u_str ESTAB 0 0 * 801 * 800 users:(("SuperMarioWorld",pid=19979,fd=14))
+"""
+asked = []
+listed = lat.unix_sockets([1, 5, 9, 11], spaces.get, lambda pid: asked.append(pid) or {1: host, 9: sandbox}[pid])
+got = lat.clients(listed)
+check("a game in its own network namespace is found, each namespace read once",
+      asked == [1, 9] and got == {900: ("supertuxkart", {5, 9}), 19979: ("SuperMarioWorld", {14})}, (asked, got))
+
+with open(os.path.join(here, "test-dell-frame-latency.trace"), encoding="utf-8") as f:
+    recorded = f.read()
+r = lat.analyze(recorded, skip=0.05)
+check("the recorded trace: 60 Hz, none missed, its game named",
+      r["flips"] == 14 and r["new"] == 14 and r["missed"] == 0 and r["buffers"] == 3 and r["sender"] == "supertuxkart", r)
+check("the recorded trace: 48.6 ms on screen, two refreshes of them after the latch",
+      near(r["age_on_screen"]["mean"], 48.6) and near(r["latch_to_screen"]["mean"], 32.6), r)
+try:
+    lat.analyze(without(recorded, ": commit:", 8), skip=0.05)
+    check("the recorded trace without one commit is an error", False)
+except lat.Broken as e:
+    check("the recorded trace without one commit is an error", "no commit brought one" in str(e), e)
 
 
 def elf():
