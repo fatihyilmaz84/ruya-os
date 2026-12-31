@@ -1,0 +1,119 @@
+# Every package the app runtime org.ruyaos.BasePlatform may hold files of (ADR-015 A5.3): `<package> <reason>`. A package
+# that is not here, and one here that gives nothing, fails the build. A new one means Fedora or `roots` changed what the
+# runtime links to: look at why before adding it. `<-` means "is linked by".
+
+# --- asked for by roots
+filesystem the link /usr/sbin
+glibc the C library, the loader and ldconfig
+glibc-common the locale C.UTF-8
+libdrm the kernel's graphics interface, and AMD's chip names
+mesa-dri-drivers OpenGL for AMD, Intel, nouveau and llvmpipe
+mesa-libEGL EGL, on libglvnd
+libwayland-server <- the Wayland library of NVIDIA's driver
+pulseaudio-libs sound
+qt6-qtbase Qt Core, DBus and Network (Qml links Network)
+qt6-qtbase-gui Qt Gui, OpenGL, the Wayland client and the JPEG plugin
+qt6-qtdeclarative Qt Qml and Quick
+qt6-qtimageformats the WebP plugin
+tzdata time zones
+xkeyboard-config keyboard maps
+
+# --- fonts: fontconfig and each font package's rule for a font of the console
+abattis-cantarell-fonts a font's rule
+abattis-cantarell-vf-fonts a font's rule
+adwaita-mono-fonts a font's rule
+adwaita-sans-fonts a font's rule
+fontconfig finds the console's fonts <- Qt Gui
+google-noto-sans-fonts a font's rule
+google-noto-sans-vf-fonts a font's rule
+open-sans-fonts a font's rule
+
+# --- Qt links to
+dbus-libs D-Bus <- Qt DBus, libpulse
+double-conversion numbers as text <- Qt Core
+freetype glyphs <- Qt Gui, fontconfig
+glib2 the event loop <- Qt Core, HarfBuzz, libproxy
+harfbuzz text shaping <- Qt Gui
+krb5-libs <- Qt Network, libcurl
+libX11 <- Qt Gui, Mesa's EGL
+libb2 hashes <- Qt Core
+libbrotli <- Qt Network, FreeType
+libglvnd chooses the OpenGL driver <- libEGL, libGLX, libOpenGL
+libglvnd-egl EGL for apps <- Qt Gui
+libglvnd-glx <- Qt Gui
+libglvnd-opengl OpenGL for apps <- Qt Gui
+libicu Unicode and languages <- Qt Core
+libjpeg-turbo <- the JPEG plugin
+libpng <- Qt Gui
+libproxy <- Qt Network
+libwayland-client <- the Wayland client, Mesa's EGL
+libwayland-cursor <- the Wayland client
+libwayland-egl <- the Wayland client
+libwebp <- the WebP plugin
+libxkbcommon <- Qt Gui
+libzstd <- Qt Core, Mesa
+openssl-libs <- Qt Core, libcurl
+pcre2-utf16 regular expressions <- Qt Core
+systemd-libs <- Qt Core, libpulse, libdbus
+zlib-ng-compat <- Qt Core, Mesa and many others
+
+# --- Mesa links to
+elfutils-libelf <- Mesa's drivers
+expat <- Mesa
+libX11-xcb <- Mesa's EGL
+libedit <- LLVM
+libpciaccess <- libdrm
+libxcb <- Mesa, libX11
+libxshmfence <- Mesa's drivers
+llvm-libs shaders in software and for AMD <- Mesa's drivers
+lm_sensors-libs <- Mesa's drivers
+mesa-libgbm <- Mesa's EGL
+spirv-tools-libs <- Mesa's drivers
+
+# --- libpulse links to
+flac-libs <- libsndfile
+gsm <- libsndfile
+lame-libs <- libsndfile
+libasyncns <- libpulse
+libogg <- libsndfile
+libsndfile <- libpulse
+libvorbis <- libsndfile
+mpg123-libs <- libsndfile
+opus <- libsndfile
+
+# --- libproxy links to (through libcurl)
+cyrus-sasl-lib <- openldap
+duktape <- libproxy
+keyutils-libs <- krb5
+libcbor <- libfido2
+libcom_err <- krb5
+libcurl <- libproxy
+libevent <- openldap
+libfido2 <- libssh
+libidn2 <- libcurl
+libnghttp2 <- libcurl
+libnghttp3 <- libcurl
+libpsl <- libcurl
+libssh <- libcurl
+libunistring <- libidn2
+libxcrypt <- cyrus-sasl-lib
+ngtcp2 <- libcurl
+ngtcp2-crypto-ossl <- libcurl
+openldap <- libcurl
+
+# --- the libraries under all of them
+bzip2-libs <- FreeType
+graphite2 <- HarfBuzz
+libXau <- libxcb
+libXext <- libGLX
+libblkid <- libmount
+libffi <- glib2, libwayland-client, LLVM
+libgcc the compiler's library <- nearly all
+libgomp <- libb2
+libmount <- glib2
+libselinux <- glib2
+libstdc++ the C++ library <- Qt, Mesa, LLVM
+libxml2 <- fontconfig, LLVM
+ncurses-libs <- libedit
+pcre2 <- glib2
+xz-libs <- libxml2

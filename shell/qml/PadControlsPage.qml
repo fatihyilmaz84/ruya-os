@@ -30,6 +30,25 @@ Page {
     glyphFamily: family
     glyphConfirmMode: String(Input.confirmButtons[padId] ?? "family")
 
+    // Whose controls these are, one line over the page's content while a guest or another player navigates (RUY-2500):
+    // outside the rows, so it is in view from the start at every size. The page leaves `whoseHeight` over its pane (and
+    // whatever stands beside it). `whoseInColumn`: the page's left column says it instead. A long name gives way,
+    // never the words.
+    property bool whoseInColumn: false
+    readonly property real whoseHeight: whoseText.visible ? whoseText.height : 0
+    NamedText {
+        id: whoseText
+        objectName: "whoseLine"
+        visible: !padPage.whoseInColumn && !padPage.unread && words !== ""
+        width: parent?.width ?? 0
+        leftPadding: Theme.spaceL * padPage.u
+        rightPadding: Theme.spaceL * padPage.u
+        words: GameControls.whoseLine
+        subject: ControllerPads.playerName(GameControls.owner)
+        color: Theme.text
+        font.pixelSize: Theme.typeCaption * padPage.u
+    }
+
     Component.onCompleted: GameControls.show(padId, itemKey, runBy)
     onCoveredChanged: if (!covered) GameControls.showAgain(padId, itemKey, runBy)
 

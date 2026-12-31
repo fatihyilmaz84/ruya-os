@@ -14,7 +14,7 @@
 #                                linux-bash section proves the pattern on real and fake command lines)
 # The list is what the fixtures need beyond a minimal fedora:44 container, found by running them there as a non-root
 # user until the case list equalled CI's (RUY-1968: python3 and cmp), plus pgrep for `builds`, setsid for test-vm-checks.sh's runner (with pgrep's pkill)
-# and git and flock for its ci-services-linux section; each entry is a command
+# and git and flock for its ci-services-linux section, and gcc, flatpak, ostree and unshare for base-runtime (RUY-2549); each entry is a command
 # and the package that has it.
 set -u
 needs=(
@@ -24,6 +24,10 @@ needs=(
     setsid:util-linux-core
     flock:util-linux-core
     git:git-core
+    gcc:gcc
+    flatpak:flatpak
+    ostree:ostree
+    unshare:util-linux-core
 )
 
 # A real build is a process whose command line STARTS with podman build (build.sh, lib-flatpak-repo.sh; also through sudo

@@ -5,5 +5,7 @@ shell/kit
 shell/cmake
 apps
 image/flatpak
+# the app runtime of the image's own packages: no app is built with it yet (ADR-015 A5)
+!image/flatpak/runtime/*
 # the host build folders, as .containerignore
 !apps/*/build*

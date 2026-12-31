@@ -149,42 +149,10 @@ FROM play-runners AS play-runners-check
 COPY --from=services-build /tools/ruya-pack /tools/ruya-pack
 RUN bash /src/play/install-runners.sh check /tools/ruya-pack /out/usr/lib/ruyaos/play /meta/usr/lib/ruyaos/play
 
-# ---- The image's Flatpak installation `ruyaos` (ADR-048 A15.6, ADR-015 A1.2/A2; RUY-1643) ----------
-# Read-only on the console, no remote: the KDE runtime and its GL extension, the org.ruyaos.Platform
-# extension and the first-party apps. image/flatpak/build-installation.sh does each step; the final
-# stage only copies results (flatpak there would write /var). Two layers: the runtime (this stage,
-# which changes only with image/flatpak/pins or the script) and the first-party delta.
-# `flatpak-platform`: every `ship` ref of the pins from Fedora's OCI image by digest, installed where
-# ruyaos.conf points (the same file the image ships), remotes deleted, checked; /meta holds the tree's
-# list, the base of the delta (stage only).
-FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS flatpak-platform
-RUN dnf -y install --setopt=install_weak_deps=False flatpak && dnf clean all
-COPY image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf /etc/flatpak/installations.d/ruyaos.conf
-COPY image/flatpak/build-installation.sh image/flatpak/pins /src/flatpak/
-RUN bash /src/flatpak/build-installation.sh platform /src/flatpak/pins /meta/flatpak-platform.list
-
-# `first-party-tools`: flatpak-builder on top of flatpak-platform. Not part of the image: scripts/build.sh
-# runs it (`podman run --privileged`, scripts/lib-flatpak-repo.sh) before `podman build` to build the
-# extension and the apps into output/flatpak-repo, because bwrap cannot start inside `podman build`
-# (/proc/sys is read-only there). The SDK it builds with stays in a named volume, never in a layer.
-FROM flatpak-platform AS first-party-tools
-RUN dnf -y install --setopt=install_weak_deps=False flatpak-builder && dnf clean all
-
-# `first-party`: output/flatpak-repo (bind-mounted, made by scripts/build.sh; a plain `podman build`
-# without it fails here) installed from file:// (no GPG: the image's signature covers the result), remotes
-# deleted, the whole installation checked (every manager-apps id installed), then /delta: only the paths
-# new or changed since flatpak-platform's list, so an app-only rebuild leaves the runtime layer as it is,
-# and the reserved refs ruya-store holds every deploy to (/usr/share/ruyaos/flatpak/reserved-refs, made
-# from the tree and the baseline's flatpak_shared_extension_points with python3; ADR-048 A15 (m)).
-FROM flatpak-platform AS first-party
-RUN dnf -y install --setopt=install_weak_deps=False python3 && dnf clean all
-COPY image/rootfs/usr/share/ruyaos/platform/manager-apps /src/manager-apps
-COPY image/security-baseline.json /src/security-baseline.json
-RUN --mount=type=bind,source=output/flatpak-repo,target=/src/repo \
-    bash /src/flatpak/build-installation.sh install /src/flatpak/pins /src/repo /src/manager-apps /meta/flatpak-platform.list /delta /src/security-baseline.json
-
-# ---- OS image -----------------------------------------------------------------------
-FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION}
+# ---- The console's packages ---------------------------------------------------------
+# Every package of the image. The final stage starts from it, and base-runtime takes the files of our
+# app runtime out of it, so shell and apps have the same bytes (ADR-015 A5).
+FROM quay.io/fedora/fedora-bootc:${FEDORA_VERSION} AS os-packages
 # ARG RUYA_VERSION is declared further down, just before its first use: buildah puts a declared
 # build arg's value into every later RUN's cache key, so a new version number here rebuilt the
 # package layers on every image (RUY-771, 0.0.90).
@@ -202,13 +170,85 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
 RUN --mount=type=bind,source=image/build,target=/ctx/build \
     /ctx/build/50-slim.sh
 
+# ---- The app runtime org.ruyaos.BasePlatform (ADR-015 A5, RUY-2549) ------------------
+# The files image/flatpak/runtime/roots names and what they link to, copied out of os-packages, checked
+# and exported as the one commit of /out/repo. Nothing is downloaded for it: three small files are carried
+# in image/flatpak/runtime/files. qt6-qtdeclarative-devel has qmlimportscanner, for the stage after it.
+FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS base-runtime
+RUN dnf -y install --setopt=install_weak_deps=False flatpak ostree python3 qt6-qtdeclarative-devel \
+    && dnf clean all
+COPY image/flatpak/runtime /src/runtime
+RUN --mount=type=bind,from=os-packages,target=/os,ro \
+    set -eu; r() { python3 -I -B /src/runtime/build-runtime.py "$@"; }; mkdir /out; \
+    r table /os > /os.table; \
+    r collect /os /os.table /src/runtime /out; \
+    r bytes /out/contents /out/tree /os /src/runtime; \
+    r links /out; r nvidia /out /os /os.table; \
+    r metadata /src/runtime/metadata /os/usr/lib/os-release; \
+    r size /out/tree /src/runtime/budget; \
+    r export /out /src/runtime/metadata /out/repo
+
+# Every QML module the kit and the first-party apps import is in the runtime. A stage of its own, used by
+# first-party: a changed QML file does not build the runtime again.
+FROM base-runtime AS base-runtime-qml
+RUN --mount=type=bind,source=shell/kit,target=/src/kit --mount=type=bind,source=apps,target=/src/apps \
+    python3 -I -B /src/runtime/build-runtime.py qml /out/tree /usr/lib64/qt6/libexec/qmlimportscanner /src/kit /src/apps > /qml-checked \
+    && cat /qml-checked
+
+# ---- The image's Flatpak installation `ruyaos` (ADR-048 A15.6, ADR-015 A1.2/A2; RUY-1643) ----------
+# Read-only on the console, no remote: the KDE runtime and its GL extension, our own runtime (no app uses
+# it yet), the org.ruyaos.Platform extension and the first-party apps.
+# image/flatpak/build-installation.sh does each step; the final stage only copies results (flatpak there would write /var). Three layers: the KDE runtime (this
+# stage, which changes only with image/flatpak/pins or the script), our runtime and the first-party delta.
+# `flatpak-platform`: every `ship` ref of the pins from Fedora's OCI image by digest, installed where
+# ruyaos.conf points (the same file the image ships), remotes deleted, checked; /meta holds the tree's
+# list, the base of the delta (stage only).
+FROM registry.fedoraproject.org/fedora:${FEDORA_VERSION} AS flatpak-platform
+RUN dnf -y install --setopt=install_weak_deps=False flatpak && dnf clean all
+COPY image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf /etc/flatpak/installations.d/ruyaos.conf
+COPY image/flatpak/build-installation.sh image/flatpak/pins /src/flatpak/
+RUN bash /src/flatpak/build-installation.sh platform /src/flatpak/pins /meta/flatpak-platform.list
+
+# `first-party-tools`: flatpak-builder on top of flatpak-platform. Not part of the image: scripts/build.sh
+# runs it (`podman run --privileged`, scripts/lib-flatpak-repo.sh) before `podman build` to build the
+# extension and the apps into output/flatpak-repo, because bwrap cannot start inside `podman build`
+# (/proc/sys is read-only there). The SDK it builds with stays in a named volume, never in a layer.
+FROM flatpak-platform AS first-party-tools
+RUN dnf -y install --setopt=install_weak_deps=False flatpak-builder && dnf clean all
+
+# `flatpak-runtime`: our runtime from base-runtime's repository, a layer of its own (/runtime-delta): it changes
+# with the runtime's packages, not with an app. With it the list of those packages.
+FROM flatpak-platform AS flatpak-runtime
+RUN --mount=type=bind,from=base-runtime,source=/out,target=/base,ro \
+    install -Dm644 /base/runtime-packages /runtime-delta/usr/share/ruyaos/flatpak/runtime-packages \
+    && bash /src/flatpak/build-installation.sh runtime /src/flatpak/pins /base/repo /meta/flatpak-platform.list /runtime-delta /meta/flatpak-runtime.list
+
+# `first-party`: output/flatpak-repo (bind-mounted, made by scripts/build.sh; a plain `podman build`
+# without it fails here) installed from file:// (no GPG: the image's signature covers the result), remotes
+# deleted, the whole installation checked (every manager-apps id installed), then /delta: only the paths
+# new or changed since flatpak-runtime's list, so an app-only rebuild leaves the runtime layers as they are,
+# and the reserved refs ruya-store holds every deploy to (/usr/share/ruyaos/flatpak/reserved-refs, made
+# from the tree and the baseline's flatpak_shared_extension_points with python3; ADR-048 A15 (m)).
+FROM flatpak-runtime AS first-party
+RUN dnf -y install --setopt=install_weak_deps=False python3 && dnf clean all
+COPY --from=base-runtime-qml /qml-checked /meta/qml-checked
+COPY image/rootfs/usr/share/ruyaos/platform/manager-apps /src/manager-apps
+COPY image/security-baseline.json /src/security-baseline.json
+RUN --mount=type=bind,source=output/flatpak-repo,target=/src/repo \
+    bash /src/flatpak/build-installation.sh install /src/flatpak/pins /src/repo /src/manager-apps /meta/flatpak-runtime.list /delta /src/security-baseline.json
+
+# ---- OS image -----------------------------------------------------------------------
+FROM os-packages
+
 # The system runners' trees (about 2.2 GB) first, a layer that stays the same while the pins do.
 COPY --from=play-runners /out/ /
-# The ruyaos Flatpak installation (RUY-1643): the runtime layer (about 2.2 GB installed, the same while
-# image/flatpak/pins is), then the first-party delta (the extension, the apps, their new objects and refs).
+# The ruyaos Flatpak installation (RUY-1643): the KDE runtime's layer (about 2.2 GB installed, the same while
+# image/flatpak/pins is), our own runtime's (ADR-015 A5), then the first-party delta (the extension, the
+# apps, their new objects and refs).
 # The installation's configuration file ships as /usr/share/ruyaos/flatpak/ruyaos.conf (image/rootfs below);
 # tmpfiles.d/ruyaos.conf links it into /etc/flatpak/installations.d at every boot (RUY-1855).
 COPY --from=flatpak-platform /usr/lib/ruyaos/flatpak/ /usr/lib/ruyaos/flatpak/
+COPY --from=flatpak-runtime /runtime-delta/ /
 COPY --from=first-party /delta/ /
 COPY --from=shell-build /out/ /
 COPY --from=services-build /out/ /
@@ -245,6 +285,7 @@ RUN test -x /usr/lib/ruyaos/play/launcher/bin/ruya-play-launch \
 ARG RUYA_VERSION=0.0.0-dev
 RUN --mount=type=bind,source=image/build,target=/ctx/build \
     --mount=type=bind,source=image/rootfs,target=/ctx/rootfs \
+    --mount=type=bind,from=base-runtime,target=/ctx/base-runtime \
     cp -r --no-preserve=mode,ownership /ctx/rootfs/. / \
     && mkdir -p /usr/lib/ruyaos /usr/share/ruyaos/flatpak/no-user \
     && install -Dm644 /usr/share/ruyaos/looks/avatars/LICENSE-Avatars.txt /usr/share/licenses/ruyaos/LICENSE-Avatars.txt \
@@ -263,6 +304,9 @@ RUN --mount=type=bind,source=image/build,target=/ctx/build \
     && /ctx/build/92-branding.sh \
     && /ctx/build/95-var-tmpfiles.sh \
     && /ctx/build/98-guard.sh \
+    && r() { python3 -I -B /ctx/base-runtime/src/runtime/build-runtime.py "$@"; } \
+    && r bytes /ctx/base-runtime/out/contents /usr/lib/ruyaos/flatpak/runtime/org.ruyaos.BasePlatform/x86_64/f$(rpm -E %fedora)/active/files / /ctx/base-runtime/src/runtime \
+    && r table / > /tmp/image.table && r versions /usr/share/ruyaos/flatpak/runtime-packages /tmp/image.table \
     && /ctx/build/99-cleanup.sh
 
 LABEL containers.bootc=1 \
