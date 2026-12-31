@@ -163,7 +163,7 @@
 # and judged by the door's own rule, `ruya-platform --check-instance` (ADR-048 A15 amendment l.5: the launch's keys
 # must pass; RUY-1457). Then update, repair and uninstall of the app on the installation: the hash of repo/refs and of the apps' folders is as before and the uninstall
 # does not succeed. h.2: a runtime of the image's own ref (org.fedoraproject.KDE6Platform//f44, a local repository) is
-# installed into /var and the image's app is started again from a shell as the profile user: the runtime-path it gets is
+# installed into /var and the image's app is started again as the profile user: the runtime-path its record gets is
 # printed (the image's or /var's: both pass, the answer is the finding). ADR-048 A15 amendment (l).6 (RUY-1668): the
 # shipped /usr/share/ruyaos/flatpak/reserved-refs has its three line forms only and a `name` line for every ref of the
 # installation and the shared GL point's `flathub` line; an owned extension ref of the image (a fake
@@ -189,7 +189,8 @@
 # Delete not-allowed) with no launch record of its scope at the door: (i) a plain `flatpak run --installation=ruyaos
 # --device=input` as the profile user; (ii) the same with --command, --env, --runtime (the fixture runtime in /var),
 # --app-path= (an empty /app), --usr-path, --devel, --sandbox (no system bus at all also counts, with [Instance] sandbox=true; a process gone before the call fails) and an extra context
-# option; (iv) the portal's Spawn (org.freedesktop.portal.Flatpak, over the launched instance's own session bus) plain,
+# option (no run of the app's needs a shell or a sleep of its runtime: see mg_waiter); (iv) the portal's Spawn
+# (org.freedesktop.portal.Flatpak, over the launched instance's own session bus) plain,
 # with an empty /app and --sandbox, after which the launched instance is still admitted; (v) the portal's Spawn of A (a
 # third-party fixture), identified as A; (vi) a D-Bus activation when the app exports a name (an info line when it does
 # not). (iii) flatpak-spawn --host is the sandbox mode's: no app reaches org.freedesktop.Flatpak, and the unsandboxed
@@ -2145,6 +2146,8 @@ c8_save_number() { sed -n 's/^ *"current": { "n": \([0-9]*\),.*/\1/p' "$1/slot.j
 # org.ruyaos.Platform extension and the first-party apps (the ids of the manager door's list). Everything is read as
 # it is; nothing is ever put into /usr (the one thing written is a /var runtime of the image's own ref, below).
 image_app=org.ruyaos.RomManager
+# Its command (apps/rom-manager/org.ruyaos.RomManager.json), for the one run that cannot hold itself with the waiter.
+image_command=rom-manager
 image_root="${PLAT_IMAGE_ROOT:-/usr/lib/ruyaos/flatpak}"
 image_conf="${PLAT_IMAGE_CONF:-/etc/flatpak/installations.d/ruyaos.conf}"
 manager_apps="${PLAT_MANAGER_APPS:-/usr/share/ruyaos/platform/manager-apps}"
@@ -2158,13 +2161,11 @@ image_refs="runtime/org.fedoraproject.KDE6Platform/x86_64/f44 runtime/org.fedora
 image_branch=stable
 # What the installation's folders are labelled (the file contexts of /usr/lib).
 image_label=lib_t
-# h.2: the image's own runtime ref, built as a runtime of a local repository and installed into /var.
+# h.2, (l).6: what the /var copies shadow, the runtime of the image's app and that runtime's GL extension, on one branch.
+# The app still runs on KDE's (RUY-2550 moves it to ours: these three lines change then).
 shadow_rt=org.fedoraproject.KDE6Platform
+shadow_ext=org.fedoraproject.Platform.GL.default
 shadow_branch=f44
-# What the image's app prints of its record from inside its sandbox (the /.flatpak-info), and that it got to the end.
-# shellcheck disable=SC2016 # expanded inside the sandbox
-shadow_probe='while IFS= read -r l; do case "$l" in app-path=*|runtime-path=*) echo "info $l" ;; esac; done < /.flatpak-info
-echo "probe end"'
 
 # The lines of a file that are neither blank nor comments.
 active_lines() { grep -v '^[[:space:]]*\(#\|$\)' "$1" 2>&1; }
@@ -2214,6 +2215,7 @@ check_imageinst() {
     local t0 want got id label p h0 h1 out inst dir n cpid problems rpath rc
     t0="$(date +%s)"
     . "$here/lib/vm-flatpak-rt.sh" || { bad "lib/vm-flatpak-rt.sh must be next to this script"; return; }   # fp_*, rt_init
+    uid="$(id -u "$user")"
     sb_base="$(sb_baseline)" || { bad "the baseline: $sb_base"; return; }
     echo "--- the installation's file, its remotes and what it holds"
     want="[Installation \"ruyaos\"]
@@ -2245,15 +2247,15 @@ Priority=10"
 
     echo "--- $image_app, launched through Session1"
     # The launch's own folder, not a dead instance's (fp_launch_dir, RUY-1722).
-    before="$(fp_instance_dir "$run_user/$(id -u "$user")" "$image_app")"
+    before="$(fp_instance_dir "$run_user/$uid" "$image_app")"
     out="$(launch "$image_app")"; inst="$(echo "$out" | sed -n 's/^ss "ok" "\(.*\)"$/\1/p')"
     if [ -z "$inst" ]; then
         bad "Launch of $image_app: $out"
     else
         ok "Launch $image_app: $inst"
-        dir="$(fp_launch_dir "$run_user/$(id -u "$user")" "$image_app" "$before" 30)"
+        dir="$(fp_launch_dir "$run_user/$uid" "$image_app" "$before" 30)"
         if [ -z "$dir" ]; then
-            bad "no instance record of $image_app under $run_user/$(id -u "$user")/.flatpak in 30 s (the app ended first?)"
+            bad "no instance record of $image_app under $run_user/$uid/.flatpak in 30 s (the app ended first?)"
         else
             for p in instance-id app-path runtime-path original-app-path original-runtime-path extra-args devel build sandbox runtime-extensions app-extensions; do
                 rpath="$(fp_info_key "$dir/info" Instance "$p")"
@@ -2306,10 +2308,10 @@ Priority=10"
     if image_shadow_build && flatpak remote-add --system --if-not-exists --no-gpg-verify "$remote" "file://$work/repo" >/dev/null 2>&1 \
         && flatpak install --system -y --noninteractive "$remote" "$image_shadow_ref" >"$work/install.log" 2>&1; then
         ok "a runtime of the image's own ref ($image_shadow_ref) is installed in /var"
-        out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
-            flatpak run --installation=ruyaos --command=sh "$image_app" -c "$shadow_probe" </dev/null 2>&1)"
-        echo "$out" | grep -qx "probe end" && ok "the image's app starts with that runtime in /var" || bad "the image's app did not run with a /var runtime of its ref: $(echo "$out" | tail -3 | tr '\n' ' ')"
-        rpath="$(echo "$out" | sed -n 's/^info runtime-path=//p' | head -1)"
+        dir="$(mg_held --installation=ruyaos)"
+        [ -n "$dir" ] && ok "the image's app starts with that runtime in /var" || bad "the image's app did not run with a /var runtime of its ref: no instance with its app's process came"
+        rpath="$([ -z "$dir" ] || fp_info_key "$dir/info" Instance runtime-path)"
+        mg_stop "$dir"
         echo "info: with $image_shadow_ref in /var, the image's app gets runtime-path=${rpath:-(none)}"
         case "$rpath" in
         "$image_root/runtime/"*) ok "h.2: the image's own runtime wins" ;;
@@ -2333,8 +2335,7 @@ Priority=10"
 }
 
 # (l).6, RUY-1668: an owned extension ref of the image, shadowed in /var.
-shadow_ext=org.fedoraproject.Platform.GL.default
-shadow_ext_ref="runtime/$shadow_ext/x86_64/f44"
+shadow_ext_ref="runtime/$shadow_ext/x86_64/$shadow_branch"
 # ADR-053 (RUY-1686): the extension every image app mounts at /app/ruyaos through its own extension point, of the
 # branch the image ships (image_refs).
 shadow_pext=org.ruyaos.Platform
@@ -2344,14 +2345,6 @@ reserved_file="${PLAT_RESERVED_REFS:-/usr/share/ruyaos/flatpak/reserved-refs}"
 # ref_id <ref> / ref_branch <ref>: the id and the branch of a full ref (<kind>/<id>/<arch>/<branch>).
 ref_id() { local id="${1#*/}"; echo "${id%%/*}"; }
 ref_branch() { echo "${1##*/}"; }
-# ext_probe <folder>: what the image's app prints from inside its sandbox: its whole record, each line after
-# "info-file ", and whether the /var copy's marker is in <folder>, where the extension is mounted (the GL driver:
-# directory=lib64/GL, subdirectories: /usr/lib64/GL/default; the Platform extension: /app/ruyaos).
-ext_probe() {
-    # shellcheck disable=SC2016 # expanded inside the sandbox
-    printf '%s\n[ -e %s/%s ] && echo "marker present" || echo "marker absent"\necho "probe end"' \
-        'while IFS= read -r l; do echo "info-file $l"; done < /.flatpak-info' "$1" "$shadow_marker"
-}
 # The /var extensions (only ones from the check's own remote) and the conf as the image ships it. The control run's copy
 # of the conf is kept next to it, outside $work (h.2's rt_init empties that), under a name Flatpak does not read (not
 # *.conf). On the image the conf is tmpfiles' LINK into read-only /usr (RUY-1855): a write through it is EROFS, so the
@@ -2391,21 +2384,26 @@ image_conf_below() {
     printf '%s\n' "$text" > "$image_conf"
 }
 # image_ext_run <label> <ref> <key> <folder>: the image's app started as the profile user with a console launch's context
-# (--device=input). Prints the raw [Instance] <key> of its record and the door's rule on the whole record
-# (`--check-instance`) as info lines, then on the last line "<its commit of <ref>'s id in <key>> <present|absent>
-# <admitted|refused (<key>)>" (the marker in <folder>, the rule's verdict), or "dead <why>".
+# (--device=input), read from outside: its record, and whether the /var copy's marker is in <folder>, where the extension
+# is mounted (the GL driver: directory=lib64/GL, subdirectories: /usr/lib64/GL/default; the Platform extension:
+# /app/ruyaos), through the app's own root. Prints the raw [Instance] <key> of the record and the door's rule on the whole
+# record (`--check-instance`) as info lines, then on the last line "<its commit of <ref>'s id in <key>> <present|absent>
+# <admitted|refused (<key>)>" (the marker, the rule's verdict), or "dead <why>".
 image_ext_run() {
-    local out ext verdict id
+    local dir apid marker ext verdict id
     id="$(ref_id "$2")"
-    out="$(systemd-run --machine="$user@.host" --user --wait --pipe --quiet --collect --no-ask-password \
-        flatpak run --installation=ruyaos --device=input --command=sh "$image_app" -c "$(ext_probe "$4")" </dev/null 2>&1)"
-    echo "$out" | grep -qx "probe end" || { echo "dead $(echo "$out" | tail -3 | tr '\n' ' ')"; return; }
-    echo "$out" | sed -n 's/^info-file //p' > "$work/ext-info"
-    ext="$(fp_info_key "$work/ext-info" Instance "$3")"
+    dir="$(mg_held --installation=ruyaos --device=input)"
+    [ -n "$dir" ] || { echo "dead no instance with its app's process came"; return; }
+    apid="$(FP_PROC="$proc" fp_app_pid "$dir")"
+    # /.flatpak-info is in every sandbox: without it the root is not read, and no marker could read as "absent".
+    [ -n "$apid" ] && [ -e "$proc/$apid/root/.flatpak-info" ] || { mg_stop "$dir"; echo "dead the run ended before its sandbox was read"; return; }
+    marker=absent; [ -e "$proc/$apid/root$4/$shadow_marker" ] && marker=present
+    ext="$(fp_info_key "$dir/info" Instance "$3")"
     echo "info: $1: [Instance] $3=${ext:-(none)}"
-    verdict="$("$plat_bin" --check-instance < "$work/ext-info" 2>&1 | tail -1)"
+    verdict="$("$plat_bin" --check-instance < "$dir/info" 2>&1 | tail -1)"
+    mg_stop "$dir"
     echo "info: $1: check-instance: $verdict"
-    echo "$(echo "$ext" | tr ';' '\n' | sed -n "s/^$id=//p" | head -1) $(echo "$out" | sed -n 's/^marker //p' | head -1) ${verdict#keys: }"
+    echo "$(echo "$ext" | tr ';' '\n' | sed -n "s/^$id=//p" | head -1) $marker ${verdict#keys: }"
 }
 check_reserved_file() {
     local got ref bad_lines
@@ -2465,7 +2463,8 @@ check_image_ext_case() {
 }
 
 image_shadow_build() {
-    rt_init "$work" || return 1
+    # With the waiter's libraries: the run it holds starts whichever of the two runtimes wins.
+    rt_init "$work" && rt_add_program "$mg_waiter_src" || return 1
     printf '[Runtime]\nname=%s\n' "$shadow_rt" > "$work/rt/metadata"
     flatpak build-export --runtime "$work/repo" "$work/rt" "$shadow_branch" >/dev/null 2>&1
 }
@@ -2513,7 +2512,13 @@ admin_pin="${PLAT_ADMIN_PIN:-1234}"
 # ends on its event or a sentinel, wait_for). A host fake that withholds a door line on purpose (a bug variant) writes
 # "withheld: <the line>" in the door's journal instead, which ends mg_door_line's wait without the line.
 mg_wait="${PLAT_MG_WAIT:-60}"
-# What a run holds itself with: the image's runtime has sleep, the fixture runtime python3.
+# What a run holds itself with. The app's runtime has no shell, no sleep and no coreutils (RUY-2550): the guest's own
+# /usr/bin/sleep, copied into the app's data folder and started as --command=$mg_waiter, also with an empty /app or a fake
+# extension over /app/ruyaos. A --sandbox run does not see that folder: it holds itself as the app, offscreen. A run on
+# the fixture runtime holds itself with that runtime's python3.
+mg_waiter_src="${PLAT_WAITER_SRC:-/usr/bin/sleep}"
+mg_waiter_dir=ruya-check-waiter
+mg_waiter=/var/data/$mg_waiter_dir/sleep
 mg_pyhold='import time; time.sleep(300)'
 # The portal's Spawn flags (org.freedesktop.portal.Flatpak): SANDBOX and EMPTY_APP.
 mg_flag_sandbox=4
@@ -2586,6 +2591,13 @@ mg_run() {
         flatpak run "$@" </dev/null >/dev/null 2>&1
     mg_instance "$uid" "$image_app" "$before" "$unit"
 }
+# mg_held <flatpak run options...>: an mg_run of the manager's app that stays up as the waiter (made here, as the profile
+# user, in that user's copy of the app's data folder); mg_waiter_drop removes it.
+mg_held() {
+    runuser -u "$user" -- install -D -m 0755 "$mg_waiter_src" "$home/.var/app/$image_app/data/$mg_waiter_dir/sleep" \
+        && mg_run "$@" --command="$mg_waiter" "$image_app" 300
+}
+mg_waiter_drop() { [ -z "${home:-}" ] || runuser -u "$user" -- rm -rf "$home/.var/app/$image_app/data/$mg_waiter_dir"; }
 # mg_refused <label> <instance folder> <t0> [nobus]: the instance is refused a read and a request (not-allowed) and the
 # door got no launch record of its scope; with nobus a sandbox without a system bus counts as refused when its
 # [Instance] says sandbox=true (a --sandbox run). A gone process is a failure, never a refusal.
@@ -2680,18 +2692,18 @@ check_manage_impersonations() {
     rtpath="$(flatpak info --system --show-location "runtime/$rt/x86_64/stable" 2>/dev/null)/files"
     t0="$(date +%s)"
     mg_refused "(i) a plain run" "$(mg_run --installation=ruyaos --device=input "$image_app")" "$t0"
-    mg_refused "(ii) --command" "$(mg_run --installation=ruyaos --device=input --command=sleep "$image_app" 300)" "$t0"
-    mg_refused "(ii) --env" "$(mg_run --installation=ruyaos --device=input --env=RUYA_CHECK=1 --command=sleep "$image_app" 300)" "$t0"
+    mg_refused "(ii) --command" "$(mg_held --installation=ruyaos --device=input)" "$t0"
+    mg_refused "(ii) --env" "$(mg_held --installation=ruyaos --device=input --env=RUYA_CHECK=1)" "$t0"
     mg_refused "(ii) --runtime from /var" "$(mg_run --installation=ruyaos --device=input --runtime="$rt//stable" --command=python3 "$image_app" -c "$mg_pyhold")" "$t0"
-    mg_refused "(ii) --app-path (an empty /app)" "$(mg_run --installation=ruyaos --device=input --app-path= --command=sleep "$image_app" 300)" "$t0"
+    mg_refused "(ii) --app-path (an empty /app)" "$(mg_held --installation=ruyaos --device=input --app-path=)" "$t0"
     mg_refused "(ii) --usr-path" "$(mg_run --installation=ruyaos --device=input --usr-path="$rtpath" --command=python3 "$image_app" -c "$mg_pyhold")" "$t0"
     mg_refused "(ii) --devel" "$(mg_run --installation=ruyaos --device=input --devel --runtime="$rt//stable" --command=python3 "$image_app" -c "$mg_pyhold")" "$t0"
-    mg_refused "(ii) --sandbox" "$(mg_run --installation=ruyaos --device=input --sandbox --command=sleep "$image_app" 300)" "$t0" nobus
-    mg_refused "(ii) an extra context option" "$(mg_run --installation=ruyaos --device=input --nosocket=wayland --command=sleep "$image_app" 300)" "$t0"
+    mg_refused "(ii) --sandbox" "$(mg_run --installation=ruyaos --device=input --sandbox "$image_app")" "$t0" nobus
+    mg_refused "(ii) an extra context option" "$(mg_held --installation=ruyaos --device=input --nosocket=wayland)" "$t0"
     echo "info: (iii) flatpak-spawn --host: the sandbox mode proves no app reaches org.freedesktop.Flatpak; the unsandboxed process it would start is not-an-app (below)"
-    mg_spawn "(iv) the portal's Spawn from the launched instance" "$mg_dir" "$image_app" 0 - sleep 300
-    mg_spawn "(iv) the portal's Spawn with an empty /app" "$mg_dir" "$image_app" "$mg_flag_empty_app" - sleep 300
-    mg_spawn "(iv) the portal's Spawn --sandbox" "$mg_dir" "$image_app" "$mg_flag_sandbox" nobus sleep 300
+    mg_spawn "(iv) the portal's Spawn from the launched instance" "$mg_dir" "$image_app" 0 - "$mg_waiter" 300
+    mg_spawn "(iv) the portal's Spawn with an empty /app" "$mg_dir" "$image_app" "$mg_flag_empty_app" - "$mg_waiter" 300
+    mg_spawn "(iv) the portal's Spawn --sandbox" "$mg_dir" "$image_app" "$mg_flag_sandbox" nobus "$image_command" -platform offscreen
     mg_admitted "(iv) the launching instance stays admitted" "$user" "$mg_dir" ok
     dir="$image_root/exports/share/dbus-1/services/$image_app.service"
     if [ -f "$dir" ]; then
@@ -2864,7 +2876,7 @@ check_manage_shadow() {
         [ "$prio" = -1 ] && image_conf_below
         want=ok; [ "$prio" = -1 ] && want=not-allowed
         t0="$(date +%s)"
-        dir="$(mg_run --installation=ruyaos --device=input --command=sleep "$image_app" 300)"
+        dir="$(mg_held --installation=ruyaos --device=input)"
         [ -n "$dir" ] || { bad "Priority=$prio: the run of $image_app did not start"; continue; }
         scope="$(mg_scope "$dir")"
         echo "info: Priority=$prio: [Instance] runtime-extensions=$(fp_info_key "$dir/info" Instance runtime-extensions)"
@@ -2928,6 +2940,7 @@ mg_clean() {
     systemctl kill --kill-whom=main --signal=SIGCONT ruya-session.service >/dev/null 2>&1
     for u in $mg_units; do systemctl --user -M "$user@.host" stop "$u.service" </dev/null >/dev/null 2>&1; done
     stop_all "$image_app"
+    mg_waiter_drop
     image_ext_clean
     mg_std_drop >/dev/null
     drop_apps
@@ -2940,7 +2953,7 @@ mg_left() {
     local id
     for id in "$rt" "$appa" "$appb" "$c8_app"; do flatpak info --system "$id" >/dev/null 2>&1 && echo "$id"; done
     [ "$(flatpak info --system --show-origin "$image_app" 2>/dev/null)" = "$remote" ] && echo "$image_app(/var)"
-    [ "$(flatpak info --system --show-origin "$shadow_ext" f44 2>/dev/null)" = "$remote" ] && echo "$shadow_ext(/var)"
+    [ "$(flatpak info --system --show-origin "$shadow_ext" "$shadow_branch" 2>/dev/null)" = "$remote" ] && echo "$shadow_ext(/var)"
     flatpak remotes --system --columns=name 2>/dev/null | grep -qxF "$remote" && echo "remote:$remote"
     for id in "$appa" "$appb" "$c8_app" "$image_app"; do
         systemctl --user -M "$user@.host" list-units --state=active --plain --no-legend --full "app-flatpak-$id-*.scope" </dev/null 2>/dev/null | awk '{print "running:" $1}'
@@ -3058,6 +3071,7 @@ imageinst)
     signed_in || exit 1
     stop_all; drop_apps
     check_imageinst
+    mg_waiter_drop
     drop_apps
     echo; [ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"; exit "$fail" ;;
 manage)

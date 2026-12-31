@@ -14027,7 +14027,7 @@ cp "$here/../image/rootfs/usr/share/ruyaos/platform/manager-apps" "$ii/manager-a
 printf '%s\n' "flathub org.freedesktop.Platform.GL." "name org.fedoraproject.KDE6Platform" "name org.fedoraproject.Platform.GL" "name org.fedoraproject.Platform.GL.default" \
     "name org.ruyaos.BasePlatform" "name org.ruyaos.Platform" "name org.ruyaos.RomManager" "prefix org.fedoraproject.Platform.GL." "prefix org.ruyaos.Platform." > "$ii/reserved-refs"
 sed "s/@FIXTURE_NS@/$fixture_ns/g" > "$ii/fake.py" <<'PYEOF'
-import json, os, sys
+import json, os, shutil, sys
 sys.stdout.reconfigure(newline="\n")  # LF on a Windows host too
 tool, args = sys.argv[1], sys.argv[2:]
 bugs = set(os.environ.get("FAKE_BUG", "").split(","))
@@ -14046,7 +14046,6 @@ PEXT, PEXT_ID, PEXT_IMG, PEXT_VAR = "runtime/org.ruyaos.Platform/x86_64/0", "org
 EXTS = [(EXT, EXT_ID, "ext", EXT_IMG, EXT_VAR), (PEXT, PEXT_ID, "pext", PEXT_IMG, PEXT_VAR)]
 # vm-session-check.sh's runtime and the app `display` leaves on it (state flag "wclient", RUY-1722).
 RT, WCLIENT = "@FIXTURE_NS@.TestRuntime", "@FIXTURE_NS@.TestWaylandClient"
-line = " ".join(args)
 def flag(name):
     return os.path.exists(ii + "/state/" + name)
 def set_flag(name, on):
@@ -14057,7 +14056,7 @@ def set_flag(name, on):
         os.remove(path)
 def put(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "w").write(text)
+    open(path, "w", newline="\n").write(text)
 PENDING = ii + "/state/pending"
 def put_later(files):
     # [(path, text), ...] written at the check's next `sleep` (this fake's own, below): what the guest writes after Launch
@@ -14176,38 +14175,61 @@ if tool == "flatpak":
             print("error: opendir(%s/usr): No such file or directory" % d)
             sys.exit(1)
     sys.exit(0)  # remote-add, remote-delete, build-export, build-finish, override
-if tool == "systemd-run" and "ruyaos-shadow-marker" in line:
-    # (l).6 and ADR-053: the image's app started as the profile user, printing its whole record and whether the /var
-    # copy's marker is mounted where the probe looks (the GL driver's folder, or /app/ruyaos for the Platform extension):
-    # a /var copy wins when the conf puts ruyaos below the default installation (FAKE_BUG <flag>_wins: always,
-    # <flag>_never: never; <flag>_dead: the run dies). Its extra-args has --device=input only when the run was given it.
-    probed = "pext" if "/app/ruyaos/ruyaos-shadow-marker" in line else "ext"
-    if probed + "_dead" in bugs:
-        print("error: bwrap: no extension")
-        sys.exit(1)
-    prio = [l for l in open(ii + "/ruyaos.conf").read().splitlines() if l.startswith("Priority=")]
-    var = {f: flag(f) and f + "_never" not in bugs and (f + "_wins" in bugs or prio == ["Priority=-1"]) for _, _, f, _, _ in EXTS}
-    ctx = "--device=input;" if "--device=input" in args else ""
-    for l in ["[Application]", "name=" + APP, "", "[Instance]", "instance-id=4", "extra-args=%s--usb-list=;--usb-list=;" % ctx,
-              "runtime-extensions=%s=%s" % (EXT_ID, EXT_VAR if var["ext"] else EXT_IMG),
-              "app-extensions=%s=%s" % (PEXT_ID, PEXT_VAR if var["pext"] else PEXT_IMG)]:
-        print("info-file " + l)
-    print("marker present" if var[probed] else "marker absent")
-    print("probe end")
-    sys.exit(0)
 if tool == "systemd-run":
-    # h.2: the image's app started as the profile user, printing its record from inside the sandbox.
-    if "probe_dead" in bugs:
-        print("error: bwrap: no runtime")
-        sys.exit(1)
-    for p in ['"/run"', '"/var/run"', '"/usr/share/ruyaos/flatpak/no-user"']:
-        print("F: Not replacing %s with tmpfs, as it is reserved" % p)
+    # vm-platform-check.sh mg_held (h.2, (l).6, ADR-053): a held run of the image's app, which the check reads from outside
+    # (its record, its processes, its root). The app's runtime has no shell and no sleep (RUY-2550): only the waiter the
+    # check copied into the app's data folder starts, anything else ends at once. A /var runtime of its ref is the run's
+    # (h.2, FAKE_BUG shadow_loses: not; probe_dead: the run dies). A /var extension is mounted when the conf puts ruyaos
+    # below the default installation (<flag>_wins: always, <flag>_never: never; <flag>_dead: the run dies, <flag>_gone:
+    # its root cannot be read). Its extra-args has --device=input only when the run was given it.
+    if "flatpak" not in args:
+        sys.exit(0)
+    opts = args[args.index("flatpak") + 2:]
+    opts = opts[:opts.index(APP)]
+    cmd = next((o.split("=", 1)[1] for o in opts if o.startswith("--command=")), "")
+    # (a native python on Windows gets /var/data/... rewritten to a path below the MSYS root)
+    copy = "%s/home/.var/app/%s/data/%s" % (ii, APP, cmd.split("/var/data/", 1)[-1])
+    held = "/var/data/" in cmd and os.path.isfile(copy) and open(copy).read().strip() == "the guest's sleep"
+    on = [f for _, _, f, _, _ in EXTS if flag(f)]
+    if not held or (flag("shadow") and "probe_dead" in bugs) or any(f + "_dead" in bugs for f in on):
+        sys.exit(0)
+    prio = [l for l in open(ii + "/ruyaos.conf").read().splitlines() if l.startswith("Priority=")]
+    var = {f: f in on and f + "_never" not in bugs and (f + "_wins" in bugs or prio == ["Priority=-1"]) for _, _, f, _, _ in EXTS}
+    n = int(open(ii + "/state/held_n").read()) + 1 if flag("held_n") else 1
+    put(ii + "/state/held_n", str(n))
+    iid, cpid, apid = "2%08d" % n, str(4300 + n), str(4400 + n)
     runtime = shown + "/root/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c1/files"
     if flag("shadow") and "shadow_loses" not in bugs:
         runtime = "/var/lib/flatpak/runtime/org.fedoraproject.KDE6Platform/x86_64/f44/c9/files"
-    print("info app-path=%s/root/app/%s/x86_64/stable/c0/files" % (shown, APP))
-    print("info runtime-path=" + runtime)
-    print("probe end")
+    ctx = "--device=input;" if "--device=input" in opts else ""
+    text = "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/root/app/%s/x86_64/stable/c0/files\nruntime-path=%s\nextra-args=%s--usb-list=;--usb-list=;\nruntime-extensions=%s=%s\napp-extensions=%s=%s\n" % (
+        APP, iid, shown, APP, runtime, ctx, EXT_ID, EXT_VAR if var["ext"] else EXT_IMG, PEXT_ID, PEXT_VAR if var["pext"] else PEXT_IMG)
+    record = "%s/run/1001/.flatpak/%s" % (ii, iid)
+    put(record + "/info", text)
+    put(record + "/bwrapinfo.json", '{\n  "pid": 1,\n  "child-pid": %s\n}\n' % cpid)
+    put(ii + "/proc/%s/environ" % cpid, "")
+    put(ii + "/proc/%s/task/%s/children" % (cpid, cpid), apid + " ")
+    put(ii + "/proc/%s/environ" % apid, "FLATPAK_ID=%s\0" % APP)
+    sandbox = ii + "/proc/%s/root" % apid
+    if not any(f + "_gone" in bugs for f in on):
+        put(sandbox + "/.flatpak-info", text)
+    for f, folder in (("ext", "/usr/lib64/GL/default"), ("pext", "/app/ruyaos")):
+        if var[f]:
+            put(sandbox + folder + "/ruyaos-shadow-marker", "marker\n")
+    set_flag("held", True)
+    sys.exit(0)
+if tool == "systemctl":
+    # The held run's unit, and the stop of its scope (its record and its processes go).
+    if "is-active" in args and any(a.startswith("ruya-check-manage-") for a in args):
+        sys.exit(0 if flag("held") else 3)
+    for a in args:
+        if "stop" in args and a.startswith("app-flatpak-"):
+            iid = a[:-len(".scope")].rsplit("-", 1)[1]
+            n = int(iid[1:])
+            shutil.rmtree("%s/run/1001/.flatpak/%s" % (ii, iid), ignore_errors=True)
+            shutil.rmtree("%s/proc/%d" % (ii, 4300 + n), ignore_errors=True)
+            shutil.rmtree("%s/proc/%d" % (ii, 4400 + n), ignore_errors=True)
+            set_flag("held", False)
     sys.exit(0)
 if tool == "busctl":
     if "get-property" in args:
@@ -14326,9 +14348,11 @@ if tool == "ls":
         sys.exit(0)
     os.execv(os.environ["FAKE_REAL_LS"], ["ls"] + args)
 PYEOF
-for t in flatpak busctl systemd-run journalctl getent ls ruya-platform sleep; do
+for t in flatpak busctl systemd-run systemctl journalctl getent ls ruya-platform sleep; do
     printf '#!/bin/sh\nexec "%s" "%s" %s "$@"\n' "$realpy" "$ii/fake.py" "$t" > "$ii/bin/$t"; chmod +x "$ii/bin/$t"
 done
+# The guest's /usr/bin/sleep as the check copies it into the app's data folder (mg_held).
+echo "the guest's sleep" > "$ii/waiter"
 # id -u <the profile user> is 1001 (the guest has the user, a host does not); anything else is the real id.
 printf '#!/bin/sh\ncase "$2" in ruya-p1) echo 1001 ;; ruya-shell) echo 1000 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$ii/bin/id"
 printf '#!/bin/sh\nexit 0\n' > "$ii/bin/ldd"
@@ -14336,11 +14360,11 @@ chmod +x "$ii/bin/id" "$ii/bin/ldd"
 ii_env() { # <command...>: runs it with the fake image installation
     env FAKE_II="$ii" FAKE_REAL_LS="$(command -v ls)" RT_SRC_ROOT="$rtroot/src" \
         PLAT_IMAGE_ROOT="$ii_root" PLAT_IMAGE_CONF="$ii/ruyaos.conf" PLAT_MANAGER_APPS="$ii/manager-apps" PLAT_RUN_USER="$ii/run" PLAT_PROC="$ii/proc" PLAT_WORK="$ii/work" PLAT_BIN="$ii/bin/ruya-platform" \
-        PLAT_RESERVED_REFS="$ii/reserved-refs" \
+        PLAT_RESERVED_REFS="$ii/reserved-refs" PLAT_WAITER_SRC="$ii/waiter" \
         SESSION_IMAGE_CONF="$ii/ruyaos.conf" SESSION_WORK="$ii/swork" SESSION_RUN_USER="$ii/run" \
         PATH="$ii/bin:$shims:$PATH" "$@" 2>&1
 }
-ii_reset() { rm -rf "$ii/state" "$ii/run/1001/.flatpak" "$ii/home/.var" "$ii/proc/4242"; mkdir -p "$ii/state" "$ii/run/1001/.flatpak"; }
+ii_reset() { rm -rf "$ii/state" "$ii/run/1001/.flatpak" "$ii/home/.var" "$ii/proc"/4???; mkdir -p "$ii/state" "$ii/run/1001/.flatpak"; }
 # ii_stale: a dead instance's folder of the app from an earlier run, as Flatpak keeps it until its next run tidies up:
 # a record of a /var copy without the console's --device=input, and a child that is gone (RUY-1722).
 ii_stale() {
@@ -14519,6 +14543,11 @@ for want in "PASS: $ii/ruyaos.conf is exactly the installation ruyaos at $ii_roo
     expect_contains "platform imageinst: $want" "$out" "$want"
 done
 [ ! -e "$ii/state/ext" ] && [ ! -e "$ii/state/pext" ] && pass "platform imageinst: the /var extensions are removed at the end" || fail "platform imageinst: a /var extension is still installed"
+[ -e "$ii/state/held_n" ] && [ ! -e "$ii/state/held" ] && [ -z "$(ls -d "$ii/proc"/44?? 2>/dev/null)" ] && [ ! -e "$ii/home/.var/app/$ii_app/data/ruya-check-waiter" ] \
+    && pass "platform imageinst: every held run is stopped and the waiter is removed" || fail "platform imageinst: a held run or the waiter is left"
+grep -qx 'mg_waiter_src="${PLAT_WAITER_SRC:-/usr/bin/sleep}"' "$here/vm-platform-check.sh" \
+    && grep -q "\"command\": \"$(sed -n 's/^image_command=//p' "$here/vm-platform-check.sh")\"" "$here/../apps/rom-manager/org.ruyaos.RomManager.json" \
+    && pass "platform: the waiter is the guest's /usr/bin/sleep, and image_command is the manifest's command" || fail "vm-platform-check.sh mg_waiter_src or image_command differs"
 [ "$(grep -v '^Path=' "$ii/ruyaos.conf")" = "$(grep -v '^Path=' "$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf")" ] && [ ! -e "$ii/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform imageinst: the conf is as before, no saved copy left" || fail "platform imageinst: the conf changed or its saved copy is left"
 expect_lacks "platform imageinst: no FAIL when all is well" "$out" "FAIL"
@@ -14591,7 +14620,8 @@ for case in "ext_fail:FAIL: cannot install a fake runtime/org.fedoraproject.Plat
     "ext_wins:FAIL: with Priority=10 the image's app mounts 'c8var present refused (runtime-extensions)' (commit, marker and the door's rule), want 'c7img absent admitted'" \
     "ext_never:FAIL: control: with Priority=-1 the image's app mounts 'c7img absent admitted', want 'c8var present refused (runtime-extensions)'" \
     "ext_admits:FAIL: control: with Priority=-1 the image's app mounts 'c8var present admitted', want 'c8var present refused (runtime-extensions)'" \
-    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var"; do
+    "ext_dead:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var: no instance with its app's process came" \
+    "ext_gone:FAIL: the image's app did not run with runtime/org.fedoraproject.Platform.GL.default/x86_64/f44 in /var: the run ended before its sandbox was read"; do
     imginst_case "$case"
 done
 
@@ -14866,8 +14896,20 @@ load({"n": 0, "clock": 1000, "inst": {}, "journal": [], "active": "p1", "var": F
       "artwork": os.environ.get("FAKE_ARTWORK", "true") == "true"})
 def blog(app):
     return "%s/.var/app/%s/data/platform.log" % (home, app)
-def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app", launched=False):
-    """A run of app: a Session1 Launch (launched: launch_instance), else a run the check started itself."""
+def command_runs(cmd, sandboxed, fixture_runtime):
+    """Whether a run of the manager can start cmd. Its runtime has no shell, no sleep and no coreutils (RUY-2550): only
+    its own command, the waiter the check copied into its data folder (a --sandbox run does not see it), or python3 on the
+    fixture runtime."""
+    if cmd in ("", "rom-manager"):
+        return True
+    if cmd == "python3":
+        return fixture_runtime
+    # (a native python on Windows gets /var/data/... rewritten to a path below the MSYS root)
+    copy = "%s/.var/app/%s/data/%s" % (home, MANAGER, cmd.split("/var/data/", 1)[-1])
+    return "/var/data/" in cmd and not sandboxed and os.path.isfile(copy) and open(copy).read().strip() == "the guest's sleep"
+def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/ruyaos/flatpak/app", launched=False, runs=True):
+    """A run of app: a Session1 Launch (launched: launch_instance), else a run the check started itself; not runs: its
+    command does not start, the sandbox ends before its app runs."""
     iid, cpid, apid = new_ids()
     i = {"app": app, "iid": iid, "cpid": cpid, "apid": apid, "profile": profile, "record": record, "keys": keys_ok, "bound": False}
     ext = "%s=%s" % (EXT, "c8var" if not keys_ok and st["ext"] else "c7img")
@@ -14875,7 +14917,7 @@ def new_instance(app, profile, record, keys_ok, system_bus=True, path="/usr/lib/
     env = ["DBUS_SESSION_BUS_ADDRESS=unix:path=/run/flatpak/bus"] + (["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] if system_bus else [])
     # sandbox_gone: a sandbox without a system bus whose app never ran
     (launch_instance if launched else make_instance)(i, UIDS[profile], "[Application]\nname=%s\n\n[Instance]\ninstance-id=%s\napp-path=%s/%s/x86_64/stable/c0/files\nruntime-extensions=%s\n%s" % (app, iid, path, app, ext, sandboxed),
-                  env if system_bus or "sandbox_gone" not in bugs else None)
+                  env if runs and (system_bus or "sandbox_gone" not in bugs) else None)
     if record:
         log("%s %s: launch record of %s (rom none)" % (profile, scope(i), app))
     if "binds_impersonation" in bugs and not record:
@@ -14959,7 +15001,9 @@ if tool == "probe":
             print("spawn error Gone")
             sys.exit(0)
         flags = int(rest[1])
-        new_instance(i["app"], i["profile"], "spawn_records" in bugs and i["record"], flags == 0, system_bus=flags != 4)
+        # A --sandbox run has no display: the app itself starts there only offscreen.
+        runs = i["app"] != MANAGER or (command_runs(rest[2], flags == 4, False) and (rest[2] != "rom-manager" or rest[3:] == ["-platform", "offscreen"]))
+        new_instance(i["app"], i["profile"], "spawn_records" in bugs and i["record"], flags == 0, system_bus=flags != 4, runs=runs)
         save()
         print("spawn 777")
         sys.exit(0)
@@ -15027,11 +15071,13 @@ if tool == "systemd-run":
     shadow = st["ext"] and "Priority=-1" in open(os.environ["FAKE_CONF"]).read()
     keys = "--device=input" in opts and not shadow and not var and not any(o.split("=")[0] in (
         "--env", "--runtime", "--app-path", "--usr-path", "--devel", "--sandbox", "--nosocket") for o in opts)
-    if "run_dead" in bugs and not [o for o in opts if o.startswith("--command")] and not var:
+    if "run_dead" in bugs and not [o for o in opts if o.startswith(("--command", "--sandbox"))] and not var:
         sys.exit(0)   # the run ended at once: its unit is gone (systemctl is-active below), no instance came
     unit = next((a.split("=", 1)[1] for a in args if a.startswith("--unit=")), "")
     st.setdefault("units", []).append(unit + ".service")
-    new_instance(app, "p1", False, keys, system_bus="--sandbox" not in opts, path="/var/lib/flatpak/app" if var else "/usr/lib/ruyaos/flatpak/app")
+    cmd = next((o.split("=", 1)[1] for o in opts if o.startswith("--command=")), "")
+    runs = app != MANAGER or command_runs(cmd, "--sandbox" in opts, var or any(o.startswith(("--runtime=", "--usr-path=")) for o in opts))
+    new_instance(app, "p1", False, keys, system_bus="--sandbox" not in opts, path="/var/lib/flatpak/app" if var else "/usr/lib/ruyaos/flatpak/app", runs=runs)
     save()
     sys.exit(0)
 if tool == "flatpak":
@@ -15196,6 +15242,7 @@ case "\$3" in *vm-platform-probe.py) shift 3; exec "$realpy" "$mb/fake.py" probe
 FAKE_AS_USER=1 exec "\$@"
 SHIMEOF
 chmod +x "$mb/bin/"*
+echo "the guest's sleep" > "$mb/waiter"   # the guest's /usr/bin/sleep, as the mode copies it into the app's data folder
 sed "s|^Path=.*|Path=$mb/root|" "$here/../image/rootfs/usr/share/ruyaos/flatpak/ruyaos.conf" > "$mb/ruyaos.conf.good"
 # The ROM seeder (RUY-1834): its three nes ids, the 32 covers in the run's box art folder ($mb/romart, their lines in
 # $mb/arts), `clean` empties it and leaves a mark. A FAKE_BUG seed_failed seed fails.
@@ -15226,7 +15273,7 @@ manage() { # <run folder>, FAKE_BUG in the environment: one run of the mode with
     cp "$mb/ruyaos.conf.good" "$rd/ruyaos.conf"
     case ",${FAKE_BUG:-}," in *,leftover,*) dead_instance "$rd/run/1001" "$mb_app"; dead_instance "$rd/run/1002" "$mb_app" ;; esac
     FAKE_STATE="$rd/state.json" FAKE_HOME="$rd/home" FAKE_RUN="$rd/run" FAKE_PROC="$rd/proc" FAKE_CONF="$rd/ruyaos.conf" \
-        FAKE_ROMART="$rd.romart" PLAT_ROMART="$rd.romart" PLAT_ROMS_CHECK="$mb/roms-check.sh" \
+        FAKE_ROMART="$rd.romart" PLAT_ROMART="$rd.romart" PLAT_ROMS_CHECK="$mb/roms-check.sh" PLAT_WAITER_SRC="$mb/waiter" \
         PLAT_WORK="$rd/work" PLAT_RUN_USER="$rd/run" PLAT_PROC="$rd/proc" PLAT_IMAGE_ROOT="$mb/root" PLAT_IMAGE_CONF="$rd/ruyaos.conf" VMT_DEADLINES="$vmt_deadlines" \
         CHECK_TMP="$rd/tmp" FAKE_PIDFILE="$rd/pid" RT_SRC_ROOT="$rtroot/src" PATH="$rtroot/bin:$mb/bin:$shims:$PATH" \
         bash -c 'echo $$ > "$FAKE_PIDFILE"; exec bash "$@"' _ "$here/vm-platform-check.sh" "${MODE:-manage}" > "$rd.out" 2>&1
@@ -15285,6 +15332,8 @@ expect_contains "platform manage: artwork is off for the mode" "$out" "PASS: art
 [ "$(artwork_of "$mb/clean")" = "false " ] && pass "platform manage: clean puts back what a killed run kept" || fail "platform manage: after clean '$(artwork_of "$mb/clean")'"
 [ "$(cat "$mb/good/ruyaos.conf")" = "$(cat "$mb/ruyaos.conf.good")" ] && [ ! -e "$mb/good/ruyaos.conf.ruya-check-saved" ] \
     && pass "platform manage: the conf is as shipped at the end" || fail "platform manage: the conf changed or its saved copy is left"
+[ ! -e "$mb/good/home/.var/app/$mb_app/data/ruya-check-waiter" ] && [ ! -e "$mb/term/home/.var/app/$mb_app/data/ruya-check-waiter" ] \
+    && pass "platform manage: the waiter is removed at the end, also after a TERM" || fail "platform manage: the waiter is left in the app's data folder"
 grep -q '"var": false' "$mb/good/state.json" && grep -q '"ext": false' "$mb/good/state.json" && grep -q '"held": false' "$mb/good/state.json" && grep -q '"std": false' "$mb/good/state.json" \
     && [ -e "$mb/good.romart.cleaned" ] && [ -e "$mb/bug-play_unanswered,seed_failed.romart.cleaned" ] \
     && pass "platform manage: the /var copy and the extension are removed, ruya-session goes on, the profile is deleted, the seed is removed (a failed one too)" \
