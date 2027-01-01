@@ -1,3 +1,4 @@
+#include "FramePacer.h"
 #include "RuyaKit.h"
 #include "ShellKit.h"
 #include "SoundThemeCheck.h"
@@ -124,6 +125,13 @@ int main(int argc, char *argv[])
         qputenv("RUYA_FORCE_REDUCED_MOTION", "1");
     if (parser.isSet(effects))
         qputenv("RUYA_FORCE_EFFECTS", parser.value(effects).toUtf8());
+
+#ifdef RUYA_COMPOSITOR
+    // The frame pacer (RUY-2559) decides when a frame starts: without Qt's own wait of up to 5 ms before each
+    // UpdateRequest. Qt reads this once, at the first request of a window.
+    if (FramePacer::switchedOn())
+        qputenv("QT_QPA_UPDATE_IDLE_TIME", "0");
+#endif
 
     QQmlApplicationEngine engine;
     // Its network access: remote art is cached on disk and downloaded once (RUY-1480).

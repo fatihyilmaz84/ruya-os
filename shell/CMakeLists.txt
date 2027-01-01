@@ -154,6 +154,7 @@ qt_add_qml_module(ruyashell
         src/sound/SoundCue.h src/sound/SoundCue.cpp
         src/sound/PlayerSound.h src/sound/PlayerSound.cpp
         src/performance/FrameMeter.h src/performance/FrameMeter.cpp
+        src/performance/VblankClock.h src/performance/FramePacer.h src/performance/FramePacer.cpp
         src/performance/PerformanceBackend.h
         src/performance/MockPerformanceBackend.h src/performance/MockPerformanceBackend.cpp
         src/performance/DBusPerformanceBackend.h src/performance/DBusPerformanceBackend.cpp
@@ -449,6 +450,7 @@ ruya_guard_stale_qmltypes(ruyashell CMAKELISTS "${CMAKE_CURRENT_LIST_FILE}"
 qt_add_executable(ruya-shell src/main.cpp)
 target_link_libraries(ruya-shell PRIVATE Qt6::Gui Qt6::Quick ruyashellplugin ruyakitplugin)
 target_include_directories(ruya-shell PRIVATE src/sound)   # --check-sound-theme (T-227) uses the checker without the UI
+target_include_directories(ruya-shell PRIVATE src/performance)   # FramePacer's switch (RUY-2559)
 target_include_directories(ruya-shell PRIVATE src/system)  # the systemd watchdog (RUY-483), started from main.cpp
 target_include_directories(ruya-shell PRIVATE src/kithost kit/src)   # ShellKit and RuyaKit.h (fonts, RUY-1404)
 
@@ -462,6 +464,7 @@ if(RUYA_COMPOSITOR)
         QML_FILES compositor/Compositor.qml
         SOURCES compositor/IdleInhibitManager.h compositor/IdleInhibitManager.cpp
                 compositor/ProfileSockets.h compositor/ProfileSockets.cpp
+                compositor/DrmVblankClock.h compositor/DrmVblankClock.cpp
     )
     # Linux only, where the generator orders the registrar correctly: a no-op there, kept so no module
     # of C++ types lacks the guard (scripts/lint-qmltypes-guard.ps1).
@@ -474,9 +477,10 @@ if(RUYA_COMPOSITOR)
     # qmltyperegistrar emits __has_include(<IdleInhibitManager.h>); qt_add_qml_module adds only the
     # target's source dir to the include path (QTBUG-93443), so list the folder of the headers.
     # src/common: UserAcl.h (header-only), the one ACL writer ProfileSockets shares with KitUiWriter;
-    # kit/src: UiJson.h (header-only), whose plainName UserAcl.h returns (RUY-1783).
-    target_include_directories(ruyacompositor PRIVATE compositor src/common kit/src)
-    target_link_libraries(ruyacompositor PRIVATE Qt6::Quick Qt6::WaylandCompositor)
+    # kit/src: UiJson.h (header-only), whose plainName UserAcl.h returns (RUY-1783);
+    # src/performance: VblankClock.h (header-only), which DrmVblankClock implements. Qt6::GuiPrivate: its DRM fd and CRTC.
+    target_include_directories(ruyacompositor PRIVATE compositor src/common src/performance kit/src)
+    target_link_libraries(ruyacompositor PRIVATE Qt6::Quick Qt6::WaylandCompositor Qt6::GuiPrivate)
     target_link_libraries(ruya-shell PRIVATE ruyacompositorplugin Qt6::WaylandCompositor)
     target_compile_definitions(ruya-shell PRIVATE RUYA_COMPOSITOR)
 endif()
@@ -492,10 +496,10 @@ install(FILES sounds/dreamglass/LICENSE-Sounds.txt DESTINATION share/licenses/ru
 if(RUYA_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS QuickTest)
     enable_testing()
-    qt_add_executable(tst_ruyashell tests/tst_main.cpp tests/TestKitUiFs.h tests/Announcements.h)
+    qt_add_executable(tst_ruyashell tests/tst_main.cpp tests/TestKitUiFs.h tests/Announcements.h tests/FramePacerBench.h)
     # Network: the local HTTP server behind the shell's art fetcher test (RUY-1480, tst_art_fetch.qml). Multimedia: PlayerSound.h.
     target_link_libraries(tst_ruyashell PRIVATE Qt6::Network Qt6::Quick Qt6::Multimedia Qt6::QuickTest ruyashellplugin ruyakitplugin RuyaKitTestSupport RuyaKitCues)
-    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store src/profiles kit/src kit/tests)   # CueWav.h, FakeSoundServer.h (kit/tests); the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; ProfileRecords.h; Audio.h (the ui sound gain's clamp, RUY-1794)
+    target_include_directories(tst_ruyashell PRIVATE src/sound src/settings src/kithost src/gamedata src/platform src/common src/audio src/library src/play src/store src/profiles src/performance kit/src kit/tests)   # FramePacer.h; CueWav.h, FakeSoundServer.h (kit/tests); the theme-persistence check; ShellKit, KitUiWriter, RuyaKit.h, ServicesChoice.h; the wire-argument checks (GameDataFilter.h, PlatformBackend.h, LibraryItemRecord.h, PlayInfoRecord.h); UserAcl.h; ProfileRecords.h; Audio.h (the ui sound gain's clamp, RUY-1794)
     target_compile_definitions(tst_ruyashell PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
         RUYA_DBUS_API_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../api/dbus")
     add_test(NAME qml COMMAND tst_ruyashell)
