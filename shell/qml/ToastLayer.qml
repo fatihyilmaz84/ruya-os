@@ -142,7 +142,6 @@ Item {
     // Over a game or an app that is not the console's own (02-shell 1.5) the toast is the compact variant: 480 u, title only, at the safe
     // area (there is no top bar over an app), under the status tray while the Hub shows that.
     readonly property bool compact: Notifications.appInFront
-    property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software   // overridable, so tests reach the GPU path offscreen
 
     ListView {
         id: list
@@ -211,9 +210,9 @@ Item {
             readonly property bool canWrap: detail !== "" && (kind === "error" || kind === "warning") && detailSubject === ""
             readonly property bool detailWraps: hasDetail && canWrap
             readonly property int detailLines: detailWraps ? detailText.lineCount : 1
-            // The card: 112 u with a detail, 96 u without, 80 u compact; a wrapped detail adds its further lines,
+            // The card: 112 u with or without a detail, 80 u compact; a wrapped detail adds its further lines,
             // a footer its own.
-            readonly property real baseHeight: (compact ? 80 : hasDetail ? 112 : 96) * layer.u
+            readonly property real baseHeight: (compact ? 80 : 112) * layer.u
                 + (detailLines > 1 ? detailText.contentHeight * (detailLines - 1) / detailLines : 0)
             // A card whose full form wraps takes twice as long to read. Decided once, when the card arrives: a change
             // between the compact and the full form neither restarts its time nor changes it.
@@ -259,12 +258,11 @@ Item {
                 radius: Theme.radiusL * layer.u
                 color: Theme.toastBackground
             }
-            GlassLayers {
-                objectName: "toastLayers"
+            GlassRim {                  // the card is flat: the lit rim, no sheen (RUY-2370)
+                objectName: "toastRim"
                 anchors.fill: parent
-                u: layer.u
                 radius: card.radius
-                grain: false            // a toast is not blurred
+                line: Theme.hairlineAt(layer.u)
             }
 
             Rectangle {
@@ -372,39 +370,6 @@ Item {
                     font.pixelSize: Theme.typeCaption * layer.u
                     elide: Text.ElideRight
                     maximumLineCount: 1
-                }
-            }
-
-            // The time left: a thin line along the bottom edge, cut to the rounded corners on a GPU.
-            // Not on a sticky toast, and not under reduced motion.
-            Item {
-                id: timerClip
-                anchors.fill: parent
-                visible: !toast.sticky && Theme.motionScale > 0
-                clip: true              // rectangular; the software renderer has no rounded mask
-                layer.enabled: visible && layer.gpu
-                layer.smooth: true
-                layer.effect: SmoothMask { maskSource: timerMask }
-                Rectangle {
-                    id: timerMask
-                    anchors.fill: parent
-                    radius: card.radius
-                    visible: false
-                    layer.enabled: timerClip.layer.enabled
-                    layer.smooth: true
-                }
-                Rectangle {
-                    objectName: "toastTimer"
-                    anchors { left: parent.left; bottom: parent.bottom }
-                    height: 3 * layer.u
-                    property real share: 1          // of the card's width: it holds when the card narrows
-                    width: parent.width * share
-                    color: Theme.toastTimerColor(toast.kind)
-                    NumberAnimation on share {
-                        from: 1; to: 0
-                        duration: toast.lifeMs
-                        running: toast.started && !toast.sticky && Theme.motionScale > 0
-                    }
                 }
             }
 
