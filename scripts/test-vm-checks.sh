@@ -1148,14 +1148,23 @@ out="$(python3 "$here/test-dell-perf-stats.py" 2>&1)"; rc=$?
 echo "$out"
 fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
 [ "$rc" = 0 ] && pass "test-dell-perf-stats.py exit 0" || fail "test-dell-perf-stats.py exit $rc"
-for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh lib/dell-common.sh lib/dell-cost.sh; do
+for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh dell-frame-latency.sh lib/dell-common.sh lib/dell-cost.sh; do
     bash -n "$here/$s" 2>/dev/null && pass "$s parses" || fail "$s does not parse"
 done
-for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh; do
+for s in dell-glass-check.sh dell-hub-check.sh dell-epp-bench.sh dell-perf-bench.sh dell-frame-latency.sh; do
     grep -q 'lib/dell-common.sh' "$here/$s" && ! grep -q '^r() {' "$here/$s" && pass "$s uses lib/dell-common.sh, not its own ssh helper"         || fail "$s has its own ssh helper or does not source lib/dell-common.sh"
 done
 out="$(bash "$here/dell-perf-bench.sh" --compare 2>&1)"
 expect_contains "dell-perf-bench.sh --compare wants two files" "$out" "usage:"
+echo "dell-frame-latency.sh: from a game's send to the vblank, and a broken chain (RUY-2558)"
+out="$(python3 "$here/test-dell-frame-latency.py" 2>&1)"; rc=$?
+echo "$out"
+fails=$((fails + $(echo "$out" | grep -c '^    FAIL')))
+[ "$rc" = 0 ] && pass "test-dell-frame-latency.py exit 0" || fail "test-dell-frame-latency.py exit $rc"
+printf 'not a trace\n' > "$tmp/no-trace"
+out="$(bash "$here/dell-frame-latency.sh" --analyze "$tmp/no-trace" 2>&1)"; rc=$?
+expect_contains "dell-frame-latency.sh --analyze refuses a file that is no trace" "$out" "BROKEN CHAIN"
+[ "$rc" = 1 ] && pass "with exit 1" || fail "exit status $rc"
 
 #@@ section sample
 # --- vm-sample-check.sh: an early failure still cleans -----------------------------------------------
