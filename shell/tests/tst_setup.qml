@@ -799,6 +799,82 @@ Item {
             assertWholeItems("back on the name")
         }
 
+        // RUY-2542: the dots and the title take no focus, so the first row brings them back; and the step, entered again,
+        // opens as it first did.
+        function inPane(name) {
+            const item = find(name)
+            const pane = find("setupAdminPane")
+            const top = item.mapToItem(pane.viewport, 0, 0).y
+            return top >= -0.5 && top + item.height <= pane.viewport.height + 0.5
+        }
+        function assertTheTop(what) {
+            tryVerify(() => inPane("setupAdminProgress") && inPane("setupAdminTitle"), 2000,
+                      what + ": the dots and the title are whole")
+        }
+        function openLow(edge) {
+            Display.setUiScale(200)
+            DeviceSettings.overscan = edge
+            startShell()
+            goToStep(4)
+            focused("setupNameRow")
+            stands()
+        }
+
+        function test_up_on_the_name_brings_the_top_back_data() { return [{ tag: "edge 0.05", edge: 0.05 }, { tag: "edge 0.1", edge: 0.1 }] }
+        function test_up_on_the_name_brings_the_top_back(data) {
+            openLow(data.edge)
+            assertTheTop("opened")
+            keyClick(Qt.Key_Down)
+            focused("setupLookRow")
+            stands()
+            compare(inPane("setupAdminProgress"), data.edge < 0.1, "with the wide edge the dots have gone up")
+            keyClick(Qt.Key_Up)
+            focused("setupNameRow")
+            stands()
+            assertTheTop("back on the name")
+            verify(inPane("setupNameRow"), "the focused row is whole")
+            keyClick(Qt.Key_Up)
+            focused("setupNameRow")
+            stands()
+            assertTheTop("Up on the name")
+            verify(inPane("setupNameRow"))
+        }
+
+        function test_the_step_entered_again_opens_at_its_top() {
+            openLow(0.1)
+            // With a name the focus is on the button under the pane, so no row of the pane places the view.
+            typeName("Owner")
+            focused("setupCreateRow")
+            keyClick(Qt.Key_Up)
+            focused("setupLookRow")
+            stands()
+            verify(!inPane("setupAdminTitle") || !inPane("setupAdminProgress"), "left scrolled")
+            keyClick(Qt.Key_Escape)
+            tryCompare(setup(), "step", 3)
+            keyClick(Qt.Key_Return)
+            tryCompare(setup(), "step", 4)
+            focused("setupCreateRow")
+            stands()
+            assertTheTop("after Back and forward")
+        }
+
+        function test_a_restarted_wizard_opens_the_step_at_its_top() {
+            openLow(0.1)
+            keyClick(Qt.Key_Down)
+            focused("setupLookRow")
+            stands()
+            verify(!inPane("setupAdminProgress"), "left scrolled")
+            Profiles.mockSetAvailable(false)
+            tryVerify(() => !tc.shell.setupActive)
+            Profiles.mockSetAvailable(true)
+            tryVerify(() => tc.shell.setupActive)
+            tryCompare(find("setupAdminPane"), "scrollY", 0, 2000, "nothing of the last run's scroll is left")
+            goToStep(4)
+            focused("setupNameRow")
+            stands()
+            assertTheTop("after a restart")
+        }
+
         // RUY-2482 review 1: the profile service goes and comes back, and the wizard starts again with nothing over it.
         function test_a_restarted_wizard_has_nothing_over_it_data() {
             return [{ tag: "the look sheet", modal: "setupLook", step: 4 }, { tag: "the name keyboard", modal: "setupNameEntry", step: 4 },

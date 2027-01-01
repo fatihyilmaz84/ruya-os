@@ -77,10 +77,20 @@ FocusScope {
             span += column.spacing + (isNote(list[j]) ? list[j].naturalHeight : list[j].height)
         return span
     }
-    // The row at `list[row]` and what is seen with it, `top` to `bottom`. What stands over it (a first row's notes and
-    // their heading) keeps its place from the row up while it fits with it: a page or a group opens with it. The note
-    // right under a heading counts with its heading, so that the two are read together where the row is too much. A note
-    // under the row then counts from the topmost of those down to itself.
+    // What stands over the first stop (a title, dots, a picture, a message) comes with it, from `top` up, as far as
+    // `row` stays whole: going up ends there, so nothing else would bring it back (04 §5.20). Never a note without its
+    // row on top.
+    function overFirst(list, top, row) {
+        for (let t = top - 1; t >= 0 && spanOf(list, t, row) <= pane.height + 0.5; --t) {
+            if (mayLead(list, t))
+                top = t
+        }
+        return top
+    }
+    // The row at `list[row]` and what is seen with it, `top` to `bottom`. What stands over it (a row's notes and their
+    // heading, over the first row everything) keeps its place from the row up while it fits with it: a page or a group
+    // opens with it. The note right under a heading counts with its heading, so that the two are read together where the
+    // row is too much. A note under the row then counts from the topmost of those down to itself.
     // `k`, or the heading right over it.
     function headed(list, k) {
         return k > 0 && (list[k - 1] as GroupLabel) ? k - 1 : k
@@ -93,6 +103,8 @@ FocusScope {
             --top
         if (headed(list, top) < top && fits(headed(list, top), row))
             top = headed(list, top)
+        if (row === list.findIndex(r => (r as SettingControl) && r.enabled))
+            top = overFirst(list, top, row)
         let bottom = row
         for (let k = row + 1; own(k); ++k) {
             if (fits(top, k))
@@ -172,8 +184,11 @@ FocusScope {
     function isLabel(item) {
         return grouped && (item as GroupLabel) !== null
     }
+    // A heading on top of the view sits flush, its headroom scrolled past, in every pane: with it, a heading and its
+    // first row may not both fit a low one (RUY-2542). The first item of an ungrouped pane keeps it: that is the top.
     function headroomOf(item) {
-        return isLabel(item) ? (item as GroupLabel).headroom : 0
+        const label = item as GroupLabel
+        return label && (grouped || label.y > 0.5) ? label.headroom : 0
     }
     // Where an item's top is for the scroll: a label's text, else its own top.
     function topOf(item) {
@@ -416,22 +431,27 @@ FocusScope {
             }
             return -1
         }
+        const stops = focusableRows()
+        const firstStop = stops[0] === row
         // The notes of the focused row come with it: all of them that are seen with it (the others are stops).
         // A focused note (a stop) comes with its heading.
         const range = !isNote(list[i]) ? rowRange(list, i)
                     : { top: spanOf(list, headed(list, i), i) <= pane.height + 0.5 ? headed(list, i) : i, bottom: i }
+        if (firstStop && isNote(list[i]))
+            range.top = overFirst(list, range.top, i)
         // What stands over the row: its own notes or heading, else the item above; a note there brings its own row.
         let up = range.top
         if (up === i && i > 0)
             up = Math.min(i - 1, ownerIndex(list, i - 1))
         // The last stop shows what lies under it (a group label and its note, such as the credits of an app's Settings:
         // nothing else can bring them into view) when that fits, with the row above first, else without it.
-        const lastStop = focusableRows().slice(-1)[0] === row
+        // A pane with one stop opens at its top all the same: there Down shows the tail (`move`).
+        const lastStop = stops[stops.length - 1] === row
         const tail = list.length - 1
         let top = -1
         if (lastStop && i < tail) {
             top = place(up, tail)
-            if (top < 0)
+            if (top < 0 && (!firstStop || flick.contentY > topOf(list[0]) + 0.5))
                 top = place(i, tail)
         }
         // The look-ahead row; grouped, past a label to its first row (a label is never shown alone).
@@ -611,6 +631,12 @@ FocusScope {
             list[next].forceActiveFocus()
             if (next !== current)
                 Sfx.navigate()
+            ensureFocusedVisible()
+        } else {
+            // At an end the view still answers: Up on the first stop brings the top back. A pane with one stop shows
+            // what lies over it on Up and under it on Down.
+            if (list.length === 1)
+                flick.contentY = delta < 0 ? 0 : Math.max(0, column.height - pane.height)
             ensureFocusedVisible()
         }
     }

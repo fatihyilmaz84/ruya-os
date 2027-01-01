@@ -534,6 +534,7 @@ FocusScope {
             onExitRequested: setup.back()
 
             Progress {
+                objectName: "setupAdminProgress"
                 width: parent.width
                 labelShown: !adminStep.bare
                 labelName: "setupAdminStepLabel"

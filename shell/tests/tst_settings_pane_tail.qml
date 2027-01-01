@@ -112,6 +112,61 @@ Item {
         SettingRow { objectName: "m7"; kind: "info"; label: "Seven"; value: "7" }
     }
 
+    // What stands over the first stop and takes no focus (dots, a title): nothing but that stop brings it back (RUY-2542).
+    SettingsPane {
+        id: headPane
+        width: 800
+        height: 360
+        u: 1
+
+        Rectangle { objectName: "dots"; width: 100; height: 40 }
+        Rectangle { objectName: "title"; width: 400; height: 60 }
+        SettingRow { objectName: "h1"; kind: "info"; label: "One"; value: "1" }
+        SettingRow { objectName: "h2"; kind: "info"; label: "Two"; value: "2" }
+        SettingRow { objectName: "h3"; kind: "info"; label: "Three"; value: "3" }
+    }
+
+    // A pane with one stop, something over it and under it that takes no focus.
+    SettingsPane {
+        id: onePane
+        width: 800
+        height: 360
+        u: 1
+
+        Rectangle { objectName: "over"; width: 100; height: 120 }
+        SettingRow { objectName: "only"; kind: "action"; label: "Try again" }
+        SettingRow { objectName: "message"; kind: "info"; enabled: false; label: "Nothing here." }
+    }
+
+    // A note over the first row that is too long to be seen with it: the note is the first stop.
+    SettingsPane {
+        id: notedHeadPane
+        width: 800
+        height: 360
+        u: 1
+
+        Rectangle { objectName: "nTitle"; width: 400; height: 60 }
+        SettingNote {
+            objectName: "nNote"
+            text: "What this pane is about, long enough to take two lines of a pane this wide, so that it and the row do not both fit under the title."
+        }
+        SettingRow { objectName: "n1"; kind: "info"; label: "One"; value: "1" }
+    }
+
+    // An ungrouped pane with a heading: on top of the view it sits flush, its headroom scrolled past (RUY-2542).
+    SettingsPane {
+        id: flushPane
+        width: 800
+        height: 360
+        u: 1
+
+        SettingRow { objectName: "f1"; kind: "info"; label: "One"; value: "1" }
+        SettingRow { objectName: "f2"; kind: "info"; label: "Two"; value: "2" }
+        GroupLabel { objectName: "flushHeading"; text: "What it can do" }
+        SettingRow { objectName: "f3"; kind: "info"; label: "Three"; value: "3" }
+        SettingRow { objectName: "f4"; kind: "info"; label: "Four"; value: "4" }
+    }
+
     TestCase {
         id: tc
         name: "SettingsPaneTail"
@@ -123,13 +178,132 @@ Item {
             pane.forceActiveFocus()
         }
 
+        function part(body, name) { return findChild(body, name) }
+        // `body` as high as it takes from the top of `from` to the bottom of `to`, and its focus on `on`.
+        function lay(body, from, to, on) {
+            const a = part(body, from)
+            const b = part(body, to)
+            body.height = 500
+            tryVerify(() => a.height > 0 && b.height > 0 && b.y >= a.y)
+            body.height = b.y + b.height - a.y + 2
+            body.forceActiveFocus()
+            part(body, on).forceActiveFocus()
+            body.ensureFocusedVisible()
+            wait(20)                // the stops are decided
+        }
+
+        function test_the_first_row_brings_back_what_stands_over_it() {
+            lay(headPane, "dots", "h1", "h1")
+            const dots = part(headPane, "dots")
+            const title = part(headPane, "title")
+            const first = part(headPane, "h1")
+            verify(inView(dots, headPane) && inView(title, headPane) && inView(first, headPane), "opened at the top")
+            keyClick(Qt.Key_Down)
+            verify(part(headPane, "h2").activeFocus)
+            verify(!inView(dots, headPane), "the dots went up with the scroll")
+            keyClick(Qt.Key_Up)
+            verify(first.activeFocus)
+            tryVerify(() => inView(dots, headPane) && inView(title, headPane), 2000, "the dots and the title are back")
+            verify(inView(first, headPane), "the row is whole")
+            keyClick(Qt.Key_Up)
+            verify(first.activeFocus)
+            verify(inView(dots, headPane) && inView(first, headPane), "Up on the first row stays there")
+        }
+
+        // The view was left elsewhere while the first row has the focus: Up brings the top back.
+        function test_up_on_the_first_row_scrolls_to_the_top() {
+            lay(headPane, "dots", "h1", "h1")
+            headPane.height = 500
+            wait(20)
+            const first = part(headPane, "h1")
+            headPane.height = part(headPane, "h1").y + first.height + 2
+            wait(20)
+            const dots = part(headPane, "dots")
+            part(headPane, "h2").forceActiveFocus()
+            headPane.ensureFocusedVisible()
+            first.forceActiveFocus()            // by code, with no scroll
+            verify(!inView(dots, headPane))
+            keyClick(Qt.Key_Up)
+            verify(first.activeFocus)
+            tryVerify(() => inView(dots, headPane) && inView(first, headPane), 2000, "the top is back")
+        }
+
+        // The row and everything over it are taller than the pane: the view starts as high as the row stays whole.
+        function test_the_first_row_stays_whole_where_the_top_does_not_fit() {
+            lay(headPane, "title", "h1", "h1")
+            const first = part(headPane, "h1")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Up)
+            verify(first.activeFocus)
+            tryVerify(() => inView(part(headPane, "title"), headPane), 2000, "as high as the title")
+            verify(inView(first, headPane), "the row is whole")
+            verify(!inView(part(headPane, "dots"), headPane), "the dots do not fit")
+        }
+
+        function test_a_pane_with_one_stop_opens_at_its_top_and_shows_both_ends() {
+            lay(onePane, "over", "only", "only")
+            const over = part(onePane, "over")
+            const row = part(onePane, "only")
+            const message = part(onePane, "message")
+            verify(inView(over, onePane) && inView(row, onePane), "opened at the top")
+            verify(!inView(message, onePane))
+            keyClick(Qt.Key_Down)
+            verify(row.activeFocus)
+            tryVerify(() => inView(message, onePane), 2000, "Down shows what lies under it")
+            verify(inView(row, onePane), "the row is whole")
+            onePane.reflow()
+            wait(20)
+            verify(inView(message, onePane), "and a new layout keeps it")
+            keyClick(Qt.Key_Up)
+            tryVerify(() => inView(over, onePane), 2000, "Up brings the top back")
+            verify(inView(row, onePane))
+        }
+
+        function test_a_first_stop_that_is_a_note_brings_back_what_stands_over_it() {
+            const note = part(notedHeadPane, "nNote")
+            const title = part(notedHeadPane, "nTitle")
+            const first = part(notedHeadPane, "n1")
+            notedHeadPane.height = 500
+            tryVerify(() => note.height > 0 && first.y > note.y)
+            notedHeadPane.height = note.y + note.naturalHeight + 2 * Theme.spaceXs + 2
+            notedHeadPane.forceActiveFocus()
+            tryVerify(() => note.stop, 2000, "the note is a stop")
+            first.forceActiveFocus()
+            notedHeadPane.ensureFocusedVisible()
+            verify(!inView(title, notedHeadPane))
+            keyClick(Qt.Key_Up)
+            verify(note.activeFocus, "the note has the focus")
+            tryVerify(() => inView(title, notedHeadPane), 2000, "with the title over it")
+            verify(inView(note, notedHeadPane))
+        }
+
+        // "What it can do" (RUY-2499's review): a heading whose headroom and first row do not fit together.
+        function test_a_heading_of_an_ungrouped_pane_sits_flush_on_top() {
+            const heading = part(flushPane, "flushHeading")
+            const third = part(flushPane, "f3")
+            flushPane.height = 500
+            tryVerify(() => heading.height > 0 && third.y > heading.y)
+            flushPane.height = third.y + third.height - heading.y - heading.headroom + 2
+            verify(third.y + third.height - heading.y > flushPane.height, "not with its headroom")
+            flushPane.forceActiveFocus()
+            part(flushPane, "f1").forceActiveFocus()
+            flushPane.ensureFocusedVisible()
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            verify(third.activeFocus)
+            const words = findChild(heading, "groupLabelText")
+            const at = words.mapToItem(flushPane.viewport, 0, 0).y
+            verify(at >= -0.5, "the heading's words are in view: " + at)
+            verify(inView(third, flushPane), "with its first row")
+        }
+
         function row(n) { return findChild(pane, "fact" + n) }
 
         // The bottom of an item in the pane's viewport, and whether it lies inside.
-        // A grouped pane's label is read from its text: the headroom over it is scrolled past (RUY-1912).
+        // A label is read from its text: on top of the view its headroom is scrolled past (RUY-1912, RUY-2542).
         function inView(item, within) {
             const view = (within ?? pane).viewport
-            const top = item.mapToItem(view, 0, (within ?? pane).isLabel(item) ? item.headroom : 0).y
+            const top = item.mapToItem(view, 0, (within ?? pane).headroomOf(item)).y
             const bottom = item.mapToItem(view, 0, item.height).y
             return top >= -0.5 && bottom <= view.height + 0.5
         }
