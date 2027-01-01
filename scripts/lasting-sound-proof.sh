@@ -4,7 +4,7 @@
 #
 #   bash scripts/lasting-sound-proof.sh [argument of lasting-sound-proof.py...]
 #   bash scripts/lasting-sound-proof.sh --if-changed     everything, unless a full run passed with the same PipeWire,
-#                      WirePlumber and SDL packages in the image and the same sound and proof files (image-chain.sh)
+#                      WirePlumber, PulseAudio (libpulse) and SDL packages in the image and the same sound and proof files (image-chain.sh)
 #   RUYA_IMAGE=<image>   default localhost/ruyaos:dev
 # The image has no SDL2 but sdl2-compat (SDL3 inside), so the classic one comes from Fedora 41's archive.
 set -euo pipefail
@@ -18,15 +18,19 @@ for old in $(podman images --format '{{.Repository}}:{{.Tag}}' "$name"); do
 done
 
 passed="$here/output/lasting-sound.passed"
-# What a pass is worth: the packages that make the sound, and every file the proof reads.
-state() {
-    podman run --rm --network=none "$base" rpm -qa 'pipewire*' 'wireplumber*' 'SDL*' 'sdl*' | sort
+# Every file the proof reads, with its hash.
+sound_files() {
     (cd "$here" && find image/rootfs/usr/share/pipewire image/rootfs/usr/share/wireplumber scripts/lasting-sound \
         scripts/lasting-sound-proof.py scripts/lasting-sound-proof.sh scripts/with-sound-server.sh -type f -print0 | sort -z | xargs -0 sha256sum)
 }
 now=''
 if [ $# -eq 0 ] || [ "$*" = --if-changed ]; then
-    now=$(state)
+    # What a pass is worth: the packages that make the sound, and the files. Each in an assignment of its own: a query that
+    # fails ends the script there (set -e does not reach into $(...)), before it can skip the proof or record a pass.
+    packages=$(podman run --rm --network=none "$base" rpm -qa 'pipewire*' 'wireplumber*' 'pulseaudio*' 'SDL*' 'sdl*' | sort)
+    [ -n "$packages" ] || { echo "FAILED: $base names no sound package" >&2; exit 1; }
+    files=$(sound_files)
+    now="$packages"$'\n'"$files"
     if [ $# -gt 0 ] && [ -f "$passed" ] && [ "$(cat "$passed")" = "$now" ]; then
         echo "SKIPPED: the proof passed with these packages and files ($(date -r "$passed" '+%F %T'))"
         exit 0

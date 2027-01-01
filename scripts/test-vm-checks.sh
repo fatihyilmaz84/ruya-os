@@ -16741,9 +16741,10 @@ sp="$pw/proof"
 mkdir -p "$sp/bin" "$sp/scripts/lasting-sound" "$sp/image/rootfs/usr/share/pipewire" "$sp/image/rootfs/usr/share/wireplumber"
 cp "$here/lasting-sound-proof.sh" "$sp/scripts/"
 : > "$sp/scripts/lasting-sound-proof.py"; : > "$sp/scripts/with-sound-server.sh"; echo one > "$sp/image/rootfs/usr/share/pipewire/a.conf"
+# The package query is answered only when it asks for libpulse too (pulseaudio*).
 cat > "$sp/bin/podman" <<'PODEOF'
 #!/usr/bin/env bash
-case "$*" in *"rpm -qa"*) echo "$PACKAGE";; *python3*) echo "proof ran"; exit "${PROOF_EXIT:-0}";; *inspect*) echo sha;; esac
+case "$*" in *"rpm -qa"*"pulseaudio*"*) [ -z "$PACKAGE" ] || echo "$PACKAGE"; exit "${QUERY_EXIT:-0}";; *python3*) echo "proof ran"; exit "${PROOF_EXIT:-0}";; *inspect*) echo sha;; esac
 PODEOF
 chmod +x "$sp/bin/podman"
 sound_step() { PACKAGE="$1" PROOF_EXIT="${2:-0}" PATH="$sp/bin:$PATH" bash "$sp/scripts/lasting-sound-proof.sh" ${3---if-changed} 2>&1; }
@@ -16752,6 +16753,13 @@ expect_contains "sound proof: it runs again after a failure" "$(sound_step pipew
 expect_contains "sound proof: nothing changed since a pass: skipped" "$(sound_step pipewire-1)" "SKIPPED"
 expect_contains "sound proof: without --if-changed it always runs" "$(sound_step pipewire-1 0 '')" "proof ran"
 expect_contains "sound proof: another package runs it" "$(sound_step pipewire-2)" "proof ran"
+# A query that fails or names nothing fails the step: it neither skips the proof nor records a pass.
+cp "$sp/output/lasting-sound.passed" "$sp/pass"
+for broken in "1 pipewire-2" "1 " "0 "; do
+    out="$(QUERY_EXIT="${broken%% *}" sound_step "${broken#* }")" && fail "sound proof: a package query '$broken' (exit, answer) ends 0: $out" || pass "sound proof: a package query '$broken' (exit, answer) fails the step"
+    expect_lacks "sound proof: and the proof is not skipped" "$out" "SKIPPED"
+done
+cmp -s "$sp/output/lasting-sound.passed" "$sp/pass" && pass "sound proof: and records no pass" || fail "sound proof: a broken query changed the record"
 echo two > "$sp/image/rootfs/usr/share/pipewire/a.conf"
 expect_contains "sound proof: a changed sound file runs it" "$(sound_step pipewire-2)" "proof ran"
 echo three > "$sp/image/rootfs/usr/share/pipewire/a.conf"
