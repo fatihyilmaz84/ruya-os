@@ -49,6 +49,7 @@
 param(
     [string[]]$Checks = @(
         "vm-session-check.sh check", "vm-session-check.sh display", "vm-session-check.sh display-clean", "vm-session-check.sh restart", "vm-session-check.sh stop-save", "vm-session-check.sh frozen-kill", "vm-session-check.sh frozen-adopt",
+        "vm-session-check.sh lasting-sound",
         "vm-session-check.sh services-lost",
         "vm-x11-check.sh",
         "vm-sounds-check.sh",

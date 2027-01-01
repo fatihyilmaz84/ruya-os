@@ -103,17 +103,17 @@ count_spawns() {
 
 # RUY-1251: every UI sound is a stream of the shell's own that appears in the graph, plays and goes
 # away (and the nodes it woke suspend ~5 s later); the service re-read the graph 3 times for each
-# (pw-dump + wpctl). It must start no pw-dump or wpctl for one: a silent stream with the shell's
-# binary name plays for 3 s, the process list is watched for 9 s. $1 = the monitor's pid.
+# (pw-dump + wpctl). It must start no pw-dump or wpctl for one: a silent stream of the console's own
+# (no app's mark, pipewire.client.access: RUY-2536) plays for 3 s, the process list is watched for 9 s. $1 = the monitor's pid.
 ui_sound_check() {
     echo "--- a UI sound is not a change of the graph (RUY-1251)"
     if ! command -v pw-cat >/dev/null 2>&1; then
         echo "UNVERIFIED: pw-cat is not installed: no stream was played"
         return
     fi
-    play() { as_shell timeout "$1" pw-cat -p -P 'application.process.binary=ruya-shell node.name=pw-cat-test' --raw --rate 48000 --channels 2 --format s16 /dev/zero >/dev/null 2>&1; }
-    # First, that such a stream is what the shell's sounds are: a running Stream/Output/Audio of
-    # ruya-shell. (This pw-dump is the check's own and is not counted.)
+    play() { as_shell timeout "$1" pw-cat -p -P 'node.name=pw-cat-test' --raw --rate 48000 --channels 2 --format s16 /dev/zero >/dev/null 2>&1; }
+    # First, that such a stream is what the shell's sounds are: a Stream/Output/Audio without an
+    # app's mark. (This pw-dump is the check's own and is not counted.)
     play 3 &
     player=$!
     sleep 1.5
@@ -126,10 +126,10 @@ except Exception:
 for o in objs:
     p = (o.get("info") or {}).get("props") or {}
     if o.get("type") == "PipeWire:Interface:Node" and p.get("media.class") == "Stream/Output/Audio" \
-            and p.get("application.process.binary") == "ruya-shell" and p.get("node.name") == "pw-cat-test":
+            and "pipewire.client.access" not in p and p.get("node.name") == "pw-cat-test":
         print("yes")
 ')"
-    if [ "$mine" = yes ]; then echo "the test stream is a Stream/Output/Audio of ruya-shell"; else echo "UNVERIFIED: the test stream did not show as a ruya-shell output stream in pw-dump"; fi
+    if [ "$mine" = yes ]; then echo "the test stream is a Stream/Output/Audio of the console"; else echo "UNVERIFIED: the test stream did not show as the console's own output stream in pw-dump"; fi
     wait "$player"
     # The tail of that stream settles (the suspend of the nodes it woke), then the counted run.
     quiet=0; waited=0

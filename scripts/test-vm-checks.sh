@@ -16669,7 +16669,8 @@ grep -q '"b": ""' "$rd/state.json" && grep -q dreamglass "$rd/ui/ruya-p1/ui.json
 #@@ section pw-probe
 # RUY-1828: vm_pw_probe.py, the one reader of pw-dump that vm-session-check.sh (the parking of a frozen app's sound) and
 # vm-kit-check.sh (the app's cue) share: the streams of one sound server's clients (the client's pipewire.sec.pid is the server's
-# pid, never the app's), each with target, parked mark, links and binary; the parked sink and the cards. A `pw-dump --monitor`
+# pid, never the app's), each with its links and binary; the server's lasting output (ADR-074), never an app's stream of that
+# name; ruya-silence and the cards. A `pw-dump --monitor`
 # (arrays one after the other, a removed object reported with info null) reads like one dump.
 echo "== vm_pw_probe.py: the streams of one pulse server in pw-dump and pw-dump --monitor (RUY-1828) =="
 pw="$tmp/pw"; mkdir -p "$pw"
@@ -16679,18 +16680,27 @@ cat > "$pw/dump.json" <<'PWEOF'
  {"id": 11, "type": "PipeWire:Interface:Client", "info": {"props": {"pipewire.sec.pid": 4242}}},
  {"id": 20, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 10, "application.process.binary": "ruya-check-tone"}}},
  {"id": 21, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 11, "application.process.binary": "ruya-shell"}}},
+ {"id": 23, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio", "client.id": 10, "application.process.binary": "forger", "node.name": "ruya-game-sound.out", "pipewire.client.access": "ruya-profile"}}},
+ {"id": 24, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio/Internal", "client.id": 10, "node.name": "ruya-game-sound.out"}}},
+ {"id": 25, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Output/Audio/Internal", "client.id": 11, "node.name": "ruya-game-sound.out"}}},
  {"id": 30, "type": "PipeWire:Interface:Node", "info": {"state": "suspended", "props": {"media.class": "Audio/Sink", "node.name": "alsa_output.card0"}}},
- {"id": 31, "type": "PipeWire:Interface:Node", "info": {"state": "running", "props": {"media.class": "Audio/Sink", "node.name": "ruya-parked"}}},
- {"id": 40, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 20, "input-node-id": 31}},
+ {"id": 31, "type": "PipeWire:Interface:Node", "info": {"state": "running", "props": {"media.class": "Audio/Sink", "node.name": "ruya-silence"}}},
+ {"id": 32, "type": "PipeWire:Interface:Node", "info": {"state": "running", "props": {"media.class": "Audio/Sink", "node.name": "ruya-game-sound", "client.id": 10}}},
+ {"id": 40, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 20, "input-node-id": 32}},
+ {"id": 41, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 24, "input-node-id": 31}},
+ {"id": 42, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 25, "input-node-id": 30}},
  {"id": 50, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"}, "metadata": [
-   {"subject": 20, "key": "target.object", "value": "ruya-parked"}, {"subject": 20, "key": "ruya.parked", "value": "1"}]}
+   {"subject": 24, "key": "target.object", "value": "ruya-silence"}, {"subject": 25, "key": "target.object", "value": null}]}
 ]
 PWEOF
 out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/dump.json" 5151)"
-for want in "streams=20" "stream=20 target=ruya-parked parked=yes links=ruya-parked" "stream_binary=20 ruya-check-tone" "parked_sink=yes" "cards=alsa_output.card0:suspended"; do
+for want in "streams=20,23" "stream=20 links=ruya-game-sound" "stream_binary=20 ruya-check-tone" "output=24 target=ruya-silence parked=yes links=ruya-silence" "silence=yes" "cards=alsa_output.card0:suspended"; do
     expect_contains "pw probe: $want" "$out" "$want"
 done
 expect_lacks "pw probe: the console's own client (another pid) is not that server's stream" "$out" "stream=21"
+expect_lacks "pw probe: an app's stream named as the lasting output is not it" "$out" "output=23"
+expect_lacks "pw probe: another server's lasting output is not that server's" "$out" "output=25"
+expect_contains "pw probe: a null target is said so" "$("$realpy" -I "$here/vm_pw_probe.py" "$pw/dump.json" 4242)" "output=25 target=null parked=no links=alsa_output.card0"
 out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/dump.json" 9999)"
 expect_contains "pw probe: another pulse server's pid lists no stream" "$out" "streams="
 expect_lacks "pw probe: another pulse server's pid lists no stream line" "$out" "stream_binary"
@@ -16699,7 +16709,7 @@ expect_lacks "pw probe: another pulse server's pid lists no stream line" "$out" 
   echo '[{"id": 22, "info": null}]'; } > "$pw/monitor.json"
 out="$("$realpy" -I "$here/vm_pw_probe.py" "$pw/monitor.json" 5151)"
 expect_contains "pw probe: a monitor's later chunk adds a stream" "$out" "stream_binary=22 cue-player"
-expect_contains "pw probe: a stream reported removed inside the window is still seen" "$out" "streams=20,22"
+expect_contains "pw probe: a stream reported removed inside the window is still seen" "$out" "streams=20,23,22"
 # A stream that ran and rests again: `ran` remembers it, and only from the given byte on.
 from=$(wc -c < "$pw/dump.json")
 { cat "$pw/dump.json"
@@ -16711,6 +16721,20 @@ expect_contains "pw probe: the first dump's streams are still there after later 
 grep -q 'python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json"' "$here/vm-session-check.sh" && ! grep -q "^probe_py='" "$here/vm-session-check.sh" \
     && grep -q 'python3 -I "$here/vm_pw_probe.py" "$kwork/pw.json"' "$here/vm-kit-check.sh" \
     && pass "pw probe: vm-session-check.sh and vm-kit-check.sh both read the dump through vm_pw_probe.py (one copy)" || fail "pw probe: a check carries its own reader of pw-dump"
+# RUY-2536: lib/vm-sound.sh, the ear of the lasting-sound mode: a recording with a tone of 440 Hz at a tenth of full scale.
+echo "== lib/vm-sound.sh: which tone the console's output plays (RUY-2536) =="
+mkdir -p "$pw/bin"
+printf '#!/usr/bin/env bash\nexec cat "$PW_RAW"\n' > "$pw/bin/runuser"
+printf '#!/usr/bin/env bash\necho 970\n' > "$pw/bin/id"
+chmod +x "$pw/bin/"*
+"$realpy" -I -c '
+import array, math, sys
+sys.stdout.buffer.write(array.array("h", [int(3277 * math.sin(2 * math.pi * 440 * n / 48000)) for n in range(72000)]).tobytes())' > "$pw/tone.raw"
+: > "$pw/none.raw"
+ear() { PW_RAW="$pw/$1.raw" PATH="$pw/bin:$PATH" bash -c '. "$1"; tone_level "$2"; tone_heard "$2" && echo heard || echo silent' _ "$here/lib/vm-sound.sh" "$2" 2>&1 | tr '\n' ' '; }
+[ "$(ear tone 440)" = "100 heard " ] && pass "sound: a tone of a tenth of full scale is level 100" || fail "sound: the tone is '$(ear tone 440)'"
+[ "$(ear tone 660)" = "0 silent " ] && pass "sound: another tone is not it" || fail "sound: another tone is '$(ear tone 660)'"
+[ "$(ear none 440)" = "0 silent " ] && pass "sound: no recording is silence" || fail "sound: no recording is '$(ear none 440)'"
 
 #@@ section sounds-restart
 # RUY-2201: vm-sounds-check.sh kills the sound server as the ambient bed comes back. The world is a few files: the

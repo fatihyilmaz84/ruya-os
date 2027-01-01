@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # modes: all audio inhibit padactive service timeline
+# needs: profile all
 # Checks the power-saving parts of T-202 inside a running VM, as root:
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-power-saving-check.sh scripts/vm-inject-key.py scripts/vm_walk.py scripts/vm_uinput_trust.py root@127.0.0.1:/root/
+#   and scripts/lib/vm-wait.sh and scripts/lib/vm-sound.sh to /root/lib/
 #   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-power-saving-check.sh [service|audio|timeline|inhibit|padactive|all]
 #
 #   service   Devices1.Bluetooth.ReportIdle exists and answers "ok" (also with Bluetooth off, as in the VM)
 #   audio     Devices1.Audio.Playing exists and reads false on a quiet console, with the shell's ambient bed
-#             playing (T-313: the shell's own streams do not count). T-293: it then plays a
-#             silent stream with pw-cat as ruya-shell (Playing must become true: a running output
-#             stream), stops the player with SIGSTOP (a stream that stopped feeding the graph; where
+#             playing (T-313: the console's own streams do not count). T-293: it then plays a
+#             silent stream as an app of a profile, through that profile's sound server (Playing must
+#             become true: an app's running output stream; RUY-2536: what the console plays itself never counts,
+#             whatever its name), stops the player with SIGSTOP (a stream that stopped feeding the graph; where
 #             PipeWire then reports it as not running Playing must become false, otherwise the part
 #             prints "UNVERIFIED:" because SIGSTOP is not a real cork: try a player's pause on the Dell),
 #             and checks that Playing is false again once the player is gone.
 #             RUY-562: then, with RUYA_IDLE_DIVISOR=60 (a drop-in on the compositor unit; the shell is
-#             restarted and the drop-in removed again), a silent pw-cat stream plays as ruya-shell for ~50 s:
+#             restarted and the drop-in removed again), a silent stream plays as an app of a profile for ~50 s:
 #             the journal must show "screen saver on" (~10 s) and "idle inhibit +audio" and no "display off"
 #             while it plays (audio holds screen off and sleep, not the saver); after it stops "display off"
 #             must follow (~30 s). Needs a sound card: boot the VM with `smoke-test.ps1 -Audio` (as
@@ -57,6 +60,7 @@ fail=0
 ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 part="${1:-all}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 service_check() {
     echo "--- ReportIdle (T-202)"
@@ -98,8 +102,15 @@ ambient_on() {
     return 1
 }
 
+# An app's sound: $puser is the user of the last profile, with its sound server started (sound_server).
+. "$here/lib/vm-wait.sh" && . "$here/lib/vm-sound.sh" || { bad "lib/vm-wait.sh and lib/vm-sound.sh must be next to this script"; exit 1; }
+sound_server() { systemctl --user -M ruya-shell@.host start "ruya-pulse@$puser.service" </dev/null >/dev/null 2>&1; }
+player_signal() { pkill "-$1" -u "$puser" -f ruya-check-tone; }
+
 audio_check() {
     echo "--- Audio.Playing (T-202, T-293, T-313)"
+    puser="ruya-$(busctl --system call org.ruyaos.Profiles1 /org/ruyaos/Profiles1 org.ruyaos.Profiles1 ListProfiles | grep -o '"p[0-9]*"' | tail -1 | tr -d '"')"
+    [ "$puser" != ruya- ] || { bad "no profile: an app's sound needs one (create it in the shell, or run vm-session-check.sh check)"; return; }
     if ambient_on; then
         echo "the shell's ambient bed is a stream in the graph"
     else
@@ -107,26 +118,22 @@ audio_check() {
     fi
     out="$(playing)"
     [ "$out" = "b false" ] && ok "Playing is false on a quiet console, with the ambient bed on" || bad "Playing read: $out"
-    if ! command -v pw-cat >/dev/null 2>&1; then
-        echo "UNVERIFIED: pw-cat is not installed: no stream was played"
-        return
-    fi
-    # PipeWire runs in the ruya-shell user's session.
-    runuser -u ruya-shell -- env "XDG_RUNTIME_DIR=/run/user/$uid" pw-cat -p --raw --rate 48000 --channels 2 --format s16 /dev/zero >/dev/null 2>&1 &
+    wait_for 15 sound_server || bad "ruya-pulse@$puser did not start"
+    tone_client "$puser" 0 >/dev/null 2>&1 &
     player=$!
     if wait_playing true 8; then
         ok "a running output stream makes Playing true"
     else
         bad "Playing stayed $(playing) with a stream running"
     fi
-    pkill -STOP -x pw-cat
+    player_signal STOP
     if wait_playing false 8; then
         ok "a stream that stopped running does not hold Playing"
     else
-        echo "UNVERIFIED: Playing stays true after SIGSTOP of pw-cat (PipeWire keeps the node running); a real pause is checked on the Dell"
+        echo "UNVERIFIED: Playing stays true after SIGSTOP of the app (PipeWire keeps the node running); a real pause is checked on the Dell"
     fi
-    pkill -CONT -x pw-cat
-    pkill -KILL -x pw-cat
+    player_signal CONT
+    player_signal KILL
     kill -KILL "$player" 2>/dev/null
     wait "$player" 2>/dev/null
     wait_playing false 8 && ok "Playing is false again once the stream is gone" || bad "Playing stayed true after the stream ended: $(playing)"
@@ -148,8 +155,9 @@ audio_saver_check() {
         sleep 1
     done
     sleep 3
+    wait_for 15 sound_server || bad "ruya-pulse@$puser did not start with the restarted shell"
     start="$(date +%s)"
-    runuser -u ruya-shell -- env "XDG_RUNTIME_DIR=/run/user/$uid" pw-cat -p --raw --rate 48000 --channels 2 --format s16 /dev/zero >/dev/null 2>&1 &
+    tone_client "$puser" 0 >/dev/null 2>&1 &
     player=$!
     if ! wait_playing true 10; then
         echo "UNVERIFIED: Playing never became true (no sound card? boot the VM with smoke-test.ps1 -Audio): the audio/saver part did not run"
@@ -161,14 +169,14 @@ audio_saver_check() {
         echo "$log" | grep -q 'screen saver on (idle' && ok "the screen saver started while audio played" || bad "no 'screen saver on' within 50 s of playing audio"
         echo "$log" | grep -q 'display off' && bad "the display went off while audio played" || ok "no 'display off' in 50 s of audio (30 s would be due)"
         kill -KILL "$player" 2>/dev/null
-        pkill -KILL -x pw-cat
+        player_signal KILL
         wait "$player" 2>/dev/null
         local stopped
         stopped="$(date +%s)"
         wait_log "$stopped" 'display off' 60 >/dev/null && ok "display off follows once audio stopped" || bad "no 'display off' within 60 s after audio stopped"
     fi
     kill -KILL "$player" 2>/dev/null
-    pkill -KILL -x pw-cat
+    player_signal KILL
     rm -f "$dropin/zz-idle-divisor.conf"
     rmdir "$dropin" 2>/dev/null
     systemctl daemon-reload
