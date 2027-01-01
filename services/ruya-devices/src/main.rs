@@ -53,14 +53,16 @@ use ruya_devices::time::{FakeTimedate, Time};
 const DISPLAY_GUARD: &str = "--display-guard";
 const DISPLAY_LIST: &str = "--display-list";
 const PARK_AUDIO: &str = "--park-audio";
+const SOUND_READY: &str = "--sound-ready";
 const USAGE: Usage = Usage {
     text: "usage: ruya-devices [--session | --display-guard [--state-dir <dir>] | --display-list [<dir>]\n\
-           \x20      | --park-audio ruya-<id> --frozen=<ids> --running=<ids>]\n\
+           \x20      | --park-audio ruya-<id> --frozen=<ids> --running=<ids> | --sound-ready <pid>]\n\
            Serves org.ruyaos.Devices1 on the system bus; --session: on the session bus, for development.",
     modes: &[
         args::Mode::with_args(DISPLAY_GUARD),
         args::Mode::with_args(DISPLAY_LIST),
         args::Mode::with_args(PARK_AUDIO),
+        args::Mode::with_args(SOUND_READY),
     ],
 };
 
@@ -70,6 +72,7 @@ fn main() {
         Start::Mode { word, args } => match word {
             DISPLAY_GUARD => return display_guard(&args),
             DISPLAY_LIST => return display_list(args.first().map(PathBuf::from)),
+            SOUND_READY => return sound_ready(&args),
             _ => return park_audio(&args),
         },
     };
@@ -407,8 +410,8 @@ fn display_guard(args: &[String]) {
     }
 }
 
-/// `ruya-devices --park-audio ruya-<id> --frozen=<ids> --running=<ids>` (T-466): parks the streams
-/// of that profile's frozen games in a null sink and puts the others back (`park.rs`). Started by
+/// `ruya-devices --park-audio ruya-<id> --frozen=<ids> --running=<ids>` (T-466): parks the
+/// profile's sound while all its running apps are frozen, and ends that (`park.rs`). Started by
 /// `ruya-session` in `ruya-shell`'s manager after every Freeze and Thaw; one run is a full
 /// reconcile. Exits non-zero when the request or PipeWire could not be read.
 fn park_audio(args: &[String]) {
@@ -433,6 +436,24 @@ fn park_audio(args: &[String]) {
             "--park-audio {}: PipeWire is Linux-only",
             req.user
         ));
+        std::process::exit(1);
+    }
+}
+
+/// `ruya-devices --sound-ready <pid>`: `ExecStartPost=` of `ruya-pulse@.service`. Returns when an app
+/// of the sound server `pid` would be heard (`lasting::ready`); exits non-zero, with the reason in the
+/// journal, when that is not so within 4 s.
+fn sound_ready(args: &[String]) {
+    let Some(pid) = args.first().and_then(|a| a.parse::<u64>().ok()) else {
+        log::warn("usage: --sound-ready <pid>");
+        std::process::exit(2);
+    };
+    #[cfg(target_os = "linux")]
+    let answer = ruya_devices::lasting::wait_ready(pid);
+    #[cfg(not(target_os = "linux"))]
+    let answer: Result<(), String> = Err(format!("{pid}: PipeWire is Linux-only"));
+    if let Err(err) = answer {
+        log::warn(&format!("no sound for the profile's apps: {err}"));
         std::process::exit(1);
     }
 }

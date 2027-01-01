@@ -90,6 +90,8 @@ else
 fi
 # The pad drivers are in the image (RUY-154: xpad comes only with kernel-modules-extra).
 step drivers bash scripts/check-image-input-drivers.sh || finish "CHAIN FAILED" 1
+# The sound the image ships, proven with its own PipeWire (ADR-074): about an hour, skipped when nothing of it changed.
+step sound bash scripts/lasting-sound-proof.sh --if-changed || finish "CHAIN FAILED" 1
 step disk scripts/make-disk.sh qcow2 || finish "CHAIN FAILED" 1
 if [ "$want_oci" = "oci" ]; then
     mkdir -p /mnt/f/RuyaOS-tmp

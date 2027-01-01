@@ -19,10 +19,13 @@ Environment=PULSE_RUNTIME_PATH=/run/ruya-pulse/%i
 ExecStartPre=+/usr/bin/install -d -m 0700 /run/ruya-pulse/%i
 ExecStartPre=+/usr/bin/setfacl -m u:%i:x,m::x /run/ruya-pulse/%i
 ExecStart=/usr/bin/pipewire -c ruya-profile-pulse.conf
-# pipewire does not notify: "started" means "the socket listens", so ruya-session's blocking
-# start returns only then and the app never looks too early. Bounded: a stuck start fails fast
-# instead of holding ruya-session for the manager's default 90 s.
+# pipewire does not notify: "started" means that the socket listens and an app would be heard, so
+# ruya-session's blocking start returns only then and the app never looks too early. The sink of this
+# very server must be in the graph, its output linked (ADR-074); that also proves that WirePlumber
+# answers, without which an app waits on the sound server for ever. Bounded: when this fails,
+# ruya-session starts the app without sound, and the journal has the reason.
 ExecStartPost=/usr/bin/timeout 4 /usr/bin/sh -c 'until [ -S /run/ruya-pulse/%i/native ]; do sleep 0.05; done'
+ExecStartPost=/usr/bin/ruya-devices --sound-ready $MAINPID
 TimeoutStartSec=5s
 ExecStopPost=+/usr/bin/rm -rf /run/ruya-pulse/%i
 Restart=on-failure

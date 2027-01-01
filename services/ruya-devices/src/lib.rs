@@ -1,6 +1,6 @@
 //! Devices service core (audio, network, Bluetooth, controller batteries, storage). Everything here is
 //! platform-independent and unit-tested on any host; the D-Bus front end lives in `dbus.rs`, the
-//! `wpctl`/`pw-dump` side in `pipewire.rs`, PipeWire's events in `events.rs`, the NetworkManager
+//! `wpctl`/`pw-dump` side in `pipewire.rs`, the output the games play into in `lasting.rs`, PipeWire's events in `events.rs`, the NetworkManager
 //! side in `networkmanager.rs` and the UPower side (controller batteries, `battery.rs`) in
 //! `upower.rs`; the BlueZ side (`bluetooth.rs`) in `bluez.rs`; the udisks2 side (drives and volumes,
 //! `storage.rs`) in `udisks.rs`; how full the console's own storage is (`sysusage.rs`) is read from
@@ -27,6 +27,7 @@ pub mod families;
 pub mod format;
 pub mod idle_pads;
 pub mod input;
+pub mod lasting;
 pub mod log;
 pub mod network;
 pub mod networkmanager;

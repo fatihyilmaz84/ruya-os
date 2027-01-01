@@ -5,10 +5,9 @@
 # A server that does not come up is an error, never a run without one.
 #
 #   bash scripts/with-sound-server.sh [option...] <command> [argument...]
-#   --profile=<name>   also a profile's sound server (ruya-pulse@.service), with the shipped ruya-profile-pulse.conf. Its
+#   --profile=<name>   also a profile's sound server (ruya-pulse@.service), with the image's sound configuration. Its
 #                      socket is $RUYA_TEST_PROFILES/<name>/native, its pid is in $RUYA_TEST_PROFILES/<name>/pid. Repeatable.
-#   --config=<folder>  adds the folder's pipewire/ and wireplumber/ to the configuration; a ruya-profile-pulse.conf there
-#                      replaces the shipped one
+#   --config=<folder>  the folder's pipewire/ and wireplumber/ instead of the image's (image/rootfs/usr/share)
 #   --no-sink          without the null sink: the command makes its own outputs
 # Fedora: pipewire wireplumber pipewire-pulseaudio pulseaudio-utils dbus-daemon
 set -eu
@@ -42,7 +41,7 @@ export XDG_DATA_HOME="$dir/data" RUYA_TEST_PROFILES="$dir/profiles"
 export QT_AUDIO_BACKEND=pulseaudio      # as in the compositor's unit
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$RUYA_TEST_PROFILES"
 mkdir "$XDG_CONFIG_HOME/pipewire" "$XDG_CONFIG_HOME/wireplumber" "$XDG_DATA_HOME/wireplumber"
-[ ${#profiles[@]} -eq 0 ] || cp "$here/../image/rootfs/usr/share/pipewire/ruya-profile-pulse.conf" "$XDG_CONFIG_HOME/pipewire/"
+[ -n "$config" ] || [ ${#profiles[@]} -eq 0 ] || config="$here/../image/rootfs/usr/share"
 if [ -n "$config" ]; then
     cp -r "$config"/pipewire/. "$XDG_CONFIG_HOME/pipewire/"
     cp -r "$config"/wireplumber/wireplumber.conf.d "$XDG_CONFIG_HOME/wireplumber/"

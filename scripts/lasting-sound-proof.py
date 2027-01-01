@@ -9,13 +9,15 @@ servers through with-sound-server.sh) and two profiles (run the games; they reac
 the console). Outputs are null sinks. "Sound arrives" is always a tone found in a recording of the output's monitor,
 never a state. Everything runs twice: `before` is the baseline, the configuration from before ADR-074
 (scripts/lasting-sound/before), and must show the fault and let every attempt through, or the test proves nothing;
-`adr-074` runs the files of scripts/lasting-sound. A baseline result marked "seen" is not asserted: it varied, or
-nothing depends on it.
+`adr-074` runs the files the image ships (image/rootfs/usr/share). A baseline result marked "seen" is not asserted: it
+varied, or nothing depends on it. A part that gives no result in a mode fails the run; marks, loop and flatpak try what
+only the design has, so they run in `adr-074` alone.
 Needs pipewire, pipewire-utils, wireplumber, pipewire-pulseaudio, pulseaudio-utils, acl, SDL3 and SDL2; RUYA_SDL2 and
 RUYA_SDL3 name another library file. The PipeWire must be the one whose source the list of dropped properties was read
 from. Prints one line per case, the time of each part, then "PROOF PASSED" or what failed (exit 1).
 """
 import array
+import collections
 import contextlib
 import ctypes
 import json
@@ -31,6 +33,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SHIPPED = os.path.dirname(HERE) + "/image/rootfs/usr/share"
 RATE = 48000
 HEARD = 0.02            # amplitude (1.0 is full scale); the clients play at 0.25, silence measures below 0.001
 CONSOLE, PLAYERS = "ruya-shell", {"ada": "ruya-ada", "sam": "ruya-sam"}
@@ -38,7 +41,7 @@ GOOD = 0.24             # the level of a stream that lost nothing: the clients p
 PIPEWIRE = "1.6.12"
 MARK = "pipewire.client.access"     # what a profile's sound server puts on its apps' clients and streams
 # The properties ADR-074 point 2 drops, as the console is told (lint-stream-rules.ps1 holds the server's list to it).
-with open(HERE + "/lasting-sound/pipewire/pipewire.conf.d/50-ruya-streams.conf") as f:
+with open(SHIPPED + "/pipewire/pipewire.conf.d/50-ruya-streams.conf") as f:
     DROPPED = re.findall(r"^\s*([\w.-]+)\s*=\s*null\s*$", f.read(), re.M)
 
 
@@ -321,7 +324,7 @@ class Console:
         self.mode, self.lasting, self.procs = mode, mode == "adr-074", []
         self.env = {"PATH": os.environ["PATH"], "HOME": "/tmp", "LANG": "C.UTF-8"}
         args = ["bash", HERE + "/with-sound-server.sh", "--no-sink"] + ["--profile=" + p for p in profiles]
-        args += ["--config=" + (config or "%s/lasting-sound%s" % (HERE, "" if self.lasting else "/before"))]
+        args += ["--config=" + (config or (SHIPPED if self.lasting else HERE + "/lasting-sound/before"))]
         args += ["sh", "-c", "env; echo READY; exec cat >/dev/null"]
         self.server = subprocess.Popen(as_user(CONSOLE) + args, env=self.env, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, text=True, start_new_session=True)
@@ -336,6 +339,10 @@ class Console:
         else:
             sys.exit("the console's sound did not start:\n" + "".join(seen))
         self.base = self.env["RUYA_TEST_PROFILES"]
+        # The image's own copy of the files would load a second time here, and in the baseline too.
+        silences = sum(n.get("node.name") == "ruya-silence" for n in self.nodes())
+        if silences != self.lasting:
+            sys.exit("%s: ruya-silence is there %d times: the image's own sound files are in the container" % (mode, silences))
         # What the unit's ExecStartPre does: only that profile's user may reach the socket.
         for p in profiles:
             user = PLAYERS[p]
@@ -554,10 +561,12 @@ def pace(p, seconds=2.0):
 # ---- the results
 
 failed, controls_failed = [], []
+given = collections.Counter()       # mode -> results so far
 
 
 def result(mode, name, text, ok, before=True):
     """`before`: what the baseline must give, True, False (the fault, or an attempt that works) or None (only seen)."""
+    given[mode] += 1
     wanted = before if mode == "before" else True
     word = ("ok" if ok else "NO") if wanted is None or ok == wanted else "WRONG"
     print("%-8s %-62s %-5s %s%s" % (mode, name, word, text, " (seen)" if wanted is None else ""), flush=True)
@@ -841,6 +850,8 @@ def stream_claims(c, want):
         p = c.play(660, "ada", extra=extra)
         time.sleep(1)
         there, here = c.heard("usb", 660), c.heard("hdmi", 660)
+        if c.lasting:
+            control(c.mode, "stream's %s: it plays on the default" % name, here > HEARD, "%.3f" % here)
         want("stream's %s: does not reach another output" % name, "usb %.3f, hdmi %.3f" % (there, here), there < HEARD)
         stop(p)
     raw = c.record(None, who="ada", extra=["--property=stream.capture.sink=true", "--property=target.object=hdmi"])
@@ -1229,8 +1240,9 @@ def steady(mode):
 def changed_server(old, new):
     """The folder of the design's configuration with one text of the profile's server changed."""
     with tempfile.TemporaryDirectory() as folder:
-        config = folder + "/lasting-sound"
-        shutil.copytree(HERE + "/lasting-sound", config)
+        config = folder + "/share"
+        for part in ("pipewire", "wireplumber"):
+            shutil.copytree(SHIPPED + "/" + part, config + "/" + part)
         os.chmod(folder, 0o755)
         server = config + "/pipewire/ruya-profile-pulse.conf"
         with open(server) as f:
@@ -1244,8 +1256,6 @@ def changed_server(old, new):
 
 def marks(mode):
     """An app takes the console's mark from its stream, or writes the marks itself."""
-    if mode != "adr-074":
-        return
     for props in (DRIVER, FREEWHEEL, "node.async=true"):
         for cls in ("", INTERNAL + " "):
             graph_case(mode, cls + props, "later, mark taken away", None)
@@ -1352,14 +1362,11 @@ def loops(mode, tried, config=None, mark="ruya-profile"):
 
 
 def loop(mode):
-    if mode == "adr-074":
-        loops(mode, LOOPS)
+    loops(mode, LOOPS)
 
 
 def flatpak(mode):
     """A Flatpak app's mark is "flatpak", which its server puts in place of ours: the console must drop the same from it."""
-    if mode != "adr-074":
-        return
     with changed_server('client.access = "ruya-profile"', 'client.access = "flatpak"') as config:
         loops(mode, LOOPS[:2], config, "flatpak")
 
@@ -1388,7 +1395,31 @@ Console.clock = clock
 def restart(mode):
     if mode == "adr-074":
         server_restart(mode)
+        parked_restart(mode)
     wireplumber_restart(mode)
+
+
+def parked_restart(mode):
+    """WirePlumber restarts while the profile is parked. The `default` metadata is its own, so the parking may be lost."""
+    with Console(mode, ["ada"]) as c:
+        c.plug("hdmi")
+        p = c.sdl(3, 660)
+        control(mode, "parked, WirePlumber restarts: heard before", wait_heard(c, "hdmi", 660) > HEARD)
+        parked(c, True)
+        time.sleep(1)
+        control(mode, "parked, WirePlumber restarts: parked before", c.heard("hdmi", 660) < HEARD)
+        c.restart_wireplumber()
+        time.sleep(2)
+        kept = "lost" if c.heard("hdmi", 660) > HEARD else "kept"
+        parked(c, True)
+        time.sleep(1)
+        there, here = c.heard("ruya-silence", 660), c.heard("hdmi", 660)
+        result(mode, "parked, WirePlumber restarts: parking works again", "the parking was %s; silence %.3f, output %.3f" %
+               (kept, there, here), there > HEARD > here)
+        parked(c, False)
+        v = wait_heard(c, "hdmi", 660)
+        result(mode, "parked, WirePlumber restarts: unparking brings it back", "%.3f" % v, v > HEARD)
+        stop(p)
 
 
 def wireplumber_restart(mode):
@@ -1573,6 +1604,7 @@ def main():
         asker(*args[0][2:].split("=", 1), int(args[1]))
     parts = {"cases": cases, "rights": rights, "fakes": fakes, "targets": targets, "graph": graph, "marks": marks, "loop": loop,
              "flatpak": flatpak, "profiles": profiles, "restart": restart, "silent": silent, "latency": latency}
+    design_only = ("marks", "loop", "flatpak")
     only, repeat, modes = list(parts), 1, []
     for a in args:
         if a.startswith("--only="):
@@ -1596,8 +1628,13 @@ def main():
     for _ in range(repeat):
         for part in only:
             for mode in modes or ["before", "adr-074"]:
-                began = time.monotonic()
-                parts[part](mode)
+                if mode == "before" and part in design_only and modes != ["before"]:
+                    continue
+                began, had = time.monotonic(), given[mode]
+                if mode != "before" or part not in design_only:
+                    parts[part](mode)
+                if given[mode] == had:
+                    failed.append("%s: part %s gave no result" % (mode, part))
                 print("%-8s part %s: %d s" % (mode, part, time.monotonic() - began), flush=True)
     for name in controls_failed:
         print("CONTROL FAILED " + name)

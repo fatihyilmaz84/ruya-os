@@ -875,9 +875,10 @@ impl Spawner for SystemdSpawner {
 
     /// `systemctl --machine=ruya-shell@.host --user start ruya-pulse@<user>.service`, the same
     /// path as the app units, and waits for it: the unit counts as started once its socket
-    /// listens (its `ExecStartPost`), so the app never looks too early. Quick when the server
-    /// already runs (every launch after the first). Runs under the session lock, so it is
-    /// bounded: the unit gives up after 5 s, and the `systemctl` child is killed after 10 s.
+    /// listens and an app would be heard (its `ExecStartPost`s), so the app never looks too early.
+    /// Quick when the server already runs (every launch after the first). Runs under the session
+    /// lock, so it is bounded: the unit gives up after 4 s for each of the two, and the `systemctl`
+    /// child is killed after 10 s.
     fn start_sound(&self, user: &str) -> Result<(), String> {
         const LIMIT: Duration = Duration::from_secs(10);
         let args = pulse_start_command(user)?;
