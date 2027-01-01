@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game library app</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/ruya/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ri{font-family:var(--font-icons);font-size:40px;line-height:1;display:inline-block;width:1em;text-align:center;font-style:normal;font-weight:400;flex:0 0 auto;font-feature-settings:"liga" 0}
+.ri.f{font-family:var(--font-iconsfilled)}
+.ri.l{font-size:64px}
+.ri.s{font-size:32px}
+.warn{color:var(--warningText)}
+.err{color:var(--errorText)}
+.abs{position:absolute}
+.col{display:flex;flex-direction:column}
+.art{position:absolute;inset:0;background:radial-gradient(ellipse 34% 46% at 74% 34%, #f0a24a 0%, transparent 70%),radial-gradient(ellipse 14% 22% at 74% 30%, #ffe2a6 0%, transparent 70%),radial-gradient(ellipse 60% 55% at 22% 82%, #1d4a6e 0%, transparent 75%),linear-gradient(160deg,#2b1f46 0%,#17233f 55%,#0a0f1c 100%)}
+.tabs{position:absolute;height:92px;border-radius:46px;padding:0 8px;display:flex;align-items:center;gap:4px;box-sizing:border-box;z-index:5}
+.tabs .p{display:flex;align-items:center;justify-content:center;height:76px;border-radius:38px;padding:0 36px;font-size:30px;white-space:nowrap}
+.tabs .p.cur{background:var(--primaryFill);color:var(--onPrimary);font-weight:600}
+.topright{position:absolute;height:92px;display:flex;align-items:center;gap:12px;font-size:30px;white-space:nowrap;z-index:5}
+.ptitle{position:absolute;margin:0;height:77px;line-height:77px;white-space:nowrap}
+.note{position:absolute;display:flex;align-items:center;justify-content:flex-end;gap:12px;font-size:24px;height:77px;white-space:nowrap}
+.pill76{display:flex;align-items:center;gap:16px;height:76px;border-radius:38px;padding:0 36px;font-size:30px;white-space:nowrap;box-sizing:border-box;flex:0 0 auto}
+.pill76.glassy{background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.pill76.on{background:var(--selectedFill);font-weight:600}
+.card{position:absolute;width:264px}
+.card .box{position:relative;width:264px;height:396px;border-radius:18px;overflow:hidden}
+.card .bt{position:absolute;left:20px;right:20px;bottom:28px;font-size:36px;font-weight:700;line-height:1.1;text-transform:uppercase;color:#fff;text-align:center;letter-spacing:.02em}
+.card .cap{margin-top:8px;height:64px;font-size:24px;font-weight:600;line-height:29px;overflow:hidden}
+.card.f{transform:scale(1.08);z-index:3}
+.card.f .box{box-shadow:inset 0 0 0 4px var(--focusRing),0 14px 34px rgba(0,0,0,calc(.6 * var(--shadowStrength)))}
+.card.f .box::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 4px var(--focusRing),inset 0 0 0 6px #05070d}
+.card.pk{opacity:var(--peekOpacity)}
+.badge{display:inline-flex;align-items:center;height:36px;padding:0 16px;border-radius:18px;font-size:20px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;background:var(--toastBackground);color:var(--textDim);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.badge.success{color:var(--toastSuccess)}
+.badge.info{color:var(--toastInfo)}
+.badge.warning{color:var(--toastWarning)}
+.card .badge{position:absolute;right:8px;top:8px;z-index:2}
+.hshade{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(180deg, transparent 0, color-mix(in srgb, var(--heroScrim) 70%, transparent) 44px, var(--background) 88px);z-index:4}
+.hints{position:absolute;z-index:6}
+.scrimx{position:absolute;inset:0;background:var(--scrim);z-index:7}
+.dcard{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);box-sizing:border-box;z-index:9}
+.dcard .dtitle{font-size:48px;font-weight:600;line-height:58px}
+.dcard .detail{line-height:38px;max-width:100%}
+.dcard .rw-btn{min-width:300px;box-sizing:border-box;padding:0 48px}
+.sheet{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);box-sizing:border-box;z-index:9}
+.fact{height:84px;display:flex;align-items:center;justify-content:space-between;gap:24px;font-size:30px;box-shadow:inset 0 -1px 0 var(--glassBorder);white-space:nowrap}
+.btns{display:flex;gap:24px;align-items:center}
+.btns .rw-btn{min-width:280px;padding:0 48px;box-sizing:border-box}
+.dimb{opacity:var(--disabledOpacity)}
+.ibar{position:relative;height:16px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.ibar>i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--text)}
+.glabel{font-size:24px;font-weight:600;line-height:29px;padding:0 36px}
+.center{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.mark{display:flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#6a5ae0,#2b2a72);border-radius:18px;color:#fff;flex:0 0 auto}
+.warnbox{display:flex;align-items:flex-start;gap:24px;border-radius:32px;box-sizing:border-box;text-align:left;font-size:30px;line-height:38px}
+.num{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:20px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--glassBorder);font-size:20px;font-weight:600;flex:0 0 auto}
+.step{display:flex;gap:24px;font-size:30px;line-height:40px}
+.qr{background:#fff;border-radius:32px;flex:0 0 auto;box-sizing:border-box;display:flex}
+.phone{position:relative;font-size:16px;line-height:1.45;box-sizing:border-box;padding:28px 20px;display:flex;flex-direction:column;gap:18px}
+.phone h1{margin:0;font-size:24px;line-height:1.25}
+.phone .pbtn{display:flex;align-items:center;justify-content:center;height:52px;border-radius:26px;font-weight:600;background:var(--primaryFill);color:var(--onPrimary)}
+.phone .pbtn.sec{background:var(--glass);color:var(--text);box-shadow:inset 0 0 0 1px var(--glassBorder)}
+.phone .area{height:120px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--glassBorder);background:var(--glass);padding:12px 14px;box-sizing:border-box;overflow:hidden;word-break:break-all;font-size:14px}
+.phone .pstep{display:flex;flex-direction:column;gap:10px}
+.phone .sh{display:flex;gap:10px;align-items:flex-start}
+.phone .sh .num{width:24px;height:24px;border-radius:12px;font-size:13px}
+.phone .msg{border-radius:12px;padding:14px;background:var(--glass);display:flex;gap:10px;align-items:flex-start}
+.strip{font-family:Inter, sans-serif;display:flex;flex-direction:column;justify-content:center;gap:6px;height:130px;padding:0 40px;box-sizing:border-box;background:#14161d;color:#c9ced9;font-size:24px;line-height:30px;border-top:2px solid #3a3f4d}
+.strip b{color:#fff;font-size:28px}
+</style>
+</helmet>
+<div style="width:{{W}}px">
+<div class="rw rw-screen" data-theme="{{theme}}" data-band="{{band}}" data-safe="{{mx}}" style="position:relative;width:{{W}}px;height:{{H}}px;overflow:hidden;background:var(--background);color:var(--text);font-family:Inter, sans-serif">
+
+<sc-if value="{{isBlobs}}" hint-placeholder-val="{{ true }}"><div class="rw-backdrop" aria-hidden="true" style="filter:blur(48px);inset:-60px"></div></sc-if>
+<sc-if value="{{isArt}}" hint-placeholder-val="{{ false }}"><div class="art" aria-hidden="true"></div><div class="abs" aria-hidden="true" style="inset:0;background:linear-gradient(90deg,var(--heroScrim) 35%,transparent 85%)"></div><div class="abs" aria-hidden="true" style="left:0;right:0;top:{{fadeTop}}px;bottom:0;background:linear-gradient(180deg,transparent 0,var(--background) 200px);opacity:.9"></div></sc-if>
+
+<!-- the app's frame: tabs and what stands at the top right -->
+<sc-if value="{{hasTabs}}" hint-placeholder-val="{{ true }}">
+<div class="tabs rw-glass strong rw-shadow-pill" style="left:{{mx}}px;top:{{my}}px"><sc-for list="{{tabs}}" as="t" hint-placeholder-count="2"><span class="p {{t.cls}}" data-k="tx">{{t.label}}</span></sc-for></div>
+<sc-if value="{{count}}" hint-placeholder-val="{{ true }}"><div class="topright" style="right:{{mx}}px;top:{{my}}px"><span data-k="tx">{{count}}</span></div></sc-if>
+</sc-if>
+
+<!-- the shell's top bar (console boards) -->
+<sc-if value="{{isShellBar}}" hint-placeholder-val="{{ false }}">
+<div class="tabs rw-glass strong rw-shadow-pill" style="left:{{mx}}px;top:{{my}}px"><sc-for list="{{nav}}" as="t" hint-placeholder-count="6"><span class="p {{t.cls}}" data-k="tx">{{t.label}}</span></sc-for></div>
+<div class="topright" style="right:{{mx}}px;top:{{my}}px;gap:24px"><span class="mark" style="width:48px;height:48px;border-radius:24px;font-size:24px;background:#3a5bd9">A</span><span data-k="tx">Ada</span><span data-k="tx">21:14</span></div>
+</sc-if>
+
+<sc-if value="{{pageTitle}}" hint-placeholder-val="{{ true }}"><h1 class="ptitle t-display" style="left:{{mx}}px;top:{{titleY}}px" data-k="tx">{{pageTitle}}</h1></sc-if>
+<sc-if value="{{hasNote}}" hint-placeholder-val="{{ false }}"><div class="note {{note.cls}}" style="right:{{mx}}px;top:{{titleY}}px"><span class="ri s">{{note.icon}}</span><span data-k="tx">{{note.text}}</span></div></sc-if>
+
+<!-- filter bar and cover grid -->
+<sc-if value="{{hasBar}}" hint-placeholder-val="{{ true }}">
+<div class="abs" style="left:{{mx}}px;right:{{mx}}px;top:{{barY}}px;height:76px;display:flex;gap:16px">
+<span class="pill76 glassy {{bar.searchCls}}"><span class="ri">{{bar.searchIc}}</span><span class="{{bar.queryCls}}" data-k="tx">{{bar.query}}</span></span>
+<sc-for list="{{bar.chips}}" as="c" hint-placeholder-count="1"><span class="pill76 on {{c.cls}}"><span data-k="tx">{{c.t}}</span><span class="ri">{{c.x}}</span></span></sc-for>
+<span style="flex:1"></span>
+<span class="pill76 glassy {{bar.filterCls}}"><span class="ri">{{bar.filterIc}}</span><span class="w-demi" data-k="tx">{{bar.filter}}</span></span>
+<sc-if value="{{bar.showSort}}" hint-placeholder-val="{{ true }}"><span class="pill76 glassy {{bar.sortCls}}"><span class="ri">{{bar.sortIc}}</span><span class="w-demi" data-k="tx">{{bar.sort}}</span></span></sc-if>
+</div>
+</sc-if>
+<sc-for list="{{cards}}" as="a" hint-placeholder-count="12">
+<div class="card {{a.cls}}" style="left:{{a.x}}px;top:{{a.y}}px">
+<div class="box" style="{{a.art}}"><sc-if value="{{a.pill}}" hint-placeholder-val="{{ false }}"><span class="badge {{a.pillCls}}">{{a.pill}}</span></sc-if><div class="bt">{{a.big}}</div></div>
+<div class="cap">{{a.name}}</div>
+</div>
+</sc-for>
+
+<!-- rows of the shell's Home -->
+<sc-if value="{{isHome}}" hint-placeholder-val="{{ false }}">
+<div class="abs col" style="left:{{mx}}px;top:206px;gap:24px">
+<div class="t-hero w-bold" data-k="tx">Lanternfall</div>
+<div class="t-body" data-k="tx">{{home.facts}}</div>
+<div class="btns"><span class="rw-btn primary is-focus"><span data-k="tx">{{home.play}}</span></span><span class="rw-btn secondary"><span data-k="tx">{{home.details}}</span></span></div>
+</div>
+<div class="abs t-headline" style="left:{{mx}}px;top:516px" data-k="tx">{{home.row}}</div>
+</sc-if>
+
+<!-- a message in the middle of the page -->
+<sc-if value="{{hasMsg}}" hint-placeholder-val="{{ false }}">
+<div class="center" style="left:{{mx}}px;right:{{mx}}px;top:{{msgTop}}px;bottom:{{msgBottom}}px;gap:{{msgGap}}px">
+<sc-if value="{{msg.icon}}" hint-placeholder-val="{{ false }}"><span class="ri l {{msg.iconCls}}">{{msg.icon}}</span></sc-if>
+<span class="t-body" style="max-width:1100px;line-height:39px" data-k="tx">{{msg.text}}</span>
+<sc-if value="{{msg.cap}}" hint-placeholder-val="{{ false }}"><span class="t-caption" style="max-width:1100px" data-k="tx">{{msg.cap}}</span></sc-if>
+<sc-if value="{{msg.btn}}" hint-placeholder-val="{{ false }}"><span class="rw-btn primary is-focus" style="min-width:380px"><span data-k="tx">{{msg.btn}}</span></span></sc-if>
+</div>
+</sc-if>
+
+<!-- first run: what this is, and the warning -->
+<sc-if value="{{isWelcome}}" hint-placeholder-val="{{ false }}">
+<div class="center" style="left:{{mx}}px;right:{{mx}}px;top:{{my}}px;bottom:{{welcomeBottom}}px;gap:{{w.gap}}px">
+<sc-if value="{{w.mark}}" hint-placeholder-val="{{ true }}"><span class="mark" style="width:120px;height:120px"><span class="ri f l">{{w.markIc}}</span></span></sc-if>
+<div class="col" style="align-items:center;gap:8px"><div class="t-display" data-k="tx">{{appName}}</div><div class="t-body" data-k="tx">{{w.sub}}</div></div>
+<div class="warnbox rw-glass" style="max-width:{{w.boxW}}px;padding:{{w.boxPad}}px {{w.boxPadX}}px"><span class="ri warn">{{w.warnIc}}</span><span data-k="tx">{{w.warning}}</span></div>
+<sc-if value="{{w.line}}" hint-placeholder-val="{{ true }}"><div class="t-caption" data-k="tx">{{w.line}}</div></sc-if>
+<span class="rw-btn primary is-focus" style="min-width:380px"><span data-k="tx">{{w.btn}}</span></span>
+</div>
+</sc-if>
+
+<!-- sign in with the phone -->
+<sc-if value="{{isQr}}" hint-placeholder-val="{{ false }}">
+<div class="abs" style="left:{{mx}}px;right:{{mx}}px;top:{{my}}px;bottom:{{welcomeBottom}}px;display:flex;align-items:center;justify-content:center;gap:{{q.gap}}px">
+<div class="qr" style="width:{{q.side}}px;height:{{q.side}}px;padding:{{q.pad}}px"><svg viewBox="0 0 29 29" style="width:100%;height:100%" shape-rendering="crispEdges" role="img" aria-label="QR code"><path d="{{qrPath}}" fill="#000"></path></svg></div>
+<div class="col" style="width:{{q.textW}}px;gap:{{q.lineGap}}px">
+<div class="t-title" data-k="tx">{{q.title}}</div>
+<sc-for list="{{q.steps}}" as="s" hint-placeholder-count="3"><div class="step"><sc-if value="{{s.n}}" hint-placeholder-val="{{ true }}"><span class="num">{{s.n}}</span></sc-if><span data-k="tx">{{s.t}}</span></div></sc-for>
+<div class="t-caption" data-k="tx">{{q.url}}</div>
+<div class="t-caption {{q.statusCls}}" style="display:flex;gap:12px;align-items:flex-start"><span class="ri s">{{q.statusIc}}</span><span data-k="tx">{{q.status}}</span></div>
+<div class="btns" style="margin-top:8px"><sc-for list="{{q.btns}}" as="b" hint-placeholder-count="1"><span class="rw-btn {{b.cls}}"><span data-k="tx">{{b.t}}</span></span></sc-for></div>
+</div>
+</div>
+</sc-if>
+
+<!-- typing the code, when the phone cannot be used -->
+<sc-if value="{{isType}}" hint-placeholder-val="{{ false }}">
+<div class="center" style="left:{{mx}}px;right:{{mx}}px;top:{{my}}px;bottom:{{welcomeBottom}}px;gap:{{ty.gap}}px">
+<div class="t-title" data-k="tx">{{ty.title}}</div>
+<div class="col" style="gap:{{ty.stepGap}}px;width:{{ty.w}}px;text-align:left"><sc-for list="{{ty.steps}}" as="s" hint-placeholder-count="2"><div class="step"><span class="num">{{s.n}}</span><span data-k="tx">{{s.t}}</span></div></sc-for></div>
+<div class="rw-row rw-glass {{ty.rowCls}}" style="width:{{ty.w}}px;text-align:left" data-k="row"><span class="lbl" data-k="tx">{{ty.label}}</span><sc-if value="{{ty.value}}" hint-placeholder-val="{{ true }}"><span class="val" data-k="tx">{{ty.value}}</span></sc-if></div>
+<sc-if value="{{ty.error}}" hint-placeholder-val="{{ false }}"><div class="t-caption err" style="width:{{ty.w}}px;text-align:left;padding:0 36px;box-sizing:border-box" data-k="tx">{{ty.error}}</div></sc-if>
+<span class="rw-btn primary" style="min-width:380px"><span class="{{ty.btnDim}}" data-k="tx">{{ty.btn}}</span></span>
+</div>
+</sc-if>
+
+<!-- the page the phone opens (served by the app, in the phone's browser) -->
+<sc-if value="{{isPhone}}" hint-placeholder-val="{{ false }}">
+<div class="phone" style="width:390px;height:844px">
+<div style="display:flex;gap:12px;align-items:center"><span class="mark" style="width:44px;height:44px;border-radius:12px"><span class="ri f" style="font-size:26px">{{ph.markIc}}</span></span><span class="w-demi" data-k="tx">{{appName}}</span></div>
+<h1 data-k="tx">{{ph.title}}</h1>
+<sc-if value="{{ph.msg}}" hint-placeholder-val="{{ false }}"><div class="msg"><span class="ri s {{ph.msgCls}}">{{ph.msgIc}}</span><span data-k="tx">{{ph.msg}}</span></div></sc-if>
+<sc-if value="{{ph.form}}" hint-placeholder-val="{{ true }}">
+<div class="msg"><span class="ri s warn">{{ph.warnIc}}</span><span data-k="tx">{{ph.warning}}</span></div>
+<div class="pstep"><div class="sh"><span class="num">1</span><span data-k="tx">{{ph.s1}}</span></div><span class="pbtn sec"><span data-k="tx">{{ph.b1}}</span></span></div>
+<div class="pstep"><div class="sh"><span class="num">2</span><span data-k="tx">{{ph.s2}}</span></div></div>
+<div class="pstep"><div class="sh"><span class="num">3</span><span data-k="tx">{{ph.s3}}</span></div><div class="area {{ph.areaCls}}">{{ph.pasted}}</div><span class="pbtn"><span data-k="tx">{{ph.b3}}</span></span></div>
+</sc-if>
+</div>
+</sc-if>
+
+<!-- a game page -->
+<sc-if value="{{isGame}}" hint-placeholder-val="{{ false }}">
+<div class="card" style="left:{{g.coverX}}px;top:{{g.coverY}}px;width:{{g.coverW}}px"><div class="box" style="width:{{g.coverW}}px;height:{{g.coverH}}px;{{g.art}}"><div class="bt" style="font-size:{{g.coverFont}}px">{{g.big}}</div></div></div>
+<div class="abs col" style="left:{{g.textX}}px;bottom:{{g.textBottom}}px;width:{{g.textW}}px;gap:{{g.gap}}px">
+<sc-if value="{{g.hasBadges}}" hint-placeholder-val="{{ false }}"><div style="display:flex;gap:8px"><sc-for list="{{g.badges}}" as="b" hint-placeholder-count="1"><span class="badge {{b.cls}}" data-k="tx">{{b.t}}</span></sc-for></div></sc-if>
+<div class="w-bold" style="font-size:{{g.titleSize}}px;line-height:1.15;white-space:nowrap" data-k="tx">{{g.title}}</div>
+<div class="t-body" data-k="tx">{{g.facts}}</div>
+<sc-if value="{{g.summary}}" hint-placeholder-val="{{ false }}"><div class="t-body" style="line-height:38px" data-k="tx">{{g.summary}}</div></sc-if>
+<sc-if value="{{g.bar}}" hint-placeholder-val="{{ false }}"><div class="ibar" style="margin-top:8px"><i style="width:{{g.pct}}%"></i></div></sc-if>
+<sc-for list="{{g.status}}" as="s" hint-placeholder-count="1"><div class="t-caption {{s.cls}}" data-k="tx">{{s.t}}</div></sc-for>
+<div class="btns" style="margin-top:16px"><sc-for list="{{g.btns}}" as="b" hint-placeholder-count="2"><span class="rw-btn {{b.cls}}" style="min-width:{{g.btnMin}}px"><span class="{{b.dim}}" data-k="tx">{{b.t}}</span></span></sc-for></div>
+</div>
+<sc-if value="{{g.block}}" hint-placeholder-val="{{ true }}">
+<div class="abs col" style="left:{{mx}}px;top:766px;width:1200px;gap:16px"><div class="t-headline" data-k="tx">{{g.blockH}}</div><div class="t-body" style="line-height:38px">{{g.blockText}}</div></div>
+</sc-if>
+<sc-if value="{{g.info}}" hint-placeholder-val="{{ false }}">
+<div class="abs col" style="left:{{mx}}px;top:766px;width:1728px;gap:16px"><div class="t-headline" data-k="tx">{{g.infoH}}</div>
+<div style="display:grid;grid-template-columns:852px 852px;column-gap:24px"><sc-for list="{{g.info}}" as="f" hint-placeholder-count="4"><div class="fact"><span>{{f.k}}</span><span>{{f.v}}</span></div></sc-for></div></div>
+</sc-if>
+</sc-if>
+
+<!-- settings -->
+<sc-if value="{{isSettings}}" hint-placeholder-val="{{ false }}">
+<div class="abs col" style="left:{{mx}}px;top:{{setY}}px;gap:16px;width:{{setW}}px">
+<sc-for list="{{srows}}" as="r" hint-placeholder-count="6">
+<sc-if value="{{r.isGroup}}" hint-placeholder-val="{{ false }}"><div class="glabel" style="margin-top:8px" data-k="tx">{{r.t}}</div></sc-if>
+<sc-if value="{{r.isNote}}" hint-placeholder-val="{{ false }}"><div class="rw-note" data-k="tx">{{r.t}}</div></sc-if>
+<sc-if value="{{r.isRow}}" hint-placeholder-val="{{ false }}"><div class="rw-row rw-glass {{r.cls}}" data-k="row"><span class="lbl {{r.lblCls}}" data-k="tx">{{r.t}}</span><sc-if value="{{r.v}}" hint-placeholder-val="{{ false }}"><span class="val" data-k="tx">{{r.v}}</span></sc-if></div></sc-if>
+</sc-for>
+</div>
+</sc-if>
+
+<!-- the three names -->
+<sc-if value="{{isNames}}" hint-placeholder-val="{{ false }}">
+<div class="abs" style="left:96px;top:96px" ><div class="t-title" data-k="tx">{{nm.title}}</div><div class="t-body" style="margin-top:16px" data-k="tx">{{nm.sub}}</div></div>
+<div class="abs" style="left:96px;right:96px;top:290px;display:flex;justify-content:space-between">
+<sc-for list="{{nm.items}}" as="n" hint-placeholder-count="3">
+<div class="col" style="width:520px;align-items:center;gap:24px;text-align:center">
+<div class="mark col" style="width:264px;height:396px;gap:24px;{{n.bg}}"><span class="ri f" style="font-size:120px">{{n.icon}}</span><span class="t-title" style="padding:0 16px;font-size:36px;line-height:1.2" data-k="tx">{{n.name}}</span></div>
+<div class="t-headline" data-k="tx">{{n.name}}</div>
+<div class="t-caption" style="line-height:32px" data-k="tx">{{n.why}}</div>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<!-- the Options menu of a game card -->
+<sc-if value="{{isOptions}}" hint-placeholder-val="{{ false }}">
+<div class="abs" aria-hidden="true" style="inset:0;background:#0000004d;z-index:7"></div>
+<div class="abs col rw-panel rw-shadow-panel" data-top="1" style="left:700px;top:330px;width:560px;border-radius:32px;padding:24px;box-sizing:border-box;gap:8px;z-index:9">
+<div class="t-headline" style="padding:8px 24px" data-k="tx">Lanternfall</div>
+<sc-for list="{{opts}}" as="o" hint-placeholder-count="5"><div class="rw-row {{o.cls}}" data-k="row"><span class="ri">{{o.icon}}</span><span class="lbl" data-k="tx">{{o.t}}</span></div></sc-for>
+</div>
+</sc-if>
+
+<!-- confirm card -->
+<sc-if value="{{hasDialog}}" hint-placeholder-val="{{ false }}">
+<div class="scrimx" aria-hidden="true"></div>
+<div class="dcard rw-dialog" style="width:{{dl.w}}px">
+<sc-if value="{{dl.icon}}" hint-placeholder-val="{{ false }}"><span class="ri l warn">{{dl.icon}}</span></sc-if>
+<span class="dtitle" data-k="tx">{{dl.title}}</span>
+<span class="detail" data-k="tx">{{dl.detail}}</span>
+<div class="buttons"><sc-for list="{{dl.btns}}" as="b" hint-placeholder-count="2"><span class="rw-btn dlg {{b.cls}}"><span data-k="tx">{{b.t}}</span></span></sc-for></div>
+</div>
+</sc-if>
+
+<!-- the install sheet (FormSheet) -->
+<sc-if value="{{hasSheet}}" hint-placeholder-val="{{ false }}">
+<div class="scrimx" aria-hidden="true"></div>
+<div class="sheet rw-sheet rw-glass strong tint" style="width:{{sh.w}}px;gap:{{sh.gap}}px;padding:{{sh.pad}}px 48px">
+<div class="t-title" data-k="tx">{{sh.title}}</div>
+<sc-for list="{{sh.rows}}" as="r" hint-placeholder-count="3"><div class="rw-row" data-k="row" style="box-shadow:inset 0 -1px 0 var(--glassBorder);border-radius:0;height:{{sh.rowH}}px"><span class="lbl" data-k="tx">{{r.k}}</span><span class="val {{r.cls}}" data-k="tx">{{r.v}}</span></div></sc-for>
+<div class="t-caption" style="min-height:30px;display:flex;gap:12px;padding:0 36px"><sc-if value="{{sh.line}}" hint-placeholder-val="{{ false }}"><span class="ri s err">{{sh.lineIc}}</span><span data-k="tx">{{sh.line}}</span></sc-if></div>
+<div class="btns" style="justify-content:center"><span class="rw-btn dlg secondary {{sh.cancelCls}}" style="min-width:300px"><span data-k="tx">{{sh.cancel}}</span></span><span class="rw-btn dlg primary {{sh.mainCls}}" style="min-width:300px"><span class="{{sh.mainDim}}" data-k="tx">{{sh.main}}</span></span></div>
+</div>
+</sc-if>
+
+<sc-if value="{{hasHints}}" hint-placeholder-val="{{ true }}">
+<div class="hshade" aria-hidden="true" style="top:{{shadeY}}px;display:{{shade}}"></div>
+<div class="hints rw-hints" style="left:{{mx}}px;top:{{hintY}}px">
+<sc-for list="{{hints}}" as="hn" hint-placeholder-count="2">
+<span class="rw-hint"><span class="rw-glyph {{hn.pill}}">{{hn.g}}</span><sc-if value="{{hn.g2}}" hint-placeholder-val="{{ false }}"><span class="rw-glyph pill">{{hn.g2}}</span></sc-if><span>{{hn.t}}</span></span>
+</sc-for>
+</div>
+</sc-if>
+</div>
+<sc-if value="{{hasStrip}}" hint-placeholder-val="{{ true }}">
+<div class="strip" style="width:{{W}}px;height:{{stripH}}px;font-size:{{stripFont}}px;line-height:1.3"><div><b style="font-size:{{stripHead}}px">{{strip.what}}</b></div><div>{{strip.keys}}</div></div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"screen":{"editor":"text","default":"grid"},"state":{"editor":"text","default":"default"},"lang":{"editor":"enum","options":["en","tr"],"default":"en"},"size":{"editor":"enum","options":["100","150","200"],"default":"100"},"theme":{"editor":"enum","options":["dreamglass","midnight","aurora","ember","daylight"],"default":"dreamglass"},"app":{"editor":"enum","options":["Library for Epic Games","Store for Epic Games","Access Epic Account"],"default":"Access Epic Account"},"$preview":{"width":1920,"height":1210}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const p = this.props;
+    const sc = p.screen ?? 'grid';
+    const st = p.state ?? 'default';
+    const lang = p.lang ?? 'en';
+    const tr = lang === 'tr';
+    const s = Number(p.size ?? '100') / 100;
+    const appId = p.app ?? 'Access Epic Account';
+    const T = (en, t) => (tr ? t : en);
+    const appNames = { 'Library for Epic Games': 'Epic Games için Kitaplık', 'Store for Epic Games': 'Epic Games için Mağaza', 'Access Epic Account': 'Epic Hesabı Erişimi' };
+    const app = T(appId, appNames[appId]);
+    const X = (h) => String.fromCharCode(parseInt(h, 16));
+    const ic = { warn: X('f083'), error: X('f8b6'), check: X('f0be'), info: X('e88e'), phone: X('e7ba'), pad: X('ea28'), search: X('ef7a'), filter: X('e152'), sort: X('e164'), close: X('e5cd'), play: X('e037'), chart: X('e26b'), del: X('e92e'), pin: X('f10d'), hide: X('e8f5'), wifiOff: X('e648'), down: X('f090') };
+
+    const phone = sc === 'phone';
+    const names = sc === 'names';
+    const W = phone ? 390 : 1920 / s;
+    const H = phone ? 844 : 1080 / s;
+    const mx = phone ? 16 : 96 / s;
+    const my = phone ? 0 : 54 / s;
+    const band = phone || names ? H : H - my - 64;
+    const out = {
+      W, H, mx, my, band, theme: p.theme ?? 'dreamglass', appName: app,
+      isBlobs: true, isArt: false, fadeTop: H * 0.42,
+      hasTabs: false, tabs: [], count: '', isShellBar: false, nav: [],
+      pageTitle: '', titleY: my + 110, hasNote: false, note: {},
+      hasBar: false, bar: {}, barY: my + 204, cards: [],
+      isHome: false, home: {}, hasMsg: false, msg: {}, msgTop: my + 204, msgBottom: H - band, msgGap: 36,
+      isWelcome: false, w: {}, welcomeBottom: H - band,
+      isQr: false, q: {}, qrPath: '', isType: false, ty: {}, isPhone: false, ph: {},
+      isGame: false, g: {}, isSettings: false, srows: [], setY: my + 204, setW: Math.min(1100, W - 2 * mx),
+      isNames: false, nm: {}, isOptions: false, opts: [],
+      hasDialog: false, dl: {}, hasSheet: false, sh: {},
+      hasHints: !phone && !names, hints: [], hintY: H - my - 40, shadeY: band - 64, shade: sc === 'welcome' || sc === 'qr' || sc === 'type' || (sc === 'game' && s >= 1.5) ? 'none' : 'block',
+      hasStrip: !phone, strip: {}, stripH: 130 / s, stripFont: 24 / s, stripHead: 28 / s,
+    };
+
+    // ---- art ------------------------------------------------------------
+    const paint = (a, b, c) => 'background:radial-gradient(ellipse 60% 32% at 62% 30%, ' + c + ' 0%, transparent 70%),linear-gradient(0deg, rgba(0,0,0,.55) 0%, transparent 45%),linear-gradient(160deg, ' + a + ' 0%, ' + b + ' 100%)';
+    const games = [
+      { n: 'Lanternfall', big: 'Lantern fall', art: paint('#2b1f46', '#0a0f1c', '#f0a24a'), state: 'installed' },
+      { n: 'Iron Tide', big: 'Iron Tide', art: paint('#0f4a5a', '#06141c', '#8fd8e8'), state: 'downloading' },
+      { n: 'Paper Kingdoms', big: 'Paper Kingdoms', art: paint('#8a6a2f', '#2a1c08', '#f7e3a8'), state: 'installed' },
+      { n: 'Arena Vanguard', big: 'Arena Vanguard', art: paint('#8a2f3a', '#1c080c', '#ff8a6a') },
+      { n: 'Bramble Keep', big: 'Bramble Keep', art: paint('#1f6a54', '#071b16', '#b8f0a0') },
+      { n: 'Deep Signal', big: 'Deep Signal', art: paint('#1d2a6e', '#05070d', '#7aa2ff') },
+      { n: 'Hollow Orchard', big: 'Hollow Orchard', art: paint('#5a2f6a', '#17081c', '#f0a0d0') },
+      { n: 'Moss and Machine', big: 'Moss & Machine', art: paint('#3f5a2f', '#101c0a', '#d8e07a') },
+      { n: 'Neon Harbor', big: 'Neon Harbor', art: paint('#6a1f6a', '#0c0620', '#5ae0f0') },
+      { n: 'Skyline Courier', big: 'Skyline Courier', art: paint('#2f5a8a', '#0a1422', '#ffc890') },
+      { n: 'Starlight Diner', big: 'Starlight Diner', art: paint('#8a2f6a', '#22081a', '#ffe27a') },
+      { n: 'Tundra Trail', big: 'Tundra Trail', art: paint('#5a7a94', '#131c26', '#eaf6ff') },
+    ];
+    const pills = {
+      installed: [T('Installed', 'Kurulu'), 'success'],
+      downloading: [T('Install 34 %', 'Kurulum %34'), 'info'],
+      paused: [T('Paused', 'Duraklatıldı'), ''],
+      waiting: [T('Waiting', 'Sırada'), ''],
+      update: [T('Update', 'Güncelleme'), 'info'],
+    };
+    const grid = (list, top, focus) => {
+      const cols = Math.floor((W - 2 * mx + 24) / 288);
+      return list.slice(0, cols * 2).map((g, i) => {
+        const row = Math.floor(i / cols);
+        const pill = g.state ? pills[g.state] : null;
+        return { x: mx + (i % cols) * 288, y: top + row * 492, art: g.art, big: g.big, name: g.n, cls: (i === focus ? 'f' : '') + (row ? ' pk' : ''), pill: pill ? pill[0] : '', pillCls: pill ? pill[1] : '' };
+      });
+    };
+
+    // ---- the app's frame ------------------------------------------------
+    const frame = (tab) => {
+      out.hasTabs = true;
+      out.tabs = [{ label: T('Games', 'Oyunlar'), cls: tab === 0 ? 'cur' : '' }, { label: T('Settings', 'Ayarlar'), cls: tab === 1 ? 'cur' : '' }];
+    };
+    const H1 = { g: 'A', t: T('Select', 'Seç') };
+    const HO = { g: 'A', t: T('Open', 'Aç') };
+    const HB = { g: 'B', t: T('Back', 'Geri') };
+    const HT = { g: 'LB', pill: 'pill', g2: 'RB', t: T('Tabs', 'Sekmeler') };
+    let what = '';
+    let keys = '';
+    const note = (w, k) => { what = w; keys = k; };
+
+    // ---- screens --------------------------------------------------------
+    if (sc === 'welcome') {
+      const big = s >= 1.5;
+      out.isWelcome = true;
+      out.w = {
+        gap: big ? 20 : 36, mark: !big, markIc: ic.pad, warnIc: ic.warn, boxW: Math.min(1100, W - 2 * mx), boxPad: big ? 24 : 36, boxPadX: 36,
+        sub: T('Install and play the games of your account', 'Hesabınızdaki oyunları kurun ve oynayın'),
+        warning: T('This app is not made or approved by Epic Games. Epic Games could limit or close your account for using it.', 'Bu uygulama Epic Games tarafından yapılmamış ve onaylanmamıştır. Epic Games bunu kullandığınız için hesabınızı kısıtlayabilir veya kapatabilir.'),
+        line: big ? '' : T('Each profile signs in with its own Epic Games account.', 'Her profil kendi Epic Games hesabıyla giriş yapar.'),
+        btn: T('Sign in', 'Giriş yap'),
+      };
+      out.hints = [H1];
+      note('First start, and after signing out. The warning is read before anything else.', 'Focus: Sign in. B: nothing (the app’s first screen). Guide leaves the app.');
+    }
+
+    if (sc === 'qr') {
+      const big = s >= 1.5;
+      const side = big ? 240 : 420;
+      const gap = big ? 48 : 96;
+      const err = st === 'offline' || st === 'refused' || st === 'down';
+      out.isQr = true;
+      const errText = {
+        offline: T('The console is not connected to a network. Connect it in Settings, then try again.', 'Konsol bir ağa bağlı değil. Ayarlar’dan bağlayıp yeniden deneyin.'),
+        refused: T('That code did not work. A code works once, for a few minutes. Get a new one.', 'Bu kod çalışmadı. Bir kod bir kez ve birkaç dakika geçerlidir. Yeni bir kod alın.'),
+        down: T('Epic Games did not answer. Try again later.', 'Epic Games yanıt vermedi. Daha sonra yeniden deneyin.'),
+      };
+      out.q = {
+        side, gap, pad: big ? 20 : 32, textW: Math.min(900, W - 2 * mx - side - gap), lineGap: big ? 16 : 24,
+        title: T('Sign in with your phone', 'Telefonla giriş yapın'),
+        steps: big
+          ? [{ n: '', t: T('Scan the code with your phone and follow the page.', 'Kodu telefonunuzla okutup sayfayı izleyin.') }]
+          : [{ n: '1', t: T('Scan the code with your phone’s camera. The phone must be on the same network as this console.', 'Kodu telefonunuzun kamerasıyla okutun. Telefon bu konsolla aynı ağda olmalı.') },
+             { n: '2', t: T('On the page, sign in to Epic Games. Copy the text it shows you.', 'Sayfadan Epic Games’e giriş yapın. Gösterdiği metni kopyalayın.') },
+             { n: '3', t: T('Paste the text on the page and press Send.', 'Metni sayfaya yapıştırıp Gönder’e basın.') }],
+        url: T('No camera? Open http://192.168.1.20:8123/k7qm in a browser.', 'Kamera yok mu? Tarayıcıda http://192.168.1.20:8123/k7qm adresini açın.'),
+        status: err ? errText[st] : st === 'checking' ? T('Signing you in…', 'Giriş yapılıyor…') : T('Waiting for your phone…', 'Telefonunuz bekleniyor…'),
+        statusCls: err ? 'err' : '', statusIc: err ? ic.error : ic.phone,
+        btns: st === 'checking' ? [] : err
+          ? [{ t: T('Try again', 'Yeniden dene'), cls: 'primary is-focus' }, { t: T('Type the code', 'Kodu elle yaz'), cls: 'secondary' }]
+          : [{ t: T('Type the code instead', 'Kodu elle yaz'), cls: 'secondary is-focus' }],
+      };
+      // a drawn stand-in for the QR code (not scannable)
+      let d = '';
+      const finder = (x, y) => (x < 7 && y < 7) || (x > 21 && y < 7) || (x < 7 && y > 21);
+      const ring = (x, y) => { const a = x > 21 ? x - 22 : x; const b = y > 21 ? y - 22 : y; return a === 0 || a === 6 || b === 0 || b === 6 || (a > 1 && a < 5 && b > 1 && b < 5); };
+      for (let y = 0; y < 29; y++) for (let x = 0; x < 29; x++) {
+        const clear = (x < 8 && y < 8) || (x > 20 && y < 8) || (x < 8 && y > 20);
+        const on = finder(x, y) ? ring(x, y) : !clear && ((x * 7 + y * 13 + x * y * 3) % 11) < 5;
+        if (on) d += 'M' + x + ' ' + y + 'h1v1h-1z';
+      }
+      out.qrPath = d;
+      out.hints = [H1, HB];
+      note(err ? 'The sign-in could not finish. The code and the page stay.' : st === 'checking' ? 'The phone sent the code: the console is signing in.' : 'The QR code opens a page the console serves, only while this screen is open.',
+        st === 'checking' ? 'No focus stop. B: back to the first screen.' : err ? 'Focus: Try again, Right: Type the code. B: back to the first screen.' : 'Focus: Type the code instead. B: back to the first screen.');
+    }
+
+    if (sc === 'type') {
+      const big = s >= 1.5;
+      const bad = st === 'bad';
+      out.isType = true;
+      out.ty = {
+        gap: big ? 16 : 36, stepGap: big ? 8 : 24, w: Math.min(1100, W - 2 * mx),
+        title: T('Type the code', 'Kodu yazın'),
+        steps: [{ n: '1', t: T('On a phone or computer, open legendary.gl/epiclogin and sign in.', 'Bir telefonda veya bilgisayarda legendary.gl/epiclogin adresini açıp giriş yapın.') },
+                { n: '2', t: T('Type the letters and numbers after “authorizationCode”.', '“authorizationCode” yazısından sonraki harf ve rakamları yazın.') }],
+        label: T('Code', 'Kod'), value: st === 'empty' ? '' : '4f8c0a1be27d4c55a9e3b1706d2c9f48',
+        rowCls: 'is-focus', error: bad ? T('That code did not work. Get a new one and type it again.', 'Bu kod çalışmadı. Yeni bir kod alıp yeniden yazın.') : '',
+        btn: T('Sign in', 'Giriş yap'), btnDim: st === 'empty' ? 'dimb' : '',
+      };
+      out.hints = [H1, HB];
+      note('For when the phone cannot reach the console. A on the code row opens the on-screen keyboard.', 'Focus: Code, Down: Sign in (dimmed while the code is empty). B: the QR screen.');
+    }
+
+    if (sc === 'phone') {
+      out.isPhone = true;
+      out.isBlobs = true;
+      const form = st === 'start' || st === 'pasted' || st === 'bad';
+      const msg = {
+        bad: [T('There is no code in that text. Copy the whole page and try again.', 'Bu metinde kod yok. Sayfanın tamamını kopyalayıp yeniden deneyin.'), 'err', ic.error],
+        done: [T('Done. Look at your TV.', 'Tamam. Televizyonunuza bakın.'), '', ic.check],
+        closed: [T('This page has closed. Scan the code on your TV again.', 'Bu sayfa kapandı. Televizyondaki kodu yeniden okutun.'), 'warn', ic.warn],
+      }[st];
+      out.ph = {
+        markIc: ic.pad, form, warnIc: ic.warn,
+        title: T('Sign in to your Epic Games account', 'Epic Games hesabınıza giriş yapın'),
+        msg: msg ? msg[0] : '', msgCls: msg ? msg[1] : '', msgIc: msg ? msg[2] : '',
+        warning: T('This app is not made by Epic Games. Your account could be limited for using it.', 'Bu bir Epic Games uygulaması değil. Kullandığınız için hesabınız kısıtlanabilir.'),
+        s1: T('Open Epic Games and sign in.', 'Epic Games’i açıp giriş yapın.'), b1: T('Open Epic Games', 'Epic Games’i aç'),
+        s2: T('Epic Games then shows a page of text. Select all of it and copy it.', 'Ardından Epic Games bir metin sayfası gösterir. Tümünü seçip kopyalayın.'),
+        s3: T('Come back here and paste it.', 'Buraya dönüp yapıştırın.'), b3: T('Send to the console', 'Konsola gönder'),
+        pasted: st === 'pasted' ? '{"redirectUrl":"https://www.epicgames.com/id/api/redirect?…","authorizationCode":"4f8c0a1be27d4c55a9e3b1706d2c9f48","exchangeCode":null,"sid":null}' : st === 'bad' ? 'https://www.epicgames.com/id/login' : '', areaCls: '',
+      };
+      note('', '');
+    }
+
+    if (sc === 'grid') {
+      frame(0);
+      out.pageTitle = T('Your games', 'Oyunlarınız');
+      out.count = T('214 games · 3 installed', '214 oyun · 3 kurulu');
+      out.hasBar = true;
+      out.bar = {
+        searchIc: ic.search, query: T('Search', 'Ara'), queryCls: '', searchCls: '', chips: [],
+        filterIc: ic.filter, filter: T('Filter', 'Filtre'), filterCls: '', showSort: true, sortIc: ic.sort, sort: T('Sort & view', 'Sırala ve görünüm'), sortCls: '',
+      };
+      const top = my + 320;
+      let list = games;
+      let focus = 0;
+      out.hints = [HO, HT];
+      note('Every game of the account. Installed and downloading games come first, then by name.', 'Focus: first card. Up: the filter bar, then the tabs. B: nothing (the app’s first tab).');
+      if (st === 'installed') {
+        out.bar.chips = [{ t: T('Installed', 'Kurulu'), x: ic.close }];
+        list = games.filter((g) => g.state);
+        note('The Installed filter: Filter sheet, group State (Installed, Not installed). It also lists running downloads.', 'Focus: first card. B: nothing; the chip removes the filter.');
+      }
+      if (st === 'states') {
+        const states = ['installed', 'downloading', 'waiting', 'paused', 'update', null];
+        list = games.map((g, i) => Object.assign({}, g, { state: states[i] ?? null }));
+        note('The pills a card can carry: Installed, Install n %, Waiting, Paused, Update. No pill means not installed.', 'The words are the shell’s own, and fit the small cover.');
+      }
+      if (st === 'offline') {
+        out.hasNote = true;
+        out.note = { icon: ic.wifiOff, text: T('Offline. Installed games still work.', 'Çevrimdışı. Kurulu oyunlar çalışmaya devam eder.'), cls: '' };
+        note('Without a network the list comes from the last time it was read.', 'Same focus as usual. Install on a game page says why it cannot start.');
+      }
+      if (st === 'signedout') {
+        out.hasNote = true;
+        out.note = { icon: ic.warn, text: T('Your Epic Games sign-in has ended. Sign in again in Settings.', 'Epic Games oturumunuz sona erdi. Ayarlar’dan yeniden giriş yapın.'), cls: 'warn' };
+        note('Epic ended the sign-in. The list stays; installing and updating ask to sign in again.', 'Same focus as usual. Settings has Sign in again; a game page has Sign in to install.');
+      }
+      if (st === 'noresult') {
+        out.bar.query = T('zelda', 'zelda');
+        out.bar.queryCls = 'w-demi';
+        out.bar.searchCls = 'on';
+        list = [];
+        out.hasMsg = true;
+        out.msgTop = my + 300;
+        out.msg = { text: T('Nothing matches these filters.', 'Bu filtrelerle eşleşen bir şey yok.'), btn: T('Clear filters', 'Filtreleri temizle') };
+        out.hints = [H1, HT];
+        note('A search or filter with no game (the kit’s empty result).', 'Focus: Clear filters. Up: the filter bar.');
+      }
+      if (st === 'loading' || st === 'empty' || st === 'error') {
+        out.hasBar = false;
+        list = [];
+        out.count = '';
+        out.hasMsg = true;
+        out.hints = [H1, HT];
+        if (st === 'loading') {
+          out.msg = { text: T('Loading…', 'Yükleniyor…') };
+          out.hints = [HT];
+          note('The first read of the library. No spinner.', 'No focus stop in the page: the focus rests on the Games tab.');
+        } else if (st === 'empty') {
+          out.msg = { text: T('This account has no games yet. Games you get from Epic Games show up here.', 'Bu hesapta henüz oyun yok. Epic Games’ten aldığınız oyunlar burada görünür.'), btn: T('Check again', 'Yeniden denetle') };
+          note('An account with no games.', 'Focus: Check again. Up: the tabs.');
+        } else {
+          out.msg = { icon: ic.warn, iconCls: 'warn', text: T('Your games could not be loaded.', 'Oyunlarınız yüklenemedi.'), cap: T('Epic Games did not answer. Try again later.', 'Epic Games yanıt vermedi. Daha sonra yeniden deneyin.'), btn: T('Try again', 'Yeniden dene') };
+          note('The list could not be read and none was kept from before.', 'Focus: Try again. Up: the tabs.');
+        }
+        focus = -1;
+      }
+      if (st !== 'noresult') out.cards = grid(list, top, focus);
+    }
+
+    if (sc === 'game' || sc === 'warn' || sc === 'sheet' || sc === 'confirm') {
+      frame(0);
+      out.isArt = true;
+      out.isBlobs = false;
+      const big = s >= 1.5;
+      const warned = sc === 'warn' || st === 'mayNotRun' || st === 'launcher';
+      const game = warned ? games[3] : games[0];
+      const gs = sc === 'warn' ? 'mayNotRun' : sc === 'sheet' ? 'get' : sc === 'confirm' ? ({ cancel: 'downloading', uninstall: 'installed', remove: 'shared-installed', signout: 'installed' }[st]) : st;
+      const installed = ['installed', 'shared-installed', 'update', 'running', 'updating', 'busy'].includes(gs);
+      const notYet = ['get', 'mayNotRun', 'launcher', 'onconsole', 'signin'].includes(gs);
+      const summary = T(game.n === 'Arena Vanguard' ? 'Team fights in floating arenas. Play online with friends or against the world.' : 'The last lamplighter walks a drowned city and lights it street by street.',
+        game.n === 'Arena Vanguard' ? 'Havada asılı arenalarda takım savaşı. Arkadaşlarınızla ya da dünyayla çevrimiçi oynayın.' : 'Son fener bekçisi, sular altındaki şehri sokak sokak yeniden aydınlatıyor.');
+      const B = (t, cls, dim) => ({ t, cls: cls || 'secondary', dim: dim || '' });
+      const P = (t, focus) => ({ t, cls: 'primary' + (focus === false ? '' : ' is-focus'), dim: '' });
+      let btns = [];
+      let status = [];
+      let badges = [];
+      let bar = false;
+      const play = T('Play', 'Oyna');
+      const install = T('Install', 'Kur');
+      const uninstall = T('Uninstall', 'Kaldır');
+      const pause = T('Pause', 'Duraklat');
+      const resume = T('Resume', 'Devam et');
+      const stop = T('Cancel download', 'İndirmeyi iptal et');
+      const line = (t, cls) => ({ t, cls: cls || '' });
+      if (gs === 'get') { btns = [P(install)]; note('Not installed. Install opens the sheet with the size and the free space.', 'Focus: Install. Down: About. B: back to the games, on this card.'); }
+      if (gs === 'mayNotRun' || gs === 'launcher') {
+        badges = [{ t: T('May not run', 'Çalışmayabilir'), cls: 'warning' }];
+        status = [line(gs === 'launcher' ? T('Needs another launcher, which may not work here.', 'Başka bir başlatıcı istiyor; burada çalışmayabilir.') : T('Its anti-cheat does not work on this console.', 'Hile koruması bu konsolda çalışmıyor.'), 'warn')];
+        btns = [P(install)];
+        note('A game that likely will not run says so on its page. Install asks first.', 'Focus: Install. A: the warning card. B: back to the games.');
+      }
+      if (gs === 'onconsole') { status = [line(T('Already on this console. Nothing to download.', 'Bu konsolda zaten var. İndirilecek bir şey yok.'))]; btns = [P(T('Add to my games', 'Oyunlarıma ekle'))]; note('Another player downloaded it. This player owns it too, so it is added without a download.', 'Focus: Add to my games. B: back to the games.'); }
+      if (gs === 'signin') { status = [line(T('Your Epic Games sign-in has ended.', 'Epic Games oturumunuz sona erdi.'), 'warn')]; btns = [P(T('Sign in to install', 'Kurmak için giriş yap'))]; note('After Epic ended the sign-in.', 'Focus: Sign in to install (the QR screen, then back here). B: back to the games.'); }
+      if (gs === 'downloading') { bar = true; status = [line(T('Downloading… 2.1 of 6.2 GB · 45 MB/s · 2 min left', 'İndiriliyor… 2,1 / 6,2 GB · 45 MB/sn · 2 dk kaldı'))]; btns = [P(pause), B(stop)]; note('The download goes on while another app is in front, and shows on the console’s Downloads page.', 'Focus: Pause. Right: Cancel download (asks first). B: back to the games.'); }
+      if (gs === 'paused') { bar = true; status = [line(T('Paused · 2.1 of 6.2 GB', 'Duraklatıldı · 2,1 / 6,2 GB'))]; btns = [P(resume), B(stop)]; note('Paused by the player.', 'Focus: Resume. Right: Cancel download. B: back to the games.'); }
+      if (gs === 'waiting') { status = [line(T('Waiting… Iron Tide downloads first.', 'Bekleniyor… Önce Iron Tide indiriliyor.'))]; btns = [B(stop, 'secondary is-focus')]; note('One download at a time.', 'Focus: Cancel download. B: back to the games.'); }
+      if (gs === 'failed') { bar = true; status = [line(T('The download failed. Try again.', 'İndirme başarısız oldu. Yeniden deneyin.'), 'err')]; btns = [P(T('Try again', 'Yeniden dene')), B(stop)]; note('What is already downloaded is kept.', 'Focus: Try again. Right: Cancel download.'); }
+      if (gs === 'diskfull') { bar = true; status = [line(T('The disk is full. Free 1.8 GB, then resume.', 'Disk dolu. 1,8 GB yer açıp devam edin.'), 'err')]; btns = [P(resume), B(stop)]; note('The download stops; nothing is lost.', 'Focus: Resume. Right: Cancel download.'); }
+      if (gs === 'installed') { btns = [P(play), B(uninstall)]; note('Installed. Play asks the console to start it, as ROM Manager does.', 'Focus: Play. Right: Uninstall (asks first). B: back to the games.'); }
+      if (gs === 'shared-installed') { status = [line(T('Another player on this console has this game too.', 'Bu konsolda başka bir oyuncuda da bu oyun var.'))]; btns = [P(play), B(T('Remove', 'Çıkar'))]; note('Installed for two players, stored once. Removing it keeps the files for the other.', 'Focus: Play. Right: Remove (asks first). B: back to the games.'); }
+      if (gs === 'update') { badges = [{ t: T('Update ready', 'Güncelleme hazır'), cls: 'info' }]; status = [line(T('The update is 1.1 GB.', 'Güncelleme 1,1 GB.'))]; btns = [P(play), B(T('Update', 'Güncelle')), B(uninstall)]; note('Play stays first: a game can be played before it is updated, if it allows that.', 'Focus: Play, then Update, Uninstall. B: back to the games.'); }
+      if (gs === 'updating') { bar = true; status = [line(T('Updating… 0.4 of 1.1 GB · 1 min left', 'Güncelleniyor… 0,4 / 1,1 GB · 1 dk kaldı'))]; btns = [P(pause), B(T('Cancel update', 'Güncellemeyi iptal et'))]; note('While it updates, the game cannot be started.', 'Focus: Pause. Right: Cancel update.'); }
+      if (gs === 'running') { badges = [{ t: T('Running', 'Çalışıyor'), cls: 'success' }]; status = [line(T('Close the game to uninstall or update it.', 'Kaldırmak veya güncellemek için oyunu kapatın.'))]; btns = [P(resume), B(uninstall, 'secondary', 'dimb')]; note('The game is open on this console.', 'Focus: Resume. Right: Uninstall, dimmed.'); }
+      if (gs === 'busy') { status = [line(T('Another player is playing it. Update it after they close it.', 'Başka bir oyuncu oynuyor. Kapattığında güncelleyin.'))]; btns = [P(play, false), B(T('Update', 'Güncelle'), 'secondary is-focus', 'dimb')]; note('Files shared by two players are not changed while one plays.', 'Focus stays on Update, dimmed.'); }
+      const fullInstalled = T('Small Lantern Studio · 8.4 GB installed', 'Small Lantern Studio · 8,4 GB kurulu');
+      const coverH = big ? 208 : 396;
+      const coverW = big ? 139 : 264;
+      const textX = mx + coverW + 48;
+      const bottomY = big ? band - 16 : 702;
+      const infoBlock = installed && !big;
+      out.g = {
+        art: game.art, big: game.big, title: game.n, badges, hasBadges: badges.length > 0,
+        coverX: mx, coverY: bottomY - coverH, coverW, coverH, coverFont: big ? 20 : 36,
+        textX, textBottom: H - bottomY, textW: big ? W - mx - textX : 840, gap: big ? 8 : 16, titleSize: big ? 64 : 96, btnMin: big ? 200 : 280,
+        facts: installed ? fullInstalled : (game.n === 'Arena Vanguard' ? 'Redline Works' : 'Small Lantern Studio'),
+        summary: notYet && !big ? summary : '', bar, pct: gs === 'updating' ? 36 : 34, status, btns,
+        block: !infoBlock && !big, blockH: T('About', 'Hakkında'), blockText: summary,
+        info: infoBlock ? [
+          { k: T('Developer', 'Geliştirici'), v: 'Small Lantern Studio' }, { k: T('Publisher', 'Yayıncı'), v: 'Northlight' },
+          { k: T('Installed size', 'Kurulu boyut'), v: T('8.4 GB', '8,4 GB') }, { k: T('Version', 'Sürüm'), v: '1.3.0' }] : null,
+        infoH: T('Information', 'Bilgiler'),
+      };
+      out.isGame = true;
+      out.hints = [H1, HB];
+
+      if (sc === 'warn') {
+        const launcher = st === 'launcher';
+        out.hasDialog = true;
+        out.dl = {
+          w: Math.min(1100, W - 2 * mx), icon: s >= 1.5 ? '' : ic.warn,
+          title: T('This game may not run', 'Bu oyun çalışmayabilir'),
+          detail: launcher
+            ? T('Arena Vanguard needs another launcher, which may not work on this console. You can still install it.', 'Arena Vanguard bu konsolda çalışmayabilecek başka bir başlatıcı istiyor. Yine de kurabilirsiniz.')
+            : T('Arena Vanguard uses anti-cheat that does not work on this console. You can still install it.', 'Arena Vanguard oyununun hile koruması bu konsolda çalışmıyor. Yine de kurabilirsiniz.'),
+          btns: [{ t: T('Cancel', 'İptal'), cls: 'secondary is-focus' }, { t: T('Install anyway', 'Yine de kur'), cls: 'secondary' }],
+        };
+        out.hints = [H1, { g: 'B', t: T('Cancel', 'İptal') }];
+        note('The warning before the install sheet. Nothing is downloaded by mistake.', 'Focus: Cancel. Right: Install anyway (then the install sheet). B: Cancel.');
+      }
+      if (sc === 'sheet') {
+        const nospace = st === 'nospace';
+        const checking = st === 'checking';
+        const failed = st === 'failed';
+        const dots = T('Checking…', 'Denetleniyor…');
+        const none = checking ? dots : failed ? '–' : '';
+        out.hasSheet = true;
+        out.sh = {
+          w: Math.min(996, W - 2 * mx), rowH: s >= 1.5 ? 48 : 84, gap: s >= 1.5 ? 8 : 16, pad: s >= 1.5 ? 16 : 48,
+          title: T('Install Lanternfall', 'Lanternfall oyununu kur'),
+          rows: [
+            { k: T('Download', 'İndirme'), v: none || T('6.2 GB', '6,2 GB'), cls: '' },
+            { k: T('On disk', 'Diskte kapladığı'), v: none || T('8.4 GB', '8,4 GB'), cls: '' },
+            { k: T('Free space', 'Boş alan'), v: nospace ? T('5.3 GB', '5,3 GB') : T('212 GB', '212 GB'), cls: nospace ? 'warn' : '' },
+          ],
+          line: nospace ? T('Not enough space. Free 3.1 GB first.', 'Yeterli alan yok. Önce 3,1 GB yer açın.') : failed ? T('The size could not be read. Try again.', 'Boyut okunamadı. Yeniden deneyin.') : '', lineIc: ic.error,
+          cancel: T('Cancel', 'İptal'), main: failed ? T('Try again', 'Yeniden dene') : install,
+          cancelCls: nospace || checking ? 'is-focus' : '', mainCls: nospace || checking ? '' : 'is-focus', mainDim: nospace || checking ? 'dimb' : '',
+        };
+        out.hints = [H1, { g: 'B', t: T('Cancel', 'İptal') }];
+        note(nospace ? 'Not enough room: Install is dimmed and the line says how much to free.' : checking ? 'The sizes are read from Epic when the sheet opens.' : failed ? 'The sizes could not be read.' : 'Size and free space before every install. With a second drive, an “Install to” row comes first.',
+          nospace || checking ? 'Focus: Cancel. B: Cancel.' : 'Focus: Install. Left: Cancel. B: Cancel, back on the Install button.');
+      }
+      if (sc === 'confirm') {
+        const d = {
+          cancel: [T('Cancel the download?', 'İndirme iptal edilsin mi?'), T('The 2.1 GB downloaded so far is removed.', 'Şu ana kadar indirilen 2,1 GB silinir.'), T('Keep', 'Devam et'), stop, 'danger'],
+          uninstall: [T('Uninstall Lanternfall?', 'Lanternfall kaldırılsın mı?'), T('This frees 8.4 GB. Your saves stay.', '8,4 GB yer açılır. Kayıtlarınız kalır.'), T('Cancel', 'İptal'), uninstall, 'danger'],
+          remove: [T('Remove Lanternfall?', 'Lanternfall çıkarılsın mı?'), T('It leaves your Home and Library. Another player has it too, so its files stay. Your saves stay.', 'Oyun ana ekranınızdan ve kitaplığınızdan çıkar. Başka bir oyuncuda da olduğu için dosyaları kalır. Kayıtlarınız kalır.'), T('Cancel', 'İptal'), T('Remove', 'Çıkar'), 'secondary'],
+          signout: [T('Sign out of Epic Games?', 'Epic Games’ten çıkış yapılsın mı?'), T('Your games leave Home and Library until you sign in again. Their files and your saves stay.', 'Yeniden giriş yapana kadar oyunlarınız ana ekrandan ve kitaplıktan kalkar. Dosyaları ve kayıtlarınız kalır.'), T('Cancel', 'İptal'), T('Sign out', 'Çıkış yap'), 'secondary'],
+        }[st];
+        out.hasDialog = true;
+        out.dl = { w: Math.min(1100, W - 2 * mx), icon: '', title: d[0], detail: d[1], btns: [{ t: d[2], cls: 'secondary is-focus' }, { t: d[3], cls: d[4] }] };
+        out.hints = [H1, { g: 'B', t: d[2] }];
+        note({ cancel: 'Cancelling a download removes what was downloaded.', uninstall: 'Only this player has the game: the files go.', remove: 'Someone else has it too: nothing is deleted.', signout: 'From Settings. Nothing on the disk is deleted.' }[st],
+          'Focus: the safe button, on the left. B does the same as it.');
+      }
+    }
+
+    if (sc === 'settings') {
+      frame(1);
+      out.pageTitle = T('Settings', 'Ayarlar');
+      out.isSettings = true;
+      const ended = st === 'signedout';
+      const group = (t) => ({ isGroup: true, t });
+      const row = (t, v, cls, lblCls) => ({ isRow: true, t, v: v || '', cls: cls || '', lblCls: lblCls || '' });
+      const text = (t) => ({ isNote: true, t });
+      out.srows = [
+        group('Epic Games'),
+        row(T('Signed in as', 'Giriş yapan'), 'ada_plays'),
+        row(ended ? T('Sign in again', 'Yeniden giriş yap') : T('Sign out', 'Çıkış yap'), '', 'is-focus', 'w-demi'),
+        group(T('About', 'Hakkında')),
+        text(T('This app is not made or approved by Epic Games. Epic Games could limit or close your account for using it.', 'Bu uygulama Epic Games tarafından yapılmamış ve onaylanmamıştır. Epic Games bunu kullandığınız için hesabınızı kısıtlayabilir veya kapatabilir.')),
+        row(T('Licence', 'Lisans'), 'GPL-3.0-or-later'),
+        text(T('Uses Legendary to talk to Epic Games. Source code: ruyaos.org', 'Epic Games ile konuşmak için Legendary kullanır. Kaynak kodu: ruyaos.org')),
+      ];
+      // at 150 % and up the list has scrolled to keep the focused row above the hint shade
+      if (s >= 1.5) { out.srows = out.srows.slice(1, 3); out.setY = my + 188; }
+      out.hints = [H1, HT];
+      note('The account of this profile, and what the app is. A second store (GOG) becomes a second group here.', 'Focus: Sign out. Up: the tabs. A: the confirm card.');
+    }
+
+    // ---- the console's own screens -------------------------------------
+    const nav = (cur) => {
+      out.isShellBar = true;
+      out.nav = [T('Home', 'Ana ekran'), T('Games', 'Oyunlar'), T('Apps', 'Uygulamalar'), T('Media', 'Medya'), T('Store', 'Mağaza')].map((label, i) => ({ label, cls: i === cur ? 'cur' : '' }));
+    };
+    const HS = { g: 'LB', pill: 'pill', g2: 'RB', t: T('Sections', 'Bölümler') };
+    const HM = { g: '≡', t: T('Options', 'Seçenekler') };
+    if (sc === 'home' || sc === 'options') {
+      nav(0);
+      out.isArt = true;
+      out.isBlobs = false;
+      out.isHome = true;
+      out.home = { facts: T('Last played yesterday · 3 hours', 'Son oynama dün · 3 saat'), play: T('Play', 'Oyna'), details: T('Details', 'Ayrıntılar'), row: T('Recent', 'Son kullanılanlar') };
+      const row = [games[0], { n: 'Turbo Racer', big: 'Turbo Racer', art: paint('#a02f2f', '#1c0808', '#ffd060') }, games[2], { n: 'Star Fox', big: 'Comet Wing', art: paint('#204080', '#081020', '#a0c0ff') }, games[6], games[9]];
+      row[3] = { n: 'Comet Wing', big: 'Comet Wing', art: paint('#204080', '#081020', '#a0c0ff') };
+      out.cards = row.map((g, i) => ({ x: mx + i * 288, y: 578, art: g.art, big: g.big, name: g.n, cls: '', pill: '', pillCls: '' }));
+      out.hints = [HO, HM, HS];
+      note('Home: an installed game looks like any other game. Nothing says which app it came from.', 'Focus: Play. Down: the row. Menu: Options.');
+      if (sc === 'options') {
+        out.isOptions = true;
+        const o = (icon, t, cls) => ({ icon, t, cls: cls || '' });
+        out.opts = [o(ic.play, T('Play', 'Oyna'), 'is-focus'), o(ic.chart, T('Your activity', 'Etkinliğiniz')), o(ic.pin, T('Pin to Home', 'Ana ekrana sabitle')), o(ic.hide, T('Hide from Home', 'Ana ekrandan gizle')), o(ic.del, T('Uninstall…', 'Kaldır…'))];
+        out.hints = [H1, HB];
+        note('The card’s Options menu is the console’s own. Uninstall… is asked of the app (RUY-455).', 'Focus: Play. B: closes the menu.');
+      }
+    }
+    if (sc === 'library') {
+      nav(1);
+      out.pageTitle = T('Games', 'Oyunlar');
+      out.hasBar = true;
+      out.bar = {
+        searchIc: ic.search, query: T('Search', 'Ara'), queryCls: '', searchCls: '', chips: st === 'source' ? [{ t: app, x: ic.close }] : [],
+        filterIc: ic.filter, filter: T('Filter', 'Filtre'), filterCls: '', showSort: true, sortIc: ic.sort, sort: T('Sort & view', 'Sırala ve görünüm'), sortCls: '',
+      };
+      const mine = [games[0], games[2]];
+      const others = [{ n: 'Comet Wing', big: 'Comet Wing', art: paint('#204080', '#081020', '#a0c0ff') }, { n: 'Turbo Racer', big: 'Turbo Racer', art: paint('#a02f2f', '#1c0808', '#ffd060') }];
+      const list = st === 'source' ? mine : [games[0], others[0], games[2], others[1], games[6], games[9]];
+      out.cards = grid(list.map((g) => Object.assign({}, g, { state: null })), my + 340, 0);
+      out.hints = [HO, HM, HS];
+      note(st === 'source' ? 'Filter, Source: the app is one source beside Steam and ROMs.' : 'The console’s Games page: installed games beside ROMs and other games.', 'Focus: first card. The same keys as today.');
+    }
+    if (sc === 'shellgame') {
+      out.isArt = true;
+      out.isBlobs = false;
+      nav(1);
+      out.isGame = true;
+      out.g = {
+        art: games[0].art, big: games[0].big, title: 'Lanternfall', badges: [], hasBadges: false,
+        coverX: mx, coverY: 306, coverW: 264, coverH: 396, coverFont: 36,
+        textX: mx + 312, textBottom: H - 702, textW: 840, gap: 16, titleSize: 96, btnMin: 280,
+        facts: T('Small Lantern Studio · Last played yesterday · 3 hours', 'Small Lantern Studio · Son oynama dün · 3 saat'),
+        summary: '', bar: false, pct: 0, status: [], btns: [{ t: T('Play', 'Oyna'), cls: 'primary is-focus', dim: '' }], block: false, blockH: '', blockText: '',
+        info: [{ k: T('Developer', 'Geliştirici'), v: 'Small Lantern Studio' }, { k: T('Installed with', 'Kuran uygulama'), v: app }, { k: T('Installed size', 'Kurulu boyut'), v: T('8.4 GB', '8,4 GB') }, { k: T('Version', 'Sürüm'), v: '1.3.0' }],
+        infoH: T('Information', 'Bilgiler'),
+      };
+      out.hints = [H1, HB, HS];
+      note('The console’s game page. The app is named only under Information.', 'Focus: Play. Down: Information. B: back to where you came from.');
+    }
+
+    if (names) {
+      out.isNames = true;
+      const cand = (c) => ({ ...c, name: T(c.en, c.name) });
+      out.nm = {
+        title: T('The name of the app', 'Uygulamanın adı'),
+        sub: T('Plain names that say what the app is. No Epic logo.', 'Uygulamanın ne olduğunu söyleyen düz adlar. Epic logosu yok.'),
+        items: [
+          { name: appNames['Access Epic Account'], en: 'Access Epic Account', icon: ic.pad, bg: 'background:linear-gradient(145deg,#2fa37a,#0f4030)', why: T('Chosen.', 'Seçildi.') },
+          { name: appNames['Library for Epic Games'], en: 'Library for Epic Games', icon: ic.pad, bg: 'background:linear-gradient(145deg,#6a5ae0,#2b2a72)', why: T('Not chosen.', 'Seçilmedi.') },
+          { name: appNames['Store for Epic Games'], en: 'Store for Epic Games', icon: ic.pad, bg: 'background:linear-gradient(145deg,#c07a3a,#5a2f14)', why: T('Not chosen.', 'Seçilmedi.') },
+        ].map(cand),
+      };
+      note('The owner chose Access Epic Account. The name goes to the legal look before anyone else gets the app.', 'No focus: this board is not a screen of the app.');
+    }
+
+    const size = s > 1 ? ' · UI size ' + Math.round(s * 100) + ' %' : '';
+    out.strip = { what: what + (what ? size : ''), keys };
+    return out;
+  }
+}
+</script>
+</body>
+</html>

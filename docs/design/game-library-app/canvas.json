@@ -1,0 +1,1114 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2027-01-01T12:00:00Z"
+ },
+ "title": "RuyaOS Game Library App",
+ "launch": {
+  "view": "canvas",
+  "page": "name"
+ },
+ "pages": [
+  {
+   "id": "name",
+   "name": "0 The name"
+  },
+  {
+   "id": "signin",
+   "name": "1 Sign in"
+  },
+  {
+   "id": "phone",
+   "name": "2 The phone page"
+  },
+  {
+   "id": "games",
+   "name": "3 Your games"
+  },
+  {
+   "id": "game",
+   "name": "4 A game"
+  },
+  {
+   "id": "install",
+   "name": "5 Warning, install, remove"
+  },
+  {
+   "id": "settings",
+   "name": "6 Settings"
+  },
+  {
+   "id": "console",
+   "name": "7 On the console"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": -1500,
+   "w": 1920,
+   "h": 1210,
+   "title": "Main: every board is this component (screen, state, lang, size, theme, app)",
+   "page": "name"
+  },
+  "Names.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Names",
+   "page": "name"
+  },
+  "Names-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Names-tr",
+   "page": "name"
+  },
+  "Welcome.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Welcome",
+   "page": "signin"
+  },
+  "Welcome-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Welcome-tr",
+   "page": "signin"
+  },
+  "Welcome-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 807,
+   "title": "Welcome-720",
+   "page": "signin"
+  },
+  "Welcome-200.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Welcome-200",
+   "page": "signin"
+  },
+  "Welcome-tr-200.dc.html": {
+   "x": 7360,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Welcome-tr-200",
+   "page": "signin"
+  },
+  "Qr.dc.html": {
+   "x": 0,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr",
+   "page": "signin"
+  },
+  "Qr-tr.dc.html": {
+   "x": 2000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-tr",
+   "page": "signin"
+  },
+  "Qr-720.dc.html": {
+   "x": 4000,
+   "y": 1330,
+   "w": 1280,
+   "h": 807,
+   "title": "Qr-720",
+   "page": "signin"
+  },
+  "Qr-200.dc.html": {
+   "x": 5360,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-200",
+   "page": "signin"
+  },
+  "Qr-tr-200.dc.html": {
+   "x": 7360,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-tr-200",
+   "page": "signin"
+  },
+  "Qr-checking.dc.html": {
+   "x": 0,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-checking",
+   "page": "signin"
+  },
+  "Qr-offline.dc.html": {
+   "x": 2000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-offline",
+   "page": "signin"
+  },
+  "Qr-offline-tr.dc.html": {
+   "x": 4000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-offline-tr",
+   "page": "signin"
+  },
+  "Qr-refused.dc.html": {
+   "x": 6000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-refused",
+   "page": "signin"
+  },
+  "Qr-refused-tr-200.dc.html": {
+   "x": 8000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-refused-tr-200",
+   "page": "signin"
+  },
+  "Qr-down.dc.html": {
+   "x": 0,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Qr-down",
+   "page": "signin"
+  },
+  "Type.dc.html": {
+   "x": 2000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Type",
+   "page": "signin"
+  },
+  "Type-tr.dc.html": {
+   "x": 4000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Type-tr",
+   "page": "signin"
+  },
+  "Type-200.dc.html": {
+   "x": 6000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Type-200",
+   "page": "signin"
+  },
+  "Type-empty.dc.html": {
+   "x": 8000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Type-empty",
+   "page": "signin"
+  },
+  "Type-bad.dc.html": {
+   "x": 0,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Type-bad",
+   "page": "signin"
+  },
+  "Type-bad-tr.dc.html": {
+   "x": 2000,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Type-bad-tr",
+   "page": "signin"
+  },
+  "Phone.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone",
+   "page": "phone"
+  },
+  "Phone-tr.dc.html": {
+   "x": 470,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone-tr",
+   "page": "phone"
+  },
+  "Phone-pasted.dc.html": {
+   "x": 940,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone-pasted",
+   "page": "phone"
+  },
+  "Phone-bad.dc.html": {
+   "x": 1410,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone-bad",
+   "page": "phone"
+  },
+  "Phone-bad-tr.dc.html": {
+   "x": 1880,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone-bad-tr",
+   "page": "phone"
+  },
+  "Phone-done.dc.html": {
+   "x": 2350,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone-done",
+   "page": "phone"
+  },
+  "Phone-done-tr.dc.html": {
+   "x": 2820,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone-done-tr",
+   "page": "phone"
+  },
+  "Phone-closed.dc.html": {
+   "x": 3290,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "Phone-closed",
+   "page": "phone"
+  },
+  "Games.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games",
+   "page": "games"
+  },
+  "Games-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-tr",
+   "page": "games"
+  },
+  "Games-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 807,
+   "title": "Games-720",
+   "page": "games"
+  },
+  "Games-200.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-200",
+   "page": "games"
+  },
+  "Games-installed.dc.html": {
+   "x": 7360,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-installed",
+   "page": "games"
+  },
+  "Games-installed-tr.dc.html": {
+   "x": 0,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-installed-tr",
+   "page": "games"
+  },
+  "Games-states.dc.html": {
+   "x": 2000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-states",
+   "page": "games"
+  },
+  "Games-states-tr.dc.html": {
+   "x": 4000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-states-tr",
+   "page": "games"
+  },
+  "Games-loading.dc.html": {
+   "x": 6000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-loading",
+   "page": "games"
+  },
+  "Games-empty.dc.html": {
+   "x": 8000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-empty",
+   "page": "games"
+  },
+  "Games-empty-tr.dc.html": {
+   "x": 0,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-empty-tr",
+   "page": "games"
+  },
+  "Games-error.dc.html": {
+   "x": 2000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-error",
+   "page": "games"
+  },
+  "Games-error-tr.dc.html": {
+   "x": 4000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-error-tr",
+   "page": "games"
+  },
+  "Games-offline.dc.html": {
+   "x": 6000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-offline",
+   "page": "games"
+  },
+  "Games-offline-tr.dc.html": {
+   "x": 8000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-offline-tr",
+   "page": "games"
+  },
+  "Games-signedout.dc.html": {
+   "x": 0,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-signedout",
+   "page": "games"
+  },
+  "Games-signedout-tr.dc.html": {
+   "x": 2000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-signedout-tr",
+   "page": "games"
+  },
+  "Games-noresult.dc.html": {
+   "x": 4000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Games-noresult",
+   "page": "games"
+  },
+  "Game.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game",
+   "page": "game"
+  },
+  "Game-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-tr",
+   "page": "game"
+  },
+  "Game-720.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1280,
+   "h": 807,
+   "title": "Game-720",
+   "page": "game"
+  },
+  "Game-200.dc.html": {
+   "x": 5360,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-200",
+   "page": "game"
+  },
+  "Game-maynotrun.dc.html": {
+   "x": 7360,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-maynotrun",
+   "page": "game"
+  },
+  "Game-maynotrun-tr.dc.html": {
+   "x": 0,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-maynotrun-tr",
+   "page": "game"
+  },
+  "Game-onconsole.dc.html": {
+   "x": 2000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-onconsole",
+   "page": "game"
+  },
+  "Game-onconsole-tr.dc.html": {
+   "x": 4000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-onconsole-tr",
+   "page": "game"
+  },
+  "Game-downloading.dc.html": {
+   "x": 6000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-downloading",
+   "page": "game"
+  },
+  "Game-downloading-tr.dc.html": {
+   "x": 8000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-downloading-tr",
+   "page": "game"
+  },
+  "Game-downloading-200.dc.html": {
+   "x": 0,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-downloading-200",
+   "page": "game"
+  },
+  "Game-downloading-tr-200.dc.html": {
+   "x": 2000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-downloading-tr-200",
+   "page": "game"
+  },
+  "Game-paused.dc.html": {
+   "x": 4000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-paused",
+   "page": "game"
+  },
+  "Game-paused-tr.dc.html": {
+   "x": 6000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-paused-tr",
+   "page": "game"
+  },
+  "Game-waiting.dc.html": {
+   "x": 8000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-waiting",
+   "page": "game"
+  },
+  "Game-failed.dc.html": {
+   "x": 0,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-failed",
+   "page": "game"
+  },
+  "Game-failed-tr.dc.html": {
+   "x": 2000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-failed-tr",
+   "page": "game"
+  },
+  "Game-diskfull.dc.html": {
+   "x": 4000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-diskfull",
+   "page": "game"
+  },
+  "Game-installed.dc.html": {
+   "x": 6000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-installed",
+   "page": "game"
+  },
+  "Game-installed-tr.dc.html": {
+   "x": 8000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-installed-tr",
+   "page": "game"
+  },
+  "Game-shared.dc.html": {
+   "x": 0,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-shared",
+   "page": "game"
+  },
+  "Game-shared-tr.dc.html": {
+   "x": 2000,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-shared-tr",
+   "page": "game"
+  },
+  "Game-update.dc.html": {
+   "x": 4000,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-update",
+   "page": "game"
+  },
+  "Game-update-tr.dc.html": {
+   "x": 6000,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-update-tr",
+   "page": "game"
+  },
+  "Game-update-tr-200.dc.html": {
+   "x": 8000,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-update-tr-200",
+   "page": "game"
+  },
+  "Game-updating.dc.html": {
+   "x": 0,
+   "y": 6650,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-updating",
+   "page": "game"
+  },
+  "Game-running.dc.html": {
+   "x": 2000,
+   "y": 6650,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-running",
+   "page": "game"
+  },
+  "Game-busy.dc.html": {
+   "x": 4000,
+   "y": 6650,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-busy",
+   "page": "game"
+  },
+  "Game-signin.dc.html": {
+   "x": 6000,
+   "y": 6650,
+   "w": 1920,
+   "h": 1210,
+   "title": "Game-signin",
+   "page": "game"
+  },
+  "Warn.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Warn",
+   "page": "install"
+  },
+  "Warn-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Warn-tr",
+   "page": "install"
+  },
+  "Warn-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Warn-200",
+   "page": "install"
+  },
+  "Warn-tr-200.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Warn-tr-200",
+   "page": "install"
+  },
+  "Warn-launcher.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Warn-launcher",
+   "page": "install"
+  },
+  "Warn-launcher-tr.dc.html": {
+   "x": 0,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Warn-launcher-tr",
+   "page": "install"
+  },
+  "Sheet.dc.html": {
+   "x": 2000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Sheet",
+   "page": "install"
+  },
+  "Sheet-tr.dc.html": {
+   "x": 4000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Sheet-tr",
+   "page": "install"
+  },
+  "Sheet-720.dc.html": {
+   "x": 6000,
+   "y": 1330,
+   "w": 1280,
+   "h": 807,
+   "title": "Sheet-720",
+   "page": "install"
+  },
+  "Sheet-200.dc.html": {
+   "x": 7360,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Sheet-200",
+   "page": "install"
+  },
+  "Sheet-tr-200.dc.html": {
+   "x": 0,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Sheet-tr-200",
+   "page": "install"
+  },
+  "Sheet-checking.dc.html": {
+   "x": 2000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Sheet-checking",
+   "page": "install"
+  },
+  "Sheet-nospace.dc.html": {
+   "x": 4000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Sheet-nospace",
+   "page": "install"
+  },
+  "Sheet-nospace-tr.dc.html": {
+   "x": 6000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Sheet-nospace-tr",
+   "page": "install"
+  },
+  "Sheet-failed.dc.html": {
+   "x": 8000,
+   "y": 2660,
+   "w": 1920,
+   "h": 1210,
+   "title": "Sheet-failed",
+   "page": "install"
+  },
+  "Confirm-cancel.dc.html": {
+   "x": 0,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-cancel",
+   "page": "install"
+  },
+  "Confirm-cancel-tr.dc.html": {
+   "x": 2000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-cancel-tr",
+   "page": "install"
+  },
+  "Confirm-uninstall.dc.html": {
+   "x": 4000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-uninstall",
+   "page": "install"
+  },
+  "Confirm-uninstall-tr.dc.html": {
+   "x": 6000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-uninstall-tr",
+   "page": "install"
+  },
+  "Confirm-remove.dc.html": {
+   "x": 8000,
+   "y": 3990,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-remove",
+   "page": "install"
+  },
+  "Confirm-remove-tr.dc.html": {
+   "x": 0,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-remove-tr",
+   "page": "install"
+  },
+  "Confirm-remove-tr-200.dc.html": {
+   "x": 2000,
+   "y": 5320,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-remove-tr-200",
+   "page": "install"
+  },
+  "Settings.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Settings",
+   "page": "settings"
+  },
+  "Settings-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Settings-tr",
+   "page": "settings"
+  },
+  "Settings-200.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Settings-200",
+   "page": "settings"
+  },
+  "Settings-tr-200.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Settings-tr-200",
+   "page": "settings"
+  },
+  "Settings-signedout.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Settings-signedout",
+   "page": "settings"
+  },
+  "Confirm-signout.dc.html": {
+   "x": 0,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-signout",
+   "page": "settings"
+  },
+  "Confirm-signout-tr.dc.html": {
+   "x": 2000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Confirm-signout-tr",
+   "page": "settings"
+  },
+  "Home.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Home",
+   "page": "console"
+  },
+  "Home-tr.dc.html": {
+   "x": 2000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Home-tr",
+   "page": "console"
+  },
+  "Home-options.dc.html": {
+   "x": 4000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Home-options",
+   "page": "console"
+  },
+  "Home-options-tr.dc.html": {
+   "x": 6000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Home-options-tr",
+   "page": "console"
+  },
+  "Library.dc.html": {
+   "x": 8000,
+   "y": 0,
+   "w": 1920,
+   "h": 1210,
+   "title": "Library",
+   "page": "console"
+  },
+  "Library-tr.dc.html": {
+   "x": 0,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Library-tr",
+   "page": "console"
+  },
+  "Library-source.dc.html": {
+   "x": 2000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Library-source",
+   "page": "console"
+  },
+  "Console-game.dc.html": {
+   "x": 4000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Console-game",
+   "page": "console"
+  },
+  "Console-game-tr.dc.html": {
+   "x": 6000,
+   "y": 1330,
+   "w": 1920,
+   "h": 1210,
+   "title": "Console-game-tr",
+   "page": "console"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Names.dc.html",
+  "Names-tr.dc.html",
+  "Welcome.dc.html",
+  "Welcome-tr.dc.html",
+  "Welcome-720.dc.html",
+  "Welcome-200.dc.html",
+  "Welcome-tr-200.dc.html",
+  "Qr.dc.html",
+  "Qr-tr.dc.html",
+  "Qr-720.dc.html",
+  "Qr-200.dc.html",
+  "Qr-tr-200.dc.html",
+  "Qr-checking.dc.html",
+  "Qr-offline.dc.html",
+  "Qr-offline-tr.dc.html",
+  "Qr-refused.dc.html",
+  "Qr-refused-tr-200.dc.html",
+  "Qr-down.dc.html",
+  "Type.dc.html",
+  "Type-tr.dc.html",
+  "Type-200.dc.html",
+  "Type-empty.dc.html",
+  "Type-bad.dc.html",
+  "Type-bad-tr.dc.html",
+  "Phone.dc.html",
+  "Phone-tr.dc.html",
+  "Phone-pasted.dc.html",
+  "Phone-bad.dc.html",
+  "Phone-bad-tr.dc.html",
+  "Phone-done.dc.html",
+  "Phone-done-tr.dc.html",
+  "Phone-closed.dc.html",
+  "Games.dc.html",
+  "Games-tr.dc.html",
+  "Games-720.dc.html",
+  "Games-200.dc.html",
+  "Games-installed.dc.html",
+  "Games-installed-tr.dc.html",
+  "Games-states.dc.html",
+  "Games-states-tr.dc.html",
+  "Games-loading.dc.html",
+  "Games-empty.dc.html",
+  "Games-empty-tr.dc.html",
+  "Games-error.dc.html",
+  "Games-error-tr.dc.html",
+  "Games-offline.dc.html",
+  "Games-offline-tr.dc.html",
+  "Games-signedout.dc.html",
+  "Games-signedout-tr.dc.html",
+  "Games-noresult.dc.html",
+  "Game.dc.html",
+  "Game-tr.dc.html",
+  "Game-720.dc.html",
+  "Game-200.dc.html",
+  "Game-maynotrun.dc.html",
+  "Game-maynotrun-tr.dc.html",
+  "Game-onconsole.dc.html",
+  "Game-onconsole-tr.dc.html",
+  "Game-downloading.dc.html",
+  "Game-downloading-tr.dc.html",
+  "Game-downloading-200.dc.html",
+  "Game-downloading-tr-200.dc.html",
+  "Game-paused.dc.html",
+  "Game-paused-tr.dc.html",
+  "Game-waiting.dc.html",
+  "Game-failed.dc.html",
+  "Game-failed-tr.dc.html",
+  "Game-diskfull.dc.html",
+  "Game-installed.dc.html",
+  "Game-installed-tr.dc.html",
+  "Game-shared.dc.html",
+  "Game-shared-tr.dc.html",
+  "Game-update.dc.html",
+  "Game-update-tr.dc.html",
+  "Game-update-tr-200.dc.html",
+  "Game-updating.dc.html",
+  "Game-running.dc.html",
+  "Game-busy.dc.html",
+  "Game-signin.dc.html",
+  "Warn.dc.html",
+  "Warn-tr.dc.html",
+  "Warn-200.dc.html",
+  "Warn-tr-200.dc.html",
+  "Warn-launcher.dc.html",
+  "Warn-launcher-tr.dc.html",
+  "Sheet.dc.html",
+  "Sheet-tr.dc.html",
+  "Sheet-720.dc.html",
+  "Sheet-200.dc.html",
+  "Sheet-tr-200.dc.html",
+  "Sheet-checking.dc.html",
+  "Sheet-nospace.dc.html",
+  "Sheet-nospace-tr.dc.html",
+  "Sheet-failed.dc.html",
+  "Confirm-cancel.dc.html",
+  "Confirm-cancel-tr.dc.html",
+  "Confirm-uninstall.dc.html",
+  "Confirm-uninstall-tr.dc.html",
+  "Confirm-remove.dc.html",
+  "Confirm-remove-tr.dc.html",
+  "Confirm-remove-tr-200.dc.html",
+  "Settings.dc.html",
+  "Settings-tr.dc.html",
+  "Settings-200.dc.html",
+  "Settings-tr-200.dc.html",
+  "Settings-signedout.dc.html",
+  "Confirm-signout.dc.html",
+  "Confirm-signout-tr.dc.html",
+  "Home.dc.html",
+  "Home-tr.dc.html",
+  "Home-options.dc.html",
+  "Home-options-tr.dc.html",
+  "Library.dc.html",
+  "Library-tr.dc.html",
+  "Library-source.dc.html",
+  "Console-game.dc.html",
+  "Console-game-tr.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}
