@@ -24,6 +24,7 @@ The chain of one frame, each link "observed" (an event of its own) or "reasoned"
                                                                                            (one flip in flight)
 An age is from the send to the vblank: the start of scanout, not the moment a line in the middle lights.
 """
+import bisect
 import os
 import re
 import signal
@@ -83,7 +84,11 @@ def unix_sockets(pids, namespace, ss):
     for pid in pids:
         ns = namespace(pid)
         if ns and ns not in seen:
-            seen[ns] = ss(pid)
+            try:
+                seen[ns] = ss(pid)
+            except subprocess.CalledProcessError:
+                if namespace(pid):      # still there: a real failure
+                    raise               # else it just ended, and the next one of its namespace is asked
     return "".join(seen.values())
 
 
@@ -264,14 +269,8 @@ def parse(text):
 
 def latest(times, t):
     """The last of the sorted times that is not after t, or None."""
-    lo, hi = 0, len(times)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if times[mid] <= t:
-            lo = mid + 1
-        else:
-            hi = mid
-    return times[lo - 1] if lo else None
+    at = bisect.bisect_right(times, t)
+    return times[at - 1] if at else None
 
 
 def sender(who, events, commits):

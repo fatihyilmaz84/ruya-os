@@ -105,6 +105,9 @@ r = lat.analyze(trace(double=(120,)))
 check("a frame the next one overtakes is never shown", r["never_shown"] == 1 and r["repeats"] == 0, r)
 report = lat.report(good)
 check("the report says refreshes of latch to screen", "= 1.98 refreshes" in report, report)
+x11 = lat.report(dict(good, sender="xwayland-satell"))
+check("an X11 game's report says where its age starts",
+      "an X11 game" in x11 and "an X11 game" not in report, x11)
 
 
 def without(text, pick, n=100):
@@ -154,6 +157,19 @@ listed = lat.unix_sockets([1, 5, 9, 11], spaces.get, lambda pid: asked.append(pi
 got = lat.clients(listed)
 check("a game in its own network namespace is found, each namespace read once",
       asked == [1, 9] and got == {900: ("supertuxkart", {5, 9}), 19979: ("SuperMarioWorld", {14})}, (asked, got))
+
+alive = {1: "net:[1]", 5: "net:[1]"}
+
+
+def ends_first(pid):
+    if pid == 1:
+        del alive[1]
+        raise lat.subprocess.CalledProcessError(1, "nsenter")
+    return host
+
+
+check("a process that ends while it is asked: the next one of its namespace answers",
+      lat.unix_sockets([1, 5], alive.get, ends_first) == host)
 
 with open(os.path.join(here, "test-dell-frame-latency.trace"), encoding="utf-8") as f:
     recorded = f.read()
