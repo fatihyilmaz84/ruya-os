@@ -25,7 +25,8 @@
 // pictures would fill up again. So after a late flip one refresh is left out.
 //
 // A held event is never lost (the scene may stay dirty without asking again): it goes on at once when the app
-// leaves the front or the pacer or its clock goes, and after MaxHoldRefreshes in every case.
+// leaves the front, the pacer is switched off or gets another clock, at its deadline when the clock object is
+// destroyed, and after MaxHoldRefreshes in every case.
 //
 // Threads: the filter, the timer and the clock are on the GUI thread. The window's three signals come from the
 // render thread in the threaded render loop, connected directly; m_mutex guards what both use.
