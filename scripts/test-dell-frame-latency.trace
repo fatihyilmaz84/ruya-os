@@ -1,0 +1,234 @@
+# ruya frame latency trace 1
+# lost 0
+# client pid=27305 name=supertuxkart fds=5 tids=27305,27310,27311,27312,27314,27315,27318,27319,27320,27321,27322,27323,27324,27325,27326,27327,27328,27329,27330,27331,27332,27333,27334,27337
+          <idle>-0       [000] d.h2. 35049.308601: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063974
+ QSGRenderThread-2528    [007] ..... 35049.308811: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.308887: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.308891: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.308892: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.308894: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.308895: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.308896: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.308897: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.308901: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.309146: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.309312: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40c43ea0
+          <idle>-0       [000] d.h2. 35049.325259: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063975
+ QSGRenderThread-2528    [007] ..... 35049.325463: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.325548: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.325552: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.325553: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.325554: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.325556: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.325557: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.325558: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.325562: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.325910: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.325976: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.326061: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40869a80
+          <idle>-0       [000] d.h2. 35049.341999: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063976
+ QSGRenderThread-2528    [007] ..... 35049.342223: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.342333: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.342339: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.342341: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.342343: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.342344: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.342347: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.342348: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.342354: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.342779: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.342876: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x421778d0
+          <idle>-0       [000] d.h2. 35049.358644: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063977
+ QSGRenderThread-2528    [007] ..... 35049.358962: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.359174: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.359182: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.359184: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.359187: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.359188: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.359191: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.359193: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.359200: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.359766: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.359845: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.359937: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40c43ea0
+          <idle>-0       [000] d.h2. 35049.375311: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063978
+ QSGRenderThread-2528    [007] ..... 35049.375792: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.376090: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.376106: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.376113: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.376118: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.376123: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.376128: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.376133: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.376151: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.376874: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.377098: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40869a80
+          <idle>-0       [000] d.h2. 35049.391991: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063979
+ QSGRenderThread-2528    [007] ..... 35049.392518: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.392775: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.392808: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.392813: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.392817: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.392821: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.392826: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.392829: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.392839: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+ wl_cursor_surfa-27310   [006] ..... 35049.393614: sys_sendmsg(fd: 5, msg: 0x7f2dfd166740, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.393688: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.393788: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.393836: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x421778d0
+          <idle>-0       [000] d.h2. 35049.408666: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063980
+ QSGRenderThread-2528    [007] ..... 35049.409194: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.409448: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.409460: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.409465: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.409469: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.409472: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.409477: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.409480: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.409492: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.410202: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.410413: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40c43ea0
+          <idle>-0       [000] d.h2. 35049.425306: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063981
+ QSGRenderThread-2528    [007] ..... 35049.425782: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.426069: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.426082: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.426088: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.426092: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.426096: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.426100: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.426104: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.426115: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+ wl_cursor_surfa-27310   [006] ..... 35049.426599: sys_sendmsg(fd: 5, msg: 0x7f2dfd166740, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.426673: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.426778: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.426831: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40869a80
+          <idle>-0       [000] d.h2. 35049.441992: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063982
+ QSGRenderThread-2528    [007] ..... 35049.442493: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.442743: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.442777: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.442781: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.442786: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.442789: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.442793: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.442796: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.442807: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+ wl_cursor_surfa-27310   [006] ..... 35049.443378: sys_sendmsg(fd: 5, msg: 0x7f2dfd166740, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.443509: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.443609: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x421778d0
+          <idle>-0       [000] d.h2. 35049.458658: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063983
+ QSGRenderThread-2528    [007] ..... 35049.459170: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.459419: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.459435: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.459440: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.459445: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.459449: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.459454: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.459459: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.459476: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+ wl_cursor_surfa-27310   [006] ..... 35049.460063: sys_sendmsg(fd: 5, msg: 0x7f2dfd166740, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.460207: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.460313: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.460317: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40c43ea0
+          <idle>-0       [000] d.h2. 35049.475320: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063984
+ QSGRenderThread-2528    [007] ..... 35049.475811: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.476128: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.476144: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.476150: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.476155: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.476160: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.476165: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.476170: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.476187: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.476911: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.477150: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40869a80
+          <idle>-0       [000] d.h2. 35049.491991: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063985
+ QSGRenderThread-2528    [007] ..... 35049.492491: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.492746: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.492780: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.492785: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.492790: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.492793: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.492798: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.492801: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.492811: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+ wl_cursor_surfa-27310   [006] ..... 35049.493384: sys_sendmsg(fd: 5, msg: 0x7f2dfd166740, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.493513: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.493599: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x421778d0
+    supertuxkart-27305   [011] ..... 35049.493603: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+          <idle>-0       [000] d.h2. 35049.508652: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063986
+ QSGRenderThread-2528    [007] ..... 35049.509218: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.509454: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.509465: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.509470: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.509474: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.509477: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.509482: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.509486: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.509503: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.510207: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.510433: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40c43ea0
+          <idle>-0       [000] d.h2. 35049.525311: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063987
+ QSGRenderThread-2528    [007] ..... 35049.525792: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.526071: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.526084: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.526089: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.526094: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.526097: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.526102: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.526105: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.526118: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.526694: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.526797: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.526916: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40869a80
+          <idle>-0       [000] d.h2. 35049.541993: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063988
+ QSGRenderThread-2528    [007] ..... 35049.542532: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.542787: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.542822: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.542827: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.542832: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.542836: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.542840: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.542843: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.542854: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.543539: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.543754: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x421778d0
+          <idle>-0       [000] d.h2. 35049.558652: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063989
+ QSGRenderThread-2528    [007] ..... 35049.559191: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.559437: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.559453: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.559460: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.559465: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.559469: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.559474: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.559478: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.559495: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+ wl_cursor_surfa-27310   [006] ..... 35049.560121: sys_sendmsg(fd: 5, msg: 0x7f2dfd166740, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.560182: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.560279: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.560332: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40c43ea0
+          <idle>-0       [000] d.h2. 35049.575319: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063990
+ QSGRenderThread-2528    [007] ..... 35049.575806: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.576103: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.576115: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.576120: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.576125: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.576127: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.576132: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.576135: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.576145: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.576856: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+      ruya-shell-2280    [004] DBZff 35049.576999: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x40869a80
+          <idle>-0       [000] d.h2. 35049.591973: drm_vblank_event_delivered: file=00000000cbdafeb6, crtc=0, seq=1063991
+ QSGRenderThread-2528    [007] ..... 35049.592479: sys_ioctl(fd: 6, cmd: 0xc01864b0, arg: 0x7fbce362a350)
+ QSGRenderThread-2528    [007] DBZff 35049.592728: advance: (0x7fbd27847e20) view=0x40fc1570
+ QSGRenderThread-2528    [007] DBZff 35049.592743: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.592749: advance: (0x7fbd27847e20) view=0x40279b40
+ QSGRenderThread-2528    [007] DBZff 35049.592754: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.592758: advance: (0x7fbd27847e20) view=0x3f6bdca0
+ QSGRenderThread-2528    [007] DBZff 35049.592763: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=0
+ QSGRenderThread-2528    [007] DBZff 35049.592767: advance: (0x7fbd27847e20) view=0x3e57f160
+ QSGRenderThread-2528    [007] DBZff 35049.592784: latched: (0x7fbd278c8b60 <- 0x7fbd27847e20) ok=1
+    supertuxkart-27305   [011] ..... 35049.593541: sys_sendmsg(fd: 5, msg: 0x7ffe96e6ab10, flags: 0x4040)
+    supertuxkart-27305   [011] ..... 35049.593643: sys_sendmsg(fd: 5, msg: 0x7ffe96e6a9d0, flags: 0x4040)
+      ruya-shell-2280    [003] DBZff 35049.593752: commit: (0x7fbd27844190) view=0x3e57f160 buf=0x421778d0
