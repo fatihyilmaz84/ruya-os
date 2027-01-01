@@ -159,6 +159,8 @@ FocusScope {
     property bool appsBehindHome: false
     readonly property var shownApps: apps.filter(r => appShownTo(r.profile))
     readonly property bool appOpen: shownApps.length > 0 && !appsBehindHome
+    // One app has the screen, also under the Hub: the input route and the frame pacer (Compositor.qml) go by it.
+    readonly property bool appInFront: appOpen && focusedApp !== null
 
     function appShownTo(profile) {
         return signedIn && (profile === "" || profile === Profiles.activeProfile)
@@ -931,7 +933,7 @@ FocusScope {
         objectName: "inputRoute"
         signedIn: root.signedIn
         profile: Profiles.activeProfile
-        appInFront: root.appOpen && root.focusedApp !== null
+        appInFront: root.appInFront
         instance: root.quickMenuApp ? root.quickMenuApp.instance : ""
         appId: root.quickMenuApp ? root.quickMenuApp.appId : ""
         recordItem: root.quickMenuApp ? root.quickMenuApp.recordItem : ""
@@ -4192,7 +4194,7 @@ FocusScope {
         allowed: root.signedIn && !root.setupActive
         blocked: guideHold.active || powerCard.shown || IdleClock.covered || root.trialAsks() || thermalPolicy.noticeShown || powerConfirm.shown || root.launching || root.closingScreen
                  || root.modalShown(whosPlaying)
-        overGame: root.appOpen && root.focusedApp !== null
+        overGame: root.appInFront
         gameName: root.quickMenuApp ? root.quickMenuApp.title : ""
         gameInstance: root.quickMenuApp ? root.quickMenuApp.instance : ""
         blurSource: overGame ? appLayer : l0
@@ -4572,7 +4574,7 @@ FocusScope {
         marginX: root.marginX
         canSwitch: root.signedIn && !root.setupActive
         covered: powerConfirm.shown
-        overApp: root.appOpen && root.focusedApp !== null && !root.launching && !root.guideOverRomDoor && !root.inDialog(returnTo)
+        overApp: root.appInFront && !root.launching && !root.guideOverRomDoor && !root.inDialog(returnTo)
         onChosen: id => root.choosePower(id)
         onEmptied: root.closePowerCard()
         onClosed: target => root.giveBack(target)
