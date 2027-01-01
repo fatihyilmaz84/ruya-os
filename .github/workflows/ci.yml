@@ -91,6 +91,10 @@ jobs:
         run: |
           pwsh -NoProfile -File scripts/lint-adr-refs.ps1
           pwsh -NoProfile -File scripts/lint-adr-refs.ps1 -SelfTest
+      - name: Stream rules lint (the two lists of ADR-074 point 2 are equal, RUY-2535)
+        run: |
+          pwsh -NoProfile -File scripts/lint-stream-rules.ps1
+          pwsh -NoProfile -File scripts/lint-stream-rules.ps1 -SelfTest
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
