@@ -55,14 +55,14 @@ screen is not part of the design: it says what the board is, the **focus** and w
 | # | Decided | By | Why |
 |---|---|---|---|
 | D1 | The app is "Access Epic Account", Turkish "Epic Hesabı Erişimi" | the owner, 2027-01-01 | a plain name that says what it is; ADR-018 Amendment 1 is updated |
-| D2 | The app has a Play button, which asks the console to start the game | proposed here, **not answered by the owner** | as ROM Manager does; the game also starts from Home and Library |
-| D3 | "Who else has it" names nobody: "another player" | proposed here, **not answered** | apps never get profile names (ADR-022) |
-| D4 | Sign out takes this player's games off Home and Library until they sign in again; files and saves stay | proposed here, **not answered** | nothing is deleted by signing out |
+| D2 | The app has a Play button, which asks the console to start the game | the owner, 2027-01-01 | as ROM Manager does; the game also starts from Home and Library |
+| D3 | "Who else has it" names nobody: "another player" | the owner, 2027-01-01 | apps never get profile names (ADR-022) |
+| D4 | Sign out takes this player's games off Home and Library until they sign in again; files and saves stay | the owner, 2027-01-01 | nothing is deleted by signing out |
 | D5 | A game that likely will not run says so on its page, and Install asks before the size sheet | proposed here | nothing is downloaded by mistake |
 | D6 | No Downloads tab in the app: the console's Downloads page shows them (RUY-454) | proposed here | one place for downloads |
 | D7 | "Remove" for a game another player has too, "Uninstall" when the files go | proposed here | the button says what happens |
 
-The owner saw the boards on 2027-01-01 and chose the name. D2 to D7 stand until they say otherwise.
+The owner saw the boards on 2027-01-01, chose the name and kept D2 to D4. D5 to D7 stand until they say otherwise.
 
 ## Open for the build tickets
 
