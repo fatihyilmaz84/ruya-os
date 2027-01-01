@@ -160,6 +160,7 @@
     { "file": "shell/tests/tst_clear_of_shade.qml", "part": "qt", "anchor": "source(\"../\" + f)", "times": 3, "reads": ["shell/CMakeLists.txt", "shell/qml/**"], "why": "it scans the shell's QML files for cards and pages" },
     { "file": "scripts/dev.ps1", "part": "qt", "anchor": "Join-Path $Repo $", "times": 6, "reads": ["shell/**", "apps/**"], "why": "the folders of $Apps and the CMake projects Update-LUpdateProject gets" },
     { "file": "scripts/dell-perf-bench.sh", "part": "vmlint", "anchor": "${json#", "reads": [], "why": "cuts the root off a path it prints; reads nothing" },
+    { "file": "scripts/dell-frame-latency.sh", "part": "vmlint", "anchor": "${file#", "reads": [], "why": "cuts the root off a path it prints; reads nothing" },
     { "file": "scripts/lint-vm-checks.ps1", "part": "vmlint", "anchor": "& $git -C $Repo rev-parse", "reads": [], "why": "-SelfTest asks where git's index is, to copy it; reads no file of the tree" },
     { "file": "scripts/vm-iso-check.ps1", "part": "vmlint", "anchor": "Join-Path $Root $Path", "reads": [], "why": "the caller's scratch disk, refused outside output\\, which git ignores" },
     { "file": "scripts/vm-queue.ps1", "part": "vmlint", "anchor": "Join-Path $PSScriptRoot $script", "reads": ["scripts/**"], "why": "the check script a queue line names" },
