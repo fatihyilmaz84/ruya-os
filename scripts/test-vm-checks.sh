@@ -16735,6 +16735,28 @@ ear() { PW_RAW="$pw/$1.raw" PATH="$pw/bin:$PATH" bash -c '. "$1"; tone_level "$2
 [ "$(ear tone 440)" = "100 heard " ] && pass "sound: a tone of a tenth of full scale is level 100" || fail "sound: the tone is '$(ear tone 440)'"
 [ "$(ear tone 660)" = "0 silent " ] && pass "sound: another tone is not it" || fail "sound: another tone is '$(ear tone 660)'"
 [ "$(ear none 440)" = "0 silent " ] && pass "sound: no recording is silence" || fail "sound: no recording is '$(ear none 440)'"
+# RUY-2536: image-chain.sh's proof step runs again after a change of the sound packages or files, and only then.
+echo "== lasting-sound-proof.sh --if-changed: what a pass is worth (RUY-2536) =="
+sp="$pw/proof"
+mkdir -p "$sp/bin" "$sp/scripts/lasting-sound" "$sp/image/rootfs/usr/share/pipewire" "$sp/image/rootfs/usr/share/wireplumber"
+cp "$here/lasting-sound-proof.sh" "$sp/scripts/"
+: > "$sp/scripts/lasting-sound-proof.py"; : > "$sp/scripts/with-sound-server.sh"; echo one > "$sp/image/rootfs/usr/share/pipewire/a.conf"
+cat > "$sp/bin/podman" <<'PODEOF'
+#!/usr/bin/env bash
+case "$*" in *"rpm -qa"*) echo "$PACKAGE";; *python3*) echo "proof ran"; exit "${PROOF_EXIT:-0}";; *inspect*) echo sha;; esac
+PODEOF
+chmod +x "$sp/bin/podman"
+sound_step() { PACKAGE="$1" PROOF_EXIT="${2:-0}" PATH="$sp/bin:$PATH" bash "$sp/scripts/lasting-sound-proof.sh" ${3---if-changed} 2>&1; }
+sound_step pipewire-1 1 >/dev/null && fail "sound proof: a failed proof ends 0" || pass "sound proof: a failed proof fails the step"
+expect_contains "sound proof: it runs again after a failure" "$(sound_step pipewire-1)" "proof ran"
+expect_contains "sound proof: nothing changed since a pass: skipped" "$(sound_step pipewire-1)" "SKIPPED"
+expect_contains "sound proof: without --if-changed it always runs" "$(sound_step pipewire-1 0 '')" "proof ran"
+expect_contains "sound proof: another package runs it" "$(sound_step pipewire-2)" "proof ran"
+echo two > "$sp/image/rootfs/usr/share/pipewire/a.conf"
+expect_contains "sound proof: a changed sound file runs it" "$(sound_step pipewire-2)" "proof ran"
+echo three > "$sp/image/rootfs/usr/share/pipewire/a.conf"
+sound_step pipewire-2 0 --only=rights >/dev/null
+expect_contains "sound proof: a part of the proof is no pass" "$(sound_step pipewire-2)" "proof ran"
 
 #@@ section sounds-restart
 # RUY-2201: vm-sounds-check.sh kills the sound server as the ambient bed comes back. The world is a few files: the
