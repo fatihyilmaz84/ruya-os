@@ -15,6 +15,7 @@ Item {
     Component { id: confirmComponent; PowerConfirm { anchors.fill: parent; u: height / 1080 * Theme.uiScale } }
     Component { id: uninstallComponent; UninstallConfirm { anchors.fill: parent; u: height / 1080 * Theme.uiScale } }
     Component { id: manageComponent; ManageConfirm { anchors.fill: parent; u: height / 1080 * Theme.uiScale } }
+    Component { id: shellComponent; Shell { anchors.fill: parent; version: "test"; focus: true } }
 
     TestCase {
         id: tc
@@ -76,10 +77,11 @@ Item {
             return name === undefined ? text : text.arg(name)
         }
 
-        // The question of `q` on the screen: { dialog, row, panel, safe }.
-        function ask(q) {
+        // The question of `q` on the screen, over `on` (the window by default): { dialog, row, panel, safe }.
+        function ask(q, on) {
+            const parent = on ?? host
             if (q.uninstall !== undefined) {
-                const dialog = createTemporaryObject(uninstallComponent, host)
+                const dialog = createTemporaryObject(uninstallComponent, parent)
                 if (q.uninstall === "keep" || q.uninstall === "wipe")
                     dialog.open("org.example.Racer", tc.longName)
                 else
@@ -92,13 +94,13 @@ Item {
                 const ids = []
                 for (let i = 0; i < q.games; ++i)
                     ids.push("game" + i)
-                const dialog = createTemporaryObject(manageComponent, host, { request: { request: "r1", ids: ids, count: q.games } })
+                const dialog = createTemporaryObject(manageComponent, parent, { request: { request: "r1", ids: ids, count: q.games } })
                 dialog.shown = true
                 dialog.present()
                 return { dialog: dialog, row: findChild(dialog, "manageConfirmButtons"), panel: findChild(dialog, "manageConfirmPanel"),
                          safe: findChild(dialog, "manageConfirmCancel") }
             }
-            const dialog = createTemporaryObject(confirmComponent, host)
+            const dialog = createTemporaryObject(confirmComponent, parent)
             if (q.action !== undefined) {
                 dialog.open(q.action)
             } else {
@@ -159,6 +161,26 @@ Item {
             const row = check(false, data)
             if (!named(data.question))
                 verify(!row.stacked, "side by side, as before")
+        }
+
+        // The buttons that stack, over the console: the reset of RUY-2534's report and a long name, at 720p, 200 %, 10 %.
+        function test_zz_screenshots_data() {
+            const pick = tag => tc.questions.find(q => q.tag === tag)
+            return [{ tag: "reset-controls-tr", question: pick("reset controls"), lang: "tr" },
+                    { tag: "delete-profile-en", question: pick("delete a profile"), lang: "en" },
+                    { tag: "forget-device-tr", question: pick("forget a device"), lang: "tr" }]
+        }
+        function test_zz_screenshots(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            screen(true, data.lang)
+            const shell = createTemporaryObject(shellComponent, host)
+            shell.forceActiveFocus()
+            tryVerify(() => findChild(shell, "profileList") !== null && Profiles.profiles.length === 3)
+            const q = ask(data.question, findChild(shell, "modalLayer"))
+            tryVerify(() => q.safe.activeFocus && q.dialog.opacity === 1, 2000)
+            wait(600)
+            grabImage(shell).save(shotsDir + "/dialog-buttons-" + data.tag + ".png")
         }
 
         // The edge of the rule: the two pills and the gap stand in one row up to the card's room, not a pixel past it.
