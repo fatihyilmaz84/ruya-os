@@ -4263,13 +4263,13 @@ function Test-AdrRefs {
     Record "ADR reference lint self-test" ($LASTEXITCODE -eq 0)
 }
 
-# The rules live in scripts\lint-stream-rules.ps1 (shared with CI): the two lists of ADR-074 point 2 are equal (RUY-2535).
+# The rules live in scripts\lint-stream-rules.ps1 (shared with CI): the sound files of ADR-074 point 2 (RUY-2535, RUY-2536).
 function Test-StreamRules {
-    Step "stream rules lint (the console and the profile's sound server drop the same properties from an app's stream)"
+    Step "stream rules lint (both sound servers drop the same properties from an app's stream; every app is marked, the script that reads the mark is required)"
     & (Join-Path $PSScriptRoot "lint-stream-rules.ps1")
     Record "stream rules lint" ($LASTEXITCODE -eq 0)
     & (Join-Path $PSScriptRoot "lint-stream-rules.ps1") -SelfTest
-    Record "stream rules lint self-test (a missing key, an extra key, a value that is not null, a list that is not found)" ($LASTEXITCODE -eq 0)
+    Record "stream rules lint self-test (a missing key, an extra key, a value that is not null, a list that is not found, another match, an unmarked address, an optional script)" ($LASTEXITCODE -eq 0)
 }
 
 function Test-Duplicates {

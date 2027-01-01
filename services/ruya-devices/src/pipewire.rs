@@ -6,11 +6,12 @@
 use serde_json::Value;
 
 use crate::audio::{Kind, Sink, Snapshot, Source, SourceKind};
+use crate::lasting::{made_by_app, parked_servers, server_of, LASTING_SINK, SILENCE};
 use crate::output_policy::{Avail, OutKind, Output};
-use crate::park::{PARKED_KEY, PARKED_SINK, TARGET_KEY};
 
-/// The sink PipeWire makes when there is no other ("Dummy Output"): what plays there is lost.
-const NULL_SINK: &str = "auto_null";
+/// The sinks that are never an output to choose: where sound goes to be lost with no card (ours, and
+/// the "Dummy Output" WirePlumber makes when there is no other, RUY-1626), and what games play into.
+const NEVER_LISTED: [&str; 3] = [SILENCE, LASTING_SINK, "auto_null"];
 
 /// The outputs and the default node name from a `pw-dump` document. `node.name` is the id (it
 /// survives reboots), `node.description` the display name.
@@ -31,9 +32,7 @@ pub fn parse_dump(json: &str) -> Result<(Vec<Sink>, Option<String>), String> {
                 let Some(id) = props["node.name"].as_str() else {
                     continue;
                 };
-                // Where a frozen game's sound is parked (T-466), and where sound goes to be lost with no
-                // card (RUY-1626): never an output to choose.
-                if id == PARKED_SINK || id == NULL_SINK {
+                if NEVER_LISTED.contains(&id) {
                     continue;
                 }
                 let name = props["node.description"]
@@ -314,7 +313,7 @@ fn card_object<'a>(objects: &'a [Value], card: &str) -> Option<&'a Value> {
     })
 }
 
-fn objects_of(json: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn objects_of(json: &str) -> Result<Vec<Value>, String> {
     let doc: Value = serde_json::from_str(json).map_err(|e| format!("pw-dump: {e}"))?;
     doc.as_array()
         .cloned()
@@ -504,61 +503,26 @@ fn route_kind(port: &str, bus: &str, api: &str) -> OutKind {
 /// (T-293), so the sink's own state is not used: a player that paused must not keep the console
 /// awake. A running microphone or monitor stream is not output either.
 ///
-/// **The shell's own streams do not count (T-313):** its ambient bed is a running output stream
-/// for as long as Home is up, and it must not hold the screen saver off. A stream is the shell's
-/// when its `application.process.binary` is [`SHELL_BINARY`] (libpulse fills it in from the process;
-/// Qt Multimedia has no way to set a stream's `media.role`). An app's stream still counts.
+/// **Only an app's stream counts (T-313):** the shell's ambient bed is a running output stream for
+/// as long as Home is up, and it must not hold the screen saver off. So are the lasting outputs the
+/// games play through (ADR-074). None of them has an app's mark (`lasting::made_by_app`).
 ///
-/// **A parked stream does not count (RUY-562):** a game the Hub froze keeps its stream, which
-/// PipeWire still reports as running. `park.rs` moves it to `PARKED_SINK` and marks it with
-/// `PARKED_KEY` (and `TARGET_KEY` = `PARKED_SINK`) in the `default` metadata; either mark, or the
-/// same target in the node's own properties, makes it silent here.
+/// **A parked profile does not count (RUY-562):** a game the Hub froze keeps its stream, which
+/// PipeWire can still report as running, but its sound goes nowhere (`park.rs`).
 pub fn parse_playing(json: &str) -> bool {
-    let Ok(doc) = serde_json::from_str::<Value>(json) else {
+    let Ok(objects) = objects_of(json) else {
         return false;
     };
-    let parked = parked_nodes(&doc);
-    doc.as_array().into_iter().flatten().any(|obj| {
-        obj.get("type").and_then(Value::as_str) == Some("PipeWire:Interface:Node")
-            && !obj["id"].as_u64().is_some_and(|id| parked.contains(&id))
-            && obj["info"]["props"][TARGET_KEY].as_str() != Some(PARKED_SINK)
-            && obj["info"]["props"]["media.class"].as_str() == Some("Stream/Output/Audio")
-            && obj["info"]["state"].as_str() == Some("running")
-            && !corked(&obj["info"]["props"])
-            && !shells_own(&obj["info"]["props"])
+    let parked = parked_servers(&objects);
+    objects.iter().any(|obj| {
+        let props = &obj["info"]["props"];
+        obj["type"] == "PipeWire:Interface:Node"
+            && props["media.class"] == "Stream/Output/Audio"
+            && obj["info"]["state"] == "running"
+            && made_by_app(props)
+            && !corked(props)
+            && !server_of(&objects, props).is_some_and(|pid| parked.contains(&pid))
     })
-}
-
-/// The nodes the `default` metadata marks as parked (RUY-562): `PARKED_KEY` set, or the target
-/// pointing at `PARKED_SINK`.
-fn parked_nodes(doc: &Value) -> Vec<u64> {
-    let mut out = Vec::new();
-    for obj in doc.as_array().into_iter().flatten() {
-        if obj["type"].as_str() != Some("PipeWire:Interface:Metadata")
-            || obj["props"]["metadata.name"].as_str() != Some("default")
-        {
-            continue;
-        }
-        for e in obj["metadata"].as_array().into_iter().flatten() {
-            let Some(subject) = e["subject"].as_u64() else {
-                continue;
-            };
-            let key = e["key"].as_str();
-            let to_parked = key == Some(TARGET_KEY) && e["value"].as_str() == Some(PARKED_SINK);
-            if key == Some(PARKED_KEY) || to_parked {
-                out.push(subject);
-            }
-        }
-    }
-    out
-}
-
-/// `application.process.binary` of the shell's streams (its executable is `ruya-shell`).
-pub const SHELL_BINARY: &str = "ruya-shell";
-
-/// Whether the stream belongs to the shell itself (its ambient bed and UI sounds).
-pub(crate) fn shells_own(props: &Value) -> bool {
-    props["application.process.binary"].as_str() == Some(SHELL_BINARY)
 }
 
 /// pipewire-pulse marks a corked stream `pulse.corked` (a string or a boolean, depending on the version).
@@ -663,6 +627,21 @@ fn level(props: &Value) -> Option<(u32, bool)> {
     Some((percent, muted))
 }
 
+/// The id of the node of this `media.class` and `node.name`: `wpctl set-default` wants the number,
+/// the contract uses the name. A stream of the same name is not it (T-449).
+pub fn object_id(json: &str, class: &str, name: &str) -> Result<u64, String> {
+    objects_of(json)?
+        .iter()
+        .find(|o| {
+            let props = &o["info"]["props"];
+            props["media.class"] == class && props["node.name"] == name
+        })
+        .and_then(|o| o["id"].as_u64())
+        .ok_or_else(|| format!("no {class} named {name}"))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::run;
 #[cfg(target_os = "linux")]
 pub use linux::WpCtl;
 
@@ -671,7 +650,9 @@ mod linux {
     use std::process::{Child, Command};
     use std::time::{Duration, Instant};
 
-    use super::{card_state, find_sink, parse_dump, parse_snapshot, parse_state, plan_switch};
+    use super::{
+        card_state, find_sink, object_id, parse_dump, parse_snapshot, parse_state, plan_switch,
+    };
     use crate::audio::{PipeWire, Snapshot};
     use crate::output_policy::{tone_wav, Output};
 
@@ -726,7 +707,8 @@ mod linux {
         }
     }
 
-    fn run(program: &str, args: &[&str]) -> Result<String, String> {
+    /// The output of a tool; `Err` names the call and what it said.
+    pub(crate) fn run(program: &str, args: &[&str]) -> Result<String, String> {
         let out = Command::new(program)
             .args(args)
             .output()
@@ -741,34 +723,6 @@ mod linux {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
-    /// `wpctl set-default` wants the numeric object id, the contract uses `node.name`.
-    fn object_id(name: &str) -> Result<u64, String> {
-        let dump = run("pw-dump", &[])?;
-        let doc: serde_json::Value = serde_json::from_str(&dump).map_err(|e| e.to_string())?;
-        doc.as_array()
-            .into_iter()
-            .flatten()
-            .find(|o| o["info"]["props"]["node.name"].as_str() == Some(name))
-            .and_then(|o| o["id"].as_u64())
-            .ok_or_else(|| format!("no node named {name}"))
-    }
-
-    /// The object id of the capture device with this `node.name`: a sink or a stream of the same
-    /// name is not one (T-449).
-    fn source_object_id(name: &str) -> Result<u64, String> {
-        let dump = run("pw-dump", &[])?;
-        let doc: serde_json::Value = serde_json::from_str(&dump).map_err(|e| e.to_string())?;
-        doc.as_array()
-            .into_iter()
-            .flatten()
-            .find(|o| {
-                o["info"]["props"]["node.name"].as_str() == Some(name)
-                    && o["info"]["props"]["media.class"].as_str() == Some("Audio/Source")
-            })
-            .and_then(|o| o["id"].as_u64())
-            .ok_or_else(|| format!("no microphone named {name}"))
-    }
-
     impl PipeWire for WpCtl {
         fn snapshot(&mut self) -> Result<Snapshot, String> {
             // One process: everything, the volumes too, is in the dump (RUY-1251).
@@ -777,7 +731,7 @@ mod linux {
 
         fn set_default(&mut self, id: &str) -> Result<(), String> {
             self.stop_tone();
-            let object = object_id(id)?;
+            let object = object_id(&run("pw-dump", &[])?, "Audio/Sink", id)?;
             run("wpctl", &["set-default", &object.to_string()])?;
             // `wpctl` only asks; the volume, the mute and the tone that follow are for the new one.
             self.poll(|dump| (parse_dump(dump).ok()?.1.as_deref() == Some(id)).then_some(()))
@@ -869,7 +823,7 @@ mod linux {
         }
 
         fn set_default_source(&mut self, id: &str) -> Result<(), String> {
-            let object = source_object_id(id)?;
+            let object = object_id(&run("pw-dump", &[])?, "Audio/Source", id)?;
             run("wpctl", &["set-default", &object.to_string()]).map(drop)
         }
 
@@ -886,6 +840,7 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lasting::testing::{self, MARK};
 
     const DUMP: &str = r#"[
       {"id":31,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
@@ -949,19 +904,33 @@ mod tests {
     }
 
     #[test]
-    fn the_parked_sink_is_never_an_output_nor_the_default() {
-        // T-466: the null sink a frozen game's stream is parked in, made the default by
-        // WirePlumber when it is the only sink (a console with no sound card).
-        let dump = r#"[
-          {"id":70,"type":"PipeWire:Interface:Node","info":{"props":{
-             "media.class":"Audio/Sink","node.name":"ruya-parked","node.description":"Paused game sound"}}},
-          {"id":30,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
-           "metadata":[{"subject":0,"key":"default.audio.sink","type":"Spa:String:JSON","value":{"name":"ruya-parked"}}]}
-        ]"#;
-        let (sinks, default) = parse_dump(dump).unwrap();
-        assert!(sinks.is_empty(), "{sinks:?}");
-        assert_eq!(default, None);
-        assert!(parse_outputs(dump, &sinks).is_empty());
+    fn the_consoles_own_sinks_are_never_an_output_nor_the_default() {
+        // ADR-074: with no sound card the permanent null sink is the default; the games' sink never is.
+        for name in ["ruya-silence", "ruya-game-sound"] {
+            let dump = format!(
+                r#"[{{"id":70,"type":"PipeWire:Interface:Node","info":{{"props":{{
+                     "media.class":"Audio/Sink","node.name":"{name}","node.description":"RuyaOS"}}}}}},
+                    {{"id":30,"type":"PipeWire:Interface:Metadata","props":{{"metadata.name":"default"}},
+                     "metadata":[{{"subject":0,"key":"default.audio.sink","type":"Spa:String:JSON","value":{{"name":"{name}"}}}}]}}]"#
+            );
+            let (sinks, default) = parse_dump(&dump).unwrap();
+            assert!(sinks.is_empty(), "{sinks:?}");
+            assert_eq!(default, None);
+            assert!(parse_outputs(&dump, &sinks).is_empty());
+        }
+    }
+
+    #[test]
+    fn an_object_id_is_of_the_class_asked_for() {
+        // An app named its stream as the sink, and it comes first.
+        let dump = testing::dump(&[
+            testing::app_stream(10, 50, "hdmi"),
+            testing::node(11, 50, "Audio/Sink", "hdmi", ""),
+            testing::node(12, 50, "Audio/Source", "hdmi", ""),
+        ]);
+        assert_eq!(object_id(&dump, "Audio/Sink", "hdmi"), Ok(11));
+        assert_eq!(object_id(&dump, "Audio/Source", "hdmi"), Ok(12));
+        assert!(object_id(&dump, "Audio/Sink", "usb").is_err());
     }
 
     /// A Dell-like card: the internal speaker is the active route, the headphones jack is
@@ -1151,7 +1120,7 @@ mod tests {
         assert!(!parse_playing(DUMP), "no state at all");
         let node = |state: &str, class: &str| {
             format!(
-                r#"[{{"id":1,"type":"PipeWire:Interface:Node","info":{{"state":"{state}","props":{{"media.class":"{class}"}}}}}}]"#
+                r#"[{{"id":1,"type":"PipeWire:Interface:Node","info":{{"state":"{state}","props":{{"media.class":"{class}"{MARK}}}}}}}]"#
             )
         };
         assert!(parse_playing(&node("running", "Stream/Output/Audio")));
@@ -1171,7 +1140,7 @@ mod tests {
     fn a_corked_stream_does_not_count_even_when_running() {
         let stream = |corked: &str| {
             format!(
-                r#"[{{"id":1,"type":"PipeWire:Interface:Node","info":{{"state":"running","props":{{"media.class":"Stream/Output/Audio"{corked}}}}}}}]"#
+                r#"[{{"id":1,"type":"PipeWire:Interface:Node","info":{{"state":"running","props":{{"media.class":"Stream/Output/Audio"{MARK}{corked}}}}}}}]"#
             )
         };
         assert!(parse_playing(&stream("")));
@@ -1185,7 +1154,7 @@ mod tests {
         let graph = |stream_state: &str| {
             format!(
                 r#"[{{"id":1,"type":"PipeWire:Interface:Node","info":{{"state":"running","props":{{"media.class":"Audio/Sink"}}}}}},
-                    {{"id":2,"type":"PipeWire:Interface:Node","info":{{"state":"{stream_state}","props":{{"media.class":"Stream/Output/Audio"}}}}}}]"#
+                    {{"id":2,"type":"PipeWire:Interface:Node","info":{{"state":"{stream_state}","props":{{"media.class":"Stream/Output/Audio"{MARK}}}}}}}]"#
             )
         };
         assert!(!parse_playing(&graph("paused")));
@@ -1200,7 +1169,7 @@ mod tests {
     }
     const SHELL: &str =
         r#","application.name":"ruya-shell","application.process.binary":"ruya-shell""#;
-    const GAME: &str = r#","application.name":"Celeste","application.process.binary":"celeste""#;
+    const GAME: &str = r#","application.name":"Celeste","application.process.binary":"celeste","pipewire.client.access":"ruya-profile""#;
 
     #[test]
     fn the_shells_ambient_bed_alone_does_not_play() {
@@ -1236,44 +1205,42 @@ mod tests {
     }
 
     #[test]
-    fn only_the_shells_own_binary_is_skipped() {
-        // Another program that happens to be called the same in `application.name` is not skipped.
-        let imposter = r#","application.name":"ruya-shell","application.process.binary":"mpv""#;
+    fn what_plays_is_told_by_the_apps_mark_not_by_a_name() {
+        // A game that says it is the shell plays; the console's own stream does not, whoever it says it is.
+        let imposter = format!("{SHELL}{MARK}");
         assert!(parse_playing(&format!(
             "[{}]",
-            stream(1, "running", imposter)
+            stream(1, "running", &imposter)
         )));
-        // A stream without the property (a bare pipewire client) counts.
-        assert!(parse_playing(&format!("[{}]", stream(1, "running", ""))));
+        let flatpak = r#","pipewire.client.access":"flatpak""#;
+        assert!(parse_playing(&format!(
+            "[{}]",
+            stream(1, "running", flatpak)
+        )));
+        let own = r#","application.process.binary":"mpv""#;
+        assert!(!parse_playing(&format!("[{}]", stream(1, "running", own))));
     }
 
     #[test]
-    fn a_parked_stream_does_not_play_but_an_unparked_one_beside_it_does() {
-        let meta = |entries: &str| {
-            format!(
-                r#"{{"id":9,"type":"PipeWire:Interface:Metadata","props":{{"metadata.name":"default"}},"metadata":[{entries}]}}"#
-            )
+    fn a_lasting_output_alone_does_not_play() {
+        assert!(!parse_playing(&testing::dump(&testing::server(50, 900))));
+    }
+
+    #[test]
+    fn a_parked_profile_does_not_play_but_another_one_beside_it_does() {
+        let graph = |parked: u64, apps: &[String]| {
+            let mut parts = [testing::server(50, 900), testing::server(60, 901)].concat();
+            parts.extend_from_slice(apps);
+            parts.push(testing::targets(&[(parked, Some(SILENCE))]));
+            testing::dump(&parts)
         };
-        let key = r#"{"subject":2,"key":"ruya.parked","type":"Spa:String:JSON","value":"{}"}"#;
-        let target =
-            r#"{"subject":2,"key":"target.object","type":"Spa:String","value":"ruya-parked"}"#;
-        let dump = |m: &str| format!("[{},{}]", stream(2, "running", GAME), meta(m));
-        assert!(parse_playing(&dump("")), "no mark: plays");
-        assert!(!parse_playing(&dump(key)), "PARKED_KEY");
-        assert!(!parse_playing(&dump(target)), "target is the parked sink");
-        let other = r#"{"subject":2,"key":"target.object","type":"Spa:String","value":"alsa_out"}"#;
-        assert!(parse_playing(&dump(other)), "another target plays");
-        // The node's own property.
-        let own = format!(r#"{GAME},"target.object":"ruya-parked""#);
-        assert!(!parse_playing(&format!("[{}]", stream(2, "running", &own))));
-        // A second, unparked stream still plays.
-        let both = format!(
-            "[{},{},{}]",
-            stream(2, "running", GAME),
-            stream(3, "running", GAME),
-            meta(key)
+        let (ada, sam) = (
+            testing::app_stream(10, 50, "ada"),
+            testing::app_stream(11, 60, "sam"),
         );
-        assert!(parse_playing(&both));
+        assert!(!parse_playing(&graph(52, std::slice::from_ref(&ada))));
+        assert!(parse_playing(&graph(62, std::slice::from_ref(&ada))));
+        assert!(parse_playing(&graph(52, &[ada, sam])));
     }
 
     #[test]

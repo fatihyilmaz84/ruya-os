@@ -14,7 +14,7 @@ use futures_lite::future;
 use serde_json::Value;
 
 use crate::debounce::{Debounce, MAX_WAIT};
-use crate::pipewire::shells_own;
+use crate::lasting::made_by_app;
 
 /// A burst of graph updates (a device appearing changes many objects) gives one refresh once it
 /// has been quiet this long. Shorter than the other watchers' `debounce::QUIET` on purpose: a
@@ -81,7 +81,7 @@ impl BatchSplitter {
 /// PipeWire client and reports changes of its own and of every other client over and over (500
 /// batches in 12 s on an idle system), so entries about clients are not changes of the outputs.
 /// The same holds for what nothing reads from the dump: the ports and links of the graph, and
-/// the shell's own streams (every UI sound is a stream that appears, links, runs and goes away
+/// the console's own streams (every UI sound is a stream that appears, links, runs and goes away
 /// again: 3 whole-graph reads per key press, RUY-1251). Another app's stream is a change: it
 /// is what `Playing` follows.
 #[derive(Debug, Default)]
@@ -132,7 +132,7 @@ impl Relevance {
 const NODE: &str = "PipeWire:Interface:Node";
 
 /// Whether an object of this type and with these properties never changes what the service
-/// shows: clients, ports and links, and the shell's own streams (the ones `parse_playing`
+/// shows: clients, ports and links, and the console's own streams (the ones `parse_playing`
 /// leaves out too).
 fn is_chatter(kind: &str, props: &Value) -> bool {
     match kind {
@@ -141,7 +141,7 @@ fn is_chatter(kind: &str, props: &Value) -> bool {
             props["media.class"]
                 .as_str()
                 .is_some_and(|class| class.starts_with("Stream/"))
-                && shells_own(props)
+                && !made_by_app(props)
         }
         _ => false,
     }
@@ -369,6 +369,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    use crate::lasting::testing::MARK;
 
     #[test]
     fn splitter_counts_arrays_across_reads() {
@@ -424,11 +425,12 @@ mod tests {
       {"id":31,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
        "metadata":[{"subject":0,"key":"default.audio.sink","type":"Spa:String:JSON","value":{"name":"out"}}]}]"#;
 
-    /// A playback stream node (`Stream/Output/Audio`) of this binary, as a UI sound makes one.
-    fn stream(id: u32, binary: &str) -> String {
+    /// A playback stream node (`Stream/Output/Audio`) with these extra properties; without an
+    /// app's mark it is the console's own, as a UI sound makes one.
+    fn stream(id: u32, extra: &str) -> String {
         format!(
             r#"{{"id":{id},"type":"PipeWire:Interface:Node","info":{{"state":"idle","props":{{
-               "media.class":"Stream/Output/Audio","application.process.binary":"{binary}"}}}}}}"#
+               "media.class":"Stream/Output/Audio"{extra}}}}}}}"#
         )
     }
 
@@ -438,7 +440,7 @@ mod tests {
         assert!(r.is_change(GRAPH));
         // What one UI sound does to the graph: the stream, its port and its link appear,
         // change state, and go away again (a removal has no type).
-        let own = stream(90, "ruya-shell");
+        let own = stream(90, "");
         assert!(!r.is_change(&format!("[{own}]")), "the stream appears");
         assert!(!r.is_change(
             r#"[{"id":91,"type":"PipeWire:Interface:Port","info":{"props":{"node.id":90}}},
@@ -478,7 +480,7 @@ mod tests {
             ("a route changes", device),
             (
                 "another app's stream appears (Playing follows it)",
-                &stream(95, "somegame") as &str,
+                &stream(95, MARK) as &str,
             ),
             ("a sink goes away", r#"{"id":43,"info":null}"#),
         ] {
@@ -489,14 +491,14 @@ mod tests {
         // A stream of another app that changes state later is a change as well.
         let mut r = Relevance::default();
         assert!(r.is_change(GRAPH));
-        assert!(r.is_change(&format!("[{}]", stream(95, "somegame"))));
+        assert!(r.is_change(&format!("[{}]", stream(95, MARK))));
         assert!(r.is_change(
             r#"[{"id":95,"type":"PipeWire:Interface:Node","info":{"state":"running"}}]"#
         ));
         assert!(r.is_change(r#"[{"id":95,"info":null}]"#));
-        // A stream of the shell's binary that is not an audio stream is not special.
+        // A node of the console that is not a stream is not special.
         let mut r = Relevance::default();
-        let capture = stream(96, "ruya-shell").replace("Stream/Output/Audio", "Audio/Sink");
+        let capture = stream(96, "").replace("Stream/Output/Audio", "Audio/Sink");
         assert!(r.is_change(&format!("[{capture}]")));
     }
 

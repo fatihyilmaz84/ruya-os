@@ -8,7 +8,7 @@
 # -SavedOutput (T-360): before the reboot choose a sound output (SetOutput, KeepOutput), after it check that
 # output is the default again (scripts/vm-saved-output-check.sh, AUDIO_REBOOT_SAVED_OUTPUT_OK).
 # -Audio restarts the VM with a sound card (implied by -SavedOutput: without one the saved output
-# cannot come back and the default is auto_null).
+# cannot come back and the default is ruya-silence).
 # -Shutdown (RUY-888): before the reboot `vm-session-check.sh shutdown` (a frozen test game that
 # saves at quit, its profile locked; ruya-session's shutdown delay lock), after it
 # `vm-session-check.sh shutdown-verify` (the game was stopped and saved before the shutdown, and the
@@ -77,7 +77,7 @@ if ($halves) {
     scp @scp @files root@127.0.0.1:/root/ 2>$null | Out-Null
     if ($halves.lib) {   # the check sources them as $here/lib/<name>, where vm-queue.ps1 ships them
         ssh @o root@127.0.0.1 "mkdir -p /root/lib" 2>$null | Out-Null
-        $libs = @("vm-flatpak-rt.sh", "vm-wait.sh" | ForEach-Object { Join-Path $PSScriptRoot "lib\$_" })
+        $libs = @("vm-flatpak-rt.sh", "vm-sound.sh", "vm-wait.sh" | ForEach-Object { Join-Path $PSScriptRoot "lib\$_" })
         scp @scp @libs root@127.0.0.1:/root/lib/ 2>$null | Out-Null
     }
     $before = ssh @o root@127.0.0.1 "bash /root/$($halves.script) $($halves.mode)" 2>$null

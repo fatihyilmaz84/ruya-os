@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill restart security services-lost shutdown shutdown-verify sleep steam-pause stop-save
+# modes: check clean display display-clean duplicate-id frozen-adopt frozen-kill kill lasting-sound restart security services-lost shutdown shutdown-verify sleep steam-pause stop-save
 # signs-out: shutdown
 # needs: profile services-lost
 # Checks ruya-session (org.ruyaos.Session1, T-162) inside a running VM, as root. It builds a tiny
@@ -8,8 +8,8 @@
 # creates a profile through Profiles1 if there is none, and drives Launch / Stop over the system
 # bus as ruya-shell. Copy and run (boot with plain smoke-test.ps1 -Keep):
 #   scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/vm-session-check.sh scripts/vm-session-probe.qml scripts/vm_pw_probe.py root@127.0.0.1:/root/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
-#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|frozen-kill|frozen-adopt|shutdown|shutdown-verify|sleep|security|services-lost|display|display-clean|duplicate-id|clean|steam-pause|stop-save]
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 mkdir -p /root/lib && scp -i ~/.ssh/ruyaos_dev -P 2222 scripts/lib/vm-wait.sh scripts/lib/vm-sound.sh scripts/lib/vm-flatpak-rt.sh root@127.0.0.1:/root/lib/
+#   ssh -i ~/.ssh/ruyaos_dev -p 2222 root@127.0.0.1 bash /root/vm-session-check.sh [check|restart|kill|lasting-sound|frozen-kill|frozen-adopt|shutdown|shutdown-verify|sleep|security|services-lost|display|display-clean|duplicate-id|clean|steam-pause|stop-save]
 # `frozen-kill` (ADR-052, RUY-1551) launches the sleeper as a profile that is not signed in (it locks the console when
 # that profile is, and signs it in again at the end), waits until ruya-session froze it, SIGKILLs its scopes and
 # checks that the run ends: AppExited "killed" within 10 s, no FrozenChanged(false) before it, ListRunning without it,
@@ -57,13 +57,19 @@
 # Kill ends it within 2 s with AppExited "killed" (no "Failed to kill unit" line: the gone unit is not
 # named), Kill is refused while nobody is signed in, and without Kill the 30 s backstop ends it (about
 # 80 s in all). Like `restart` it needs a profile and installs the test apps itself.
+# `lasting-sound` (ADR-074, RUY-2536; needs a sound card: boot with -Audio, else exit 2) listens to the console's output
+# while a test app plays a tone: PASS when it is heard again after the card was away for 3 s (its driver lets it go: a
+# real removal) with the app running and with it frozen, after a WirePlumber restart in both states, and when a second app
+# started beside the frozen one is heard; when the card suspends while the app is frozen; when an app's view of the sound
+# is one sink, and it cannot mute the card; and when a sound server without WirePlumber does not count as started. Runs with the
+# shell stopped. Needs a profile, like `kill`; about 3 minutes.
 # `display` (T-164) checks the per-profile Wayland sockets and a profile's window in the app layer, and (T-376)
 # that no ruya-shell PipeWire output stream exists with that window in front;
 # it also needs vm-key-client.qml and vm-inject-key.py in /root (see the `display)` case).
 # `check` (T-466) also plays a silent PulseAudio stream from a third scope of the app (python3 and
-# libpulse-simple, through the profile's own sound server) and checks that the Freeze parks it (the
-# ruya-parked null sink; the card suspends when the VM has one: boot with -Audio), that the memory is
-# reclaimed 30 s after the Freeze when swap is active (T-465's zram), and that the Thaw puts the stream
+# libpulse-simple, through the profile's own sound server) and checks that the Freeze parks the
+# profile's output (on ruya-silence; the card suspends when the VM has one: boot with -Audio), that the memory is
+# reclaimed 30 s after the Freeze when swap is active (T-465's zram), and that the Thaw brings it
 # back; this adds about 45 s. A second client in a fourth scope plays like OpenAL-soft (prebuf 0, writes
 # all it is asked for, 8 channels at 192 kHz): in the 3 s after that freeze it must be asked for no
 # more than 12 s of sound, keep playing and not abort (RUY-425; about 15 s more). It also (T-472)
@@ -157,6 +163,8 @@ ok() { echo "PASS: $*"; }
 bad() { echo "FAIL: $*"; fail=1; }
 # wait_for (ADR-058): lib/vm-wait.sh, where vm-queue.ps1 and vm-reboot-check.ps1 copy it.
 . "$here/lib/vm-wait.sh" || { bad "lib/vm-wait.sh must be next to this script"; exit 1; }
+# The sound clients of an app, and the ear (RUY-2536).
+. "$here/lib/vm-sound.sh" || { bad "lib/vm-sound.sh must be next to this script"; exit 1; }
 # RUY-404: the Freeze part and the shell-restart step stop the compositor (and the first one enables
 # the shell's linger). A run that aborts in between (Ctrl-C, ssh drop, `exit`) leaves the VM without
 # a shell; this EXIT trap starts it again and takes back only the linger this run enabled. The flags
@@ -417,31 +425,6 @@ app_scope_names() {
     systemctl --user -M "$1@.host" list-units --plain --no-legend "app-flatpak-$sleeper_glob-*.scope" </dev/null 2>&1 | cat \
         | awk '$3 == "active" { print $1 }' | grep -E "^app-flatpak-$sleeper_re-[0-9]+[.]scope$"
 }
-# T-466: a PulseAudio playback client (python3 + libpulse-simple, writing silence) for a frozen app's
-# stream. It runs in a scope of the app (tone_scope), so the Freeze freezes it with the app.
-tone_py='
-import ctypes, sys
-class Spec(ctypes.Structure):
-    _fields_ = [("format", ctypes.c_int), ("rate", ctypes.c_uint32), ("channels", ctypes.c_uint8)]
-pa = ctypes.CDLL("libpulse-simple.so.0")
-pa.pa_simple_new.restype = ctypes.c_void_p
-err = ctypes.c_int(0)
-spec = Spec(3, 48000, 2)
-s = pa.pa_simple_new(None, b"ruya-check-tone", 1, None, b"tone", ctypes.byref(spec), None, None, ctypes.byref(err))
-if not s:
-    sys.exit("pa_simple_new failed: %d" % err.value)
-buf = bytes(48000 * 4 // 10)
-while pa.pa_simple_write(ctypes.c_void_p(s), buf, len(buf), ctypes.byref(err)) >= 0:
-    pass
-'
-# tone_scope <user> <unit>: the client above in scope <unit> of that user's manager, on the profile's own
-# sound server (PULSE_SERVER, as ruya-session gives an app).
-tone_scope() {
-    xuid="$(id -u "$1")"
-    runuser -u "$1" -- env XDG_RUNTIME_DIR="/run/user/$xuid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$xuid/bus" \
-        PULSE_SERVER="unix:/run/ruya-pulse/$1/native" \
-        systemd-run --user --scope --quiet --unit="$2" python3 -I -c "$tone_py" </dev/null >/dev/null 2>&1 &
-}
 # RUY-425: a PulseAudio client that plays like OpenAL-soft's pulse backend (SuperTuxKart's): prebuf 0,
 # and its write callback writes all the server asks for (begin_write/write in a loop). After a gap in
 # its loop (the freeze) it prints "gap=<s> catchup=<bytes asked in the 3 s after it> per_s=<bytes a
@@ -535,18 +518,15 @@ while True:
 # catchup_scope <user> <unit> <log>: the client above (8 channels at 192 kHz, 6.1 MB a second, so a
 # freeze of the check's length asks for hundreds of MB unpaused) in scope <unit>, its output in <log>.
 catchup_scope() {
-    xuid="$(id -u "$1")"
-    runuser -u "$1" -- env XDG_RUNTIME_DIR="/run/user/$xuid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$xuid/bus" \
-        PULSE_SERVER="unix:/run/ruya-pulse/$1/native" \
-        systemd-run --user --scope --quiet --unit="$2" python3 -I -c "$catchup_py" 192000 8 </dev/null >"$3" 2>&1 &
+    as_sound_user "$1" systemd-run --user --scope --quiet --unit="$2" python3 -I -c "$catchup_py" 192000 8 </dev/null >"$3" 2>&1 &
 }
 # audio_probe <pulse server pid>: the shell's PipeWire graph as one line per fact: the output streams of
-# that profile's sound server (by the client's pipewire.sec.pid), each stream's target.object, whether it
-# carries ruya.parked and the sinks it is linked to; whether the ruya-parked sink exists; every other
-# sink with its state (the sound cards). Empty when pw-dump fails. vm_pw_probe.py (next to this script, the
+# that profile's sound server (by the client's pipewire.sec.pid) and the sinks they are linked to; the
+# server's lasting output with its target.object and its sinks; whether ruya-silence exists; every sound
+# card with its state. Empty when pw-dump fails. vm_pw_probe.py (next to this script, the
 # queue copies it) reads the dump: vm-kit-check.sh matches the app's cue stream through the same reader.
 audio_probe() {
-    runuser -u ruya-shell -- env XDG_RUNTIME_DIR="/run/user/$uid" pw-dump > "$work/pw-audio.json" 2>/dev/null \
+    as_sound_shell pw-dump > "$work/pw-audio.json" 2>/dev/null \
         && python3 -I "$here/vm_pw_probe.py" "$work/pw-audio.json" "$1"
 }
 # RUY-404: every wait prints one line saying what it waited for and how long: "    wait ok|bad: <what>
@@ -573,6 +553,21 @@ wait_audio() {
     done
     wait_report bad "${4:-audio: $2}" "$n" "$3"
     return 1
+}
+# streams_stay <when>: every app stream of the sound server $ppid is linked to the profile's lasting sink and nothing else.
+streams_stay() {
+    local lines
+    lines="$(audio_probe "$ppid" | grep '^stream=')"
+    if [ -n "$lines" ] && ! echo "$lines" | grep -v -q ' links=ruya-game-sound$'; then ok "the app's streams are linked to ruya-game-sound alone $1"
+    else bad "the app's streams $1: ${lines:-none}"; fi
+}
+# shell_away: stops the shell for the steps its sweep would undo. ruya-shell's manager, and with it the console's sound,
+# stays (T-470); what starts the shell again takes the linger back.
+shell_away() {
+    loginctl show-user ruya-shell -p Linger 2>/dev/null | grep -q yes || enabled_linger=yes
+    loginctl enable-linger ruya-shell
+    stopped_compositor=yes
+    systemctl stop ruya-compositor@tty1 && ok "the shell is stopped" || bad "systemctl stop ruya-compositor@tty1"
 }
 # The anon bytes of the cgroup the process $1 is in.
 anon_of() { awk '$1 == "anon" { print $2 }' "/sys/fs/cgroup$(cut -d: -f3 "/proc/$1/cgroup" 2>/dev/null)/memory.stat" 2>/dev/null; }
@@ -1796,6 +1791,127 @@ kill)
     kill "$mon" 2>/dev/null
     drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
     ;;
+lasting-sound)
+    compgen -G "/sys/class/sound/card[0-9]*" >/dev/null || { echo "LASTING SOUND CHECK NOT RUN: no sound card (boot the VM with -Audio)"; exit 2; }
+    echo "--- a profile and the test apps (ADR-074, RUY-2536)"
+    profile_and_test_apps
+    mkdir -p "$work"
+    shell_units() { systemctl --user -M ruya-shell@.host "$@" </dev/null 2>&1 | cat; return "${PIPESTATUS[0]}"; }
+    server="ruya-pulse@$user.service"
+    # The cards leave the machine and come back. $cards_gone: "<device> <driver>" of each that is away.
+    cards_gone=""
+    cards_away() {
+        local card dev drv
+        for card in /sys/class/sound/card[0-9]*; do
+            dev="$(readlink -f "$card/device")"; drv="$(readlink -f "$dev/driver")"
+            [ -w "$drv/unbind" ] && cards_gone="$cards_gone${dev##*/} $drv"$'\n' && echo "${dev##*/}" > "$drv/unbind"
+        done
+        wait_audio "$ppid" '^cards=$' 10 "the sound card is away" && ok "the sound card is away" || bad "a sound card is still there: $(audio_probe "$ppid" | grep '^cards=')"
+    }
+    cards_back() {
+        local dev drv
+        while read -r dev drv; do [ -z "$dev" ] || echo "$dev" > "$drv/bind"; done <<< "$cards_gone"
+        cards_gone=""
+    }
+    sound_as_it_was() {
+        cards_back
+        shell_units unmask --runtime wireplumber.service >/dev/null
+        shell_units start wireplumber.service >/dev/null
+        pkill -KILL -u "$user" -f ruya-check-tone
+        restore_vm
+    }
+    trap sound_as_it_was EXIT
+    heard() { wait_for 15 tone_heard "$1" && ok "$2 is heard" || bad "$2 is not heard: $(audio_probe "$ppid" | tr '\n' ' ')"; }
+    parked='^output=[0-9]+ target=ruya-silence parked=yes links=ruya-silence$'
+    is_parked() { wait_audio "$ppid" "$parked" 15 "the profile is parked" && ok "the profile is parked" || bad "the profile is not parked: $(audio_probe "$ppid" | grep '^output=')"; }
+    frozen() { case "$(freeze_app "$inst")" in 's "ok"') ok "the app is frozen";; *) bad "Freeze";; esac; is_parked; }
+    thawed() { case "$(thaw_app "$inst")" in 's "ok"') ok "the app is thawed";; *) bad "Thaw";; esac; }
+
+    shell_units stop "$server" >/dev/null
+    systemctl --user -M "$user@.host" stop 'ruya-app-*.service' </dev/null 2>&1 | cat >/dev/null
+    out="$(sign_in "$pid")"
+    case "$out" in 'suu "ok"'*) ok "$pid signed in";; *) bad "SwitchTo $pid: $out"; exit 1;; esac
+    start_monitor
+    shell_away
+    t0="$(date +%s%3N)"
+    out="$(launch "$sleeper" "$pid")"; inst="$(echo "$out" | unit_of)"
+    [ -n "$inst" ] && ok "Launch: $inst, $(( $(date +%s%3N) - t0 )) ms with the start of its sound server" || { bad "Launch: $out"; exit 1; }
+    app_process "$user"
+    ppid="$(shell_units show -p MainPID --value "$server")"
+    audio_probe "$ppid" | grep -q '^output=[0-9]* .* links=[^,]' && ok "the sound server counts as started with its output linked" || bad "the server's output is not linked at its start: $(audio_probe "$ppid" | tr '\n' ' ')"
+    tone_scope "$user" "app-flatpak-$sleeper_unit-4444.scope" 440
+    heard 440 "the app"
+    streams_stay "while it plays"
+
+    echo "--- the output goes and comes back while the app runs"
+    cards_away
+    sleep 3
+    streams_stay "without a sound card"
+    cards_back
+    heard 440 "the app, after the output came back,"
+
+    echo "--- the output goes and comes back while the app is frozen"
+    frozen
+    cards_away
+    sleep 3
+    cards_back
+    wait_audio "$ppid" '^cards=([^,]+:suspended,?)+$' 20 "the card is back and suspends" \
+        && ok "the card is back and suspends: the frozen app does not keep it awake" || bad "the card: $(audio_probe "$ppid" | grep '^cards=')"
+    is_parked
+    thawed
+    heard 440 "the thawed app, its output having been away,"
+
+    echo "--- a second app beside a frozen one"
+    frozen
+    t0="$(date +%s%3N)"
+    out="$(launch "$saver" "$pid")"; inst2="$(echo "$out" | unit_of)"
+    [ -n "$inst2" ] && ok "Launch: $inst2" || bad "Launch of the second app: $out"
+    # Ten times a second: how long the second app is silent is what this step measures.
+    for _ in $(seq 100); do audio_probe "$ppid" | grep -q '^output=.* parked=no ' && break; sleep 0.1; done
+    echo "info: the profile was unparked $(( $(date +%s%3N) - t0 )) ms after the Launch was asked for"
+    tone_scope "$user" "app-flatpak-$saver-4545.scope" 660
+    heard 660 "the second app"
+    level="$(tone_level 440)"; [ "$level" -lt 20 ] && ok "the frozen app is silent" || bad "the frozen app is heard ($level)"
+    case "$(stop_app "$inst2")" in 's "ok"') ok "the second app is stopped";; *) bad "Stop of the second app";; esac
+    pkill -KILL -u "$user" -f "ruya-check-tone.* 660$"
+    wait_for 20 eval '! running | grep -q "$inst2"'
+    is_parked
+    thawed
+    heard 440 "the first app again"
+
+    echo "--- WirePlumber restarts"
+    shell_units restart wireplumber.service
+    wait_audio "$ppid" '^cards=.' 20 "the card is there after WirePlumber's restart"
+    heard 440 "the app, WirePlumber having restarted,"
+    card="$(audio_probe "$ppid" | sed -n 's/^cards=\([^:]*\):.*/\1/p')"
+    view="$(app_view "$user" "$card")"
+    [ "$view" = "sinks=ruya-game-sound muted=no" ] && ok "an app sees one sink and cannot mute $card" || bad "what an app sees and can do: $view"
+    as_sound_shell wpctl get-volume @DEFAULT_AUDIO_SINK@ | grep -q MUTED && bad "the app muted the console's output" || ok "the console's output is not muted"
+    frozen
+    shell_units restart wireplumber.service
+    wait_audio "$ppid" '^cards=.' 20 "the card is there after WirePlumber's restart"
+    echo "info: the parking after WirePlumber's restart: $(audio_probe "$ppid" | grep '^output=')"
+    thawed
+    heard 440 "the app, WirePlumber having restarted while it was frozen,"
+
+    echo "--- without WirePlumber a sound server does not count as started"
+    shell_units stop "$server" >/dev/null
+    shell_units mask --runtime wireplumber.service >/dev/null
+    shell_units stop wireplumber.service
+    t0="$(date +%s)"
+    shell_units start "$server" && bad "$server counts as started without WirePlumber" || ok "$server does not start without WirePlumber"
+    judge_secs "the start was given up" "$(( $(date +%s) - t0 ))" 3 10
+    journalctl -b _UID="$uid" --since "@$t0" --no-pager -o cat 2>/dev/null | grep -a "no sound for the profile's apps" | head -1 | grep . \
+        && ok "the journal says why" || bad "the journal does not say why the sound server did not start"
+    shell_units unmask --runtime wireplumber.service >/dev/null
+    shell_units start wireplumber.service
+    wait_for 20 shell_units start "$server" && ok "it starts with WirePlumber there" || bad "$server does not start again"
+
+    stop_app "$inst" >/dev/null
+    kill "$mon" 2>/dev/null
+    sleep 2
+    drop_test_apps "$wclient" "$sleeper" "$crasher" "$stubborn" "$saver" "$rt" && flatpak remote-delete --system --force "$remote" >/dev/null 2>&1
+    ;;
 frozen-kill)
     # ADR-052 (RUY-1551): a frozen run killed from outside ends. The app of a profile that is not signed in is
     # frozen as it starts (RUY-568); its scopes are then SIGKILLed (as the OOM killer would). Frozen, app-run
@@ -2300,12 +2416,7 @@ check)
     shell_cards="$(audio_probe 0 | sed -n 's/^cards=//p')"
     echo "    cards with the shell running: $shell_cards"
     freeze_ran=yes
-    shell_lingered=no
-    loginctl show-user ruya-shell -p Linger 2>/dev/null | grep -q yes && shell_lingered=yes
-    [ "$shell_lingered" = yes ] || enabled_linger=yes
-    loginctl enable-linger ruya-shell
-    stopped_compositor=yes
-    systemctl stop ruya-compositor@tty1 && ok "the shell is stopped for the Freeze checks" || bad "systemctl stop ruya-compositor@tty1"
+    shell_away
     sleep 1; : > "$work/signals.log"   # the sweep's FrozenChanged lines must not satisfy the waits below
     # T-466: a sound client in a third scope of the app plays (silence) through the profile's own sound
     # server, so the Freeze below has a stream to park; its anon memory is the reclaim's yardstick.
@@ -2322,7 +2433,7 @@ check)
             audio=1
             tpid="$(pgrep -u "$user" -f ruya-check-tone | head -1)"
             ok "the app's sound client plays through ruya-pulse@$user (pid $ppid): $(audio_probe "$ppid" | grep '^stream=' | head -1)"
-            audio_probe "$ppid" | grep -E '^(cards|parked_sink)=' | sed 's/^/    /'
+            audio_probe "$ppid" | grep -E '^(cards|silence)=' | sed 's/^/    /'
             # RUY-425: the OpenAL-like client in a fourth scope, frozen with the app.
             catchup_scope "$user" "app-flatpak-$sleeper_unit-4445.scope" "$work/catchup.log"
             n=0; until grep -q '^ready' "$work/catchup.log" 2>/dev/null || [ "$n" -ge 15 ]; do sleep 1; n=$((n + 1)); done
@@ -2350,14 +2461,15 @@ check)
     case "$(freeze_app "$inst")" in 's "ok"') ok "a second Freeze is ok";; *) bad "second Freeze";; esac
     slog() { journalctl -u ruya-session -b --no-pager -o cat --since "@$tfrozen" 2>/dev/null; }
     if [ "$audio" = 1 ]; then
-        # ruya-session runs `ruya-devices --park-audio` in ruya-shell's manager; the stream points at the
-        # ruya-parked null sink and is linked to it alone, so the sound card has nothing to play.
+        # ruya-session runs `ruya-devices --park-audio` in ruya-shell's manager; the profile's lasting output
+        # points at ruya-silence and is linked to it alone, so the sound card has nothing to play (ADR-074).
         n=0; until slog | grep -a -q "park-audio $user frozen=\[$sleeper\].*: done" || [ "$n" -ge 20 ]; do sleep 1; n=$((n + 1)); done
         slog | grep -a "park-audio $user" | tail -1 | sed 's/^/    /'
         [ "$n" -lt 20 ] && ok "ruya-session parked the sound of $user (journal: park-audio ... done)" || bad "no 'park-audio $user frozen=[$sleeper] ... done' line in ruya-session's journal"
-        wait_audio "$ppid" '^stream=[0-9]+ target=ruya-parked parked=yes links=ruya-parked$' 15 \
-            && ok "the frozen app's stream targets ruya-parked and is linked to it alone" \
-            || bad "the frozen app's stream is not parked: $(audio_probe "$ppid" | tr '\n' ' ')"
+        wait_audio "$ppid" '^output=[0-9]+ target=ruya-silence parked=yes links=ruya-silence$' 15 \
+            && ok "the frozen app's profile is parked: its output targets ruya-silence and is linked to it alone" \
+            || bad "the frozen app's profile is not parked: $(audio_probe "$ppid" | tr '\n' ' ')"
+        streams_stay "while it is frozen"
         cards="$(audio_probe "$ppid" | sed -n 's/^cards=//p')"
         if [ -z "$cards" ] && [ -z "$shell_cards" ]; then
             echo "UNVERIFIED: the machine has no sound card: the card's suspend was not seen"
@@ -2366,7 +2478,7 @@ check)
         else
             # WirePlumber suspends an idle sink after 5 s.
             wait_audio "$ppid" '^cards=([^,]*:suspended,?)+$' 15 \
-                && ok "the sound card suspends with the frozen app's stream parked ($cards before)" \
+                && ok "the sound card suspends with the frozen app's profile parked ($cards before)" \
                 || bad "the sound card does not suspend: $(audio_probe "$ppid" | grep '^cards=')"
         fi
     fi
@@ -2396,16 +2508,20 @@ check)
     done
     wait_sig "\"member\":\"FrozenChanged\".*$inst.*false" 10 && ok "FrozenChanged(false) arrived" || bad "no FrozenChanged(false)"
     if [ "$audio" = 1 ]; then
-        # The Thaw puts the stream back where it was (no target before: it follows the default again) and
-        # the null sink goes with the last parked stream. "No target" is the key deleted (target=) or a
-        # null value (target=null): ruya-devices deletes it, yet 0.0.67 showed target=null after the Thaw
-        # (who writes it is not known yet: Inbox); both make the stream follow the default sink.
-        wait_audio "$ppid" '^stream=[0-9]+ target=(null)? parked=no links=' 15 \
-            && ok "the thawed app's stream is back: no target, no ruya.parked" \
-            || bad "the thawed app's stream was not put back: $(audio_probe "$ppid" | tr '\n' ' ')"
-        audio_probe "$ppid" | grep '^stream=' | grep -q 'links=.*ruya-parked' && bad "the thawed stream is still linked to ruya-parked" || ok "the thawed stream is not linked to ruya-parked"
-        wait_audio "$ppid" '^parked_sink=no$' 15 && ok "the ruya-parked sink is gone with the last parked stream" || bad "the ruya-parked sink is still there after the Thaw"
-        audio_probe "$ppid" | grep '^stream=' | sed 's/^/    /'
+        # The Thaw takes the target away, so the output follows the console's default again. "No target" is the
+        # key deleted (target=) or a null value (target=null): ruya-devices deletes it, yet 0.0.67 showed
+        # target=null after the Thaw (who writes it is not known yet: Inbox). Without a card the default is
+        # ruya-silence itself.
+        wait_audio "$ppid" '^output=[0-9]+ target=(null)? parked=no links=[^,]+$' 15 \
+            && ok "the thawed app's profile is unparked: its output has no target and one link" \
+            || bad "the thawed app's profile was not unparked: $(audio_probe "$ppid" | tr '\n' ' ')"
+        if [ -n "$cards" ]; then
+            wait_audio "$ppid" "^output=[0-9]+ .* links=($(echo "$cards" | sed 's/:[^,]*//g; s/,/|/g'))\$" 15 \
+                && ok "its output plays on the sound card again" || bad "its output is not linked to the card: $(audio_probe "$ppid" | grep '^output=')"
+        fi
+        streams_stay "after the Thaw"
+        audio_probe "$ppid" | grep -qx 'silence=yes' && ok "ruya-silence is there still: it is permanent" || bad "the sink ruya-silence is gone"
+        audio_probe "$ppid" | grep -E '^(stream|output)=' | sed 's/^/    /'
         # RUY-425: frozen far longer than the server's 5 s idle limit, the OpenAL-like client is asked for
         # about 5 s of sound for the freeze, and with the 3 s it counts after the thaw and some slack at most
         # 12 s; it keeps playing and libpulse does not abort. Unpaused it was asked for the whole freeze's
@@ -2510,7 +2626,7 @@ check)
     systemctl start ruya-compositor@tty1 && { stopped_compositor=no; ok "the shell is started again"; } || bad "systemctl start ruya-compositor@tty1"
     # The linger goes back once the shell's seat session holds the manager again.
     wait_seat
-    [ "$shell_lingered" = yes ] || loginctl disable-linger ruya-shell
+    [ "$enabled_linger" = no ] || loginctl disable-linger ruya-shell
     enabled_linger=no
 
     echo "--- an app that exits non-zero"

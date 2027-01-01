@@ -178,7 +178,7 @@ bed_over_a_restart() {
 }
 if nodes | grep -q PWDUMP_PARSE_FAILED; then
     bad "pw-dump as ruya-shell gave no JSON (is PipeWire running?)"
-elif ! nodes | awk '$1 == "Audio/Sink" && $4 != "auto_null"' | grep -q .; then
+elif ! nodes | awk '$1 == "Audio/Sink" && $4 !~ /^(ruya-silence|ruya-game-sound|auto_null)$/' | grep -q .; then
     echo "SKIP: no sound device, so no running stream to look for (boot the VM with -Audio)"
 else
     # The bed plays on the picker and Home, and stops under the screen saver (10 min idle by default): if it

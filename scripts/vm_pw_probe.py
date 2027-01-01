@@ -8,20 +8,26 @@ ones are updates of earlier objects); <pid> is the pid of a profile's sound serv
 (a client plays through that server, so its streams are the clients of PipeWire whose pipewire.sec.pid is that pid).
 The lines:
   streams=<ids>                 the output streams (Stream/Output/Audio) of that sound server's clients
-  stream=<id> target=<target.object> parked=yes|no links=<sinks>
+  stream=<id> links=<sinks>     the sinks it is linked to: the profile's lasting one (ruya-game-sound), always
   stream_binary=<id> <application.process.binary>
   stream_state=<id> <state> ran=yes|no
                                 its last state (running, idle, suspended; ? when the dump has none), and whether a
                                 part of the output that begins at <from byte> or later (default 0) says it was
                                 running: a cue's stream is opened early and rests suspended, so only `running` is sound
-  parked_sink=yes|no            whether the ruya-parked sink exists
-  cards=<name:state,...>        every other sink with its state (the sound cards)
+  output=<id> target=<target.object> parked=yes|no links=<sinks>
+                                the server's lasting output (ruya-game-sound.out, ADR-074), no line without one; found
+                                as ruya-devices finds it (lasting.rs): by name, the server's pid and no app's mark
+  silence=yes|no                whether the permanent null sink ruya-silence exists: where the lasting output plays
+                                while it is parked, or without a sound card
+  cards=<name:state,...>        every sink but the console's own two, with its state (the sound cards)
 vm-session-check.sh (the parking of a frozen app's sound) and vm-kit-check.sh (the app's own cue, AppSfx) read these
 lines; a check that wants "the app's stream" matches `stream_binary=` as well, because every app of the profile plays
 through the same server.
 """
 import json
 import sys
+
+SILENCE = "ruya-silence"
 
 
 def load(path, start=0):
@@ -63,15 +69,20 @@ def facts(objs, pid):
             for e in o.get("metadata") or []:
                 meta[(e.get("subject"), e.get("key"))] = e.get("value")
     name = lambda i: props(by.get(i) or {}).get("node.name", "?")
+    links = lambda n: ",".join(sorted({name((l.get("info") or {}).get("input-node-id")) for l in objs if l.get("type") == "PipeWire:Interface:Link" and (l.get("info") or {}).get("output-node-id") == n}))
     lines = ["streams=" + ",".join(str(s) for s in streams)]
     for s in streams:
-        links = sorted({name((l.get("info") or {}).get("input-node-id")) for l in objs if l.get("type") == "PipeWire:Interface:Link" and (l.get("info") or {}).get("output-node-id") == s})
-        lines.append("stream=%s target=%s parked=%s links=%s" % (s, meta.get((s, "target.object"), ""), "yes" if (s, "ruya.parked") in meta else "no", ",".join(links)))
+        lines.append("stream=%s links=%s" % (s, links(s)))
         lines.append("stream_binary=%s %s" % (s, props(by[s]).get("application.process.binary", "?")))
         lines.append("stream_state=%s %s ran=%s" % (s, (by[s].get("info") or {}).get("state", "?"), "yes" if by[s].get("ran") else "no"))
+    for o in objs:
+        if o.get("type") == "PipeWire:Interface:Node" and props(o).get("node.name") == "ruya-game-sound.out" and str(props(o).get("client.id")) in clients and "pipewire.client.access" not in props(o):
+            target = meta.get((o["id"], "target.object"), "")
+            target = "null" if target is None else target
+            lines.append("output=%s target=%s parked=%s links=%s" % (o["id"], target, "yes" if target == SILENCE else "no", links(o["id"])))
     sinks = [o for o in objs if o.get("type") == "PipeWire:Interface:Node" and props(o).get("media.class") == "Audio/Sink"]
-    lines.append("parked_sink=" + ("yes" if any(props(o).get("node.name") == "ruya-parked" for o in sinks) else "no"))
-    lines.append("cards=" + ",".join("%s:%s" % (props(o).get("node.name"), (o.get("info") or {}).get("state")) for o in sinks if props(o).get("node.name") != "ruya-parked"))
+    lines.append("silence=" + ("yes" if any(props(o).get("node.name") == SILENCE for o in sinks) else "no"))
+    lines.append("cards=" + ",".join("%s:%s" % (props(o).get("node.name"), (o.get("info") or {}).get("state")) for o in sinks if props(o).get("node.name") not in (SILENCE, "ruya-game-sound")))
     return lines
 
 
