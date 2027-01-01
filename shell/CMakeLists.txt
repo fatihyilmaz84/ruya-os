@@ -464,6 +464,7 @@ if(RUYA_COMPOSITOR)
         QML_FILES compositor/Compositor.qml
         SOURCES compositor/IdleInhibitManager.h compositor/IdleInhibitManager.cpp
                 compositor/ProfileSockets.h compositor/ProfileSockets.cpp
+                compositor/DrmVblankClock.h compositor/DrmVblankClock.cpp
     )
     # Linux only, where the generator orders the registrar correctly: a no-op there, kept so no module
     # of C++ types lacks the guard (scripts/lint-qmltypes-guard.ps1).
@@ -476,9 +477,10 @@ if(RUYA_COMPOSITOR)
     # qmltyperegistrar emits __has_include(<IdleInhibitManager.h>); qt_add_qml_module adds only the
     # target's source dir to the include path (QTBUG-93443), so list the folder of the headers.
     # src/common: UserAcl.h (header-only), the one ACL writer ProfileSockets shares with KitUiWriter;
-    # kit/src: UiJson.h (header-only), whose plainName UserAcl.h returns (RUY-1783).
-    target_include_directories(ruyacompositor PRIVATE compositor src/common kit/src)
-    target_link_libraries(ruyacompositor PRIVATE Qt6::Quick Qt6::WaylandCompositor)
+    # kit/src: UiJson.h (header-only), whose plainName UserAcl.h returns (RUY-1783);
+    # src/performance: VblankClock.h (header-only), which DrmVblankClock implements. Qt6::GuiPrivate: its DRM fd and CRTC.
+    target_include_directories(ruyacompositor PRIVATE compositor src/common src/performance kit/src)
+    target_link_libraries(ruyacompositor PRIVATE Qt6::Quick Qt6::WaylandCompositor Qt6::GuiPrivate)
     target_link_libraries(ruya-shell PRIVATE ruyacompositorplugin Qt6::WaylandCompositor)
     target_compile_definitions(ruya-shell PRIVATE RUYA_COMPOSITOR)
 endif()

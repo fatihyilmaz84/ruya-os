@@ -113,6 +113,12 @@ WaylandCompositor {
         property: "frameWindow"
         value: win
     }
+    // With RUYA_FRAME_PACER=1 a frame starts just before the vblank while an app is in front (ADR-075, RUY-2559).
+    FramePacer {
+        window: win
+        appInFront: win.shell.appInFront
+        clock: DrmVblankClock {}
+    }
     function frontChanged(item) {
         if (item.inFront)
             Performance.frameSource = item.surface

@@ -68,6 +68,20 @@ public:
         return {};
     }
 
+    // The mode's rate is only the first guess: the refresh is measured.
+    Q_INVOKABLE QString wrongModeRate()
+    {
+        Rig rig(60);
+        rig.pacer->hz = 50;
+        rig.pacer->setAppInFront(true);
+        rig.fullRate = true;
+        rig.request();
+        rig.run(1000);
+        if (const QString wrong = rig.steady(5); !wrong.isEmpty())
+            return wrong;
+        return rig.oldest(5) <= ns(5.52) ? QString() : say("a picture was %1 ms old", rig.oldest(5));
+    }
+
     // The same load without the pacer: every event passes as it comes, and a picture waits two refreshes.
     Q_INVOKABLE QString off()
     {

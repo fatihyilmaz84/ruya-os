@@ -24,6 +24,7 @@ TestCase {
         compare(framePacerBench.rate(data.hz, data.start), "")
     }
 
+    function test_the_refresh_is_measured() { compare(framePacerBench.wrongModeRate(), "") }
     function test_switched_off_nothing_changes() { compare(framePacerBench.off(), "") }
     function test_only_the_value_1_switches_it_on() { compare(framePacerBench.switchValue(), "") }
     function test_without_an_app_in_front_nothing_is_held() { compare(framePacerBench.noApp(), "") }
