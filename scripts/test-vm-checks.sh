@@ -1658,7 +1658,10 @@ expect_contains "session check: the signal AppStarted ends the wait" "$(as_run "
 expect_contains "session check: the app's process may come after AppStarted" "$(as_run 'app_process ruya-p1')" "PASS: the app's process runs as ruya-p1"
 touch "$as/dead"
 expect_contains "session check: an app without a process is a FAIL" "$(as_run 'wait_for() { shift; "$@"; }; app_process ruya-p1')" "FAIL: no sleep process of ruya-p1"
-[ "$(grep -c '^    app_process "\$user"$' "$here/vm-session-check.sh")" = 2 ] && pass "vm-session-check.sh check and restart wait for the process" || fail "vm-session-check.sh: check and restart do not both use app_process"
+for mode in check restart lasting-sound; do
+    sed -n "/^$mode)\$/,/^[a-z-]*)\$/p" "$here/vm-session-check.sh" | grep -q '^    app_process "$user"$' \
+        && pass "vm-session-check.sh $mode waits for the process" || fail "vm-session-check.sh $mode does not use app_process"
+done
 grep -qF -- "monitor --match \"type='signal',path='\$path',interface='\$ifc'\"" "$here/vm-sample-check.sh" && pass "vm-sample-check.sh listens to signals only" || fail "vm-sample-check.sh takes ruya-session's calls for its signals"
 
 # --- vm-session-check.sh display: the refused client (RUY-679) -------------------------------------
