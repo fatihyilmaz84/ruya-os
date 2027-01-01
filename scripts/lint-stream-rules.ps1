@@ -57,9 +57,10 @@ function Find-StreamRuleFindings([string]$dir) {
             }
         }
     }
-    $matches_ = [regex]::Matches((Get-Section (Join-Path $dir $Lists[0].file) $Lists[0].section), '(?s)\bmatches\s*=\s*\[(.*?)\]')
+    $rules = Get-Section (Join-Path $dir $Lists[0].file) $Lists[0].section
+    $matches_ = [regex]::Matches($rules, '(?s)\bmatches\s*=\s*\[(.*?)\]')
     $mark = '^\s*\{\s*pipewire\.client\.access\s*=\s*!null\s*\}\s*$'
-    if ($matches_.Count -gt 0 -and ($matches_.Count -ne 1 -or $matches_[0].Groups[1].Value -cnotmatch $mark)) {
+    if ($rules -and ($matches_.Count -ne 1 -or $matches_[0].Groups[1].Value -cnotmatch $mark)) {
         $found.Add("$($Lists[0].file): the one match of $($Lists[0].section) is { pipewire.client.access = !null }, an app's mark")
     }
     return $found
@@ -98,6 +99,7 @@ if ($SelfTest) {
         Test-Case "class-and" (New-Rules "node.rules" $two "{ pipewire.client.access = !null media.class = `"x`" }") $server 1 $says
         Test-Case "class-only" (New-Rules "node.rules" $two "{ media.class = `"x`" }") $server 1 $says
         Test-Case "no-mark" (New-Rules "node.rules" $two "{ pipewire.client.access = null }") $server 1 $says
+        Test-Case "no-match" ($console -replace '(?m)^ *matches = .*\n', '') $server 1 $says
         Test-Case "second-rule" ($console -replace '(?m)^\]', "    { matches = [ { media.class = `"x`" } ] }`n]") $server 1 $says
     } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
     if (-not $script:ok) { exit 1 }
