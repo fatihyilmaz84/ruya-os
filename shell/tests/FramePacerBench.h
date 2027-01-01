@@ -251,6 +251,25 @@ public:
         return rig.oldest(from + 5) <= rig.pacer->budgetNs() + ns(1.1) ? QString() : say("pictures stayed %1 ms old", rig.oldest(from + 5));
     }
 
+    // A flip so late that the next picture still waits for it at the deadline after: one cause is one step, and
+    // the queue is empty again afterwards.
+    Q_INVOKABLE QString pictureInFlight()
+    {
+        Rig rig(60);
+        rig.pacer->setAppInFront(true);
+        rig.fullRate = true;
+        rig.request();
+        rig.run(500);
+        const qint64 before = rig.pacer->budgetNs();
+        rig.nextGpu = ns(20);
+        const int from = rig.flips.size();
+        rig.run(300);
+        const qint64 steps = rig.pacer->budgetNs() - before;
+        if (!near(steps, ns(1000.0 / 60 / 16), ns(0.02)))
+            return say("the budget moved %1 ms", steps);
+        return rig.oldest(from + 6) <= rig.pacer->budgetNs() + ns(1.1) ? QString() : say("pictures stayed %1 ms old", rig.oldest(from + 6));
+    }
+
     // More than half a refresh of work: drawn as without the pacer, tried again after 1, 2, 4 ... s, and paced
     // once the load is gone.
     Q_INVOKABLE QString overHalf()
@@ -274,6 +293,24 @@ public:
         const int from = rig.flips.size();
         rig.run(500);
         return rig.pacer->budgetNs() > 0 && rig.oldest(from) < ns(6) ? QString() : say("not paced again, %1 ms old", rig.oldest(from));
+    }
+
+    // The pause is the last app's: another one is paced from its first frame.
+    Q_INVOKABLE QString anotherApp()
+    {
+        Rig rig(60);
+        rig.pacer->setAppInFront(true);
+        rig.fullRate = true;
+        rig.work = ns(9);
+        rig.request();
+        rig.run(500);
+        if (rig.pacer->budgetNs() != 0)
+            return QStringLiteral("it does not stand back");
+        rig.pacer->setAppInFront(false);
+        rig.pacer->setAppInFront(true);
+        rig.work = ns(2);
+        rig.run(50);
+        return rig.pacer->budgetNs() > 0 ? QString() : QStringLiteral("the other app waits for the pause");
     }
 
     // The app leaves the front: the held event goes on in the next turn of the event loop.
@@ -316,25 +353,20 @@ public:
         return rig.pacer->holding() ? QStringLiteral("still holding for a window that is gone") : QString();
     }
 
-    // The picture in flight is for a vblank of a slow mode when the screen goes to a fast one: the next is never
+    // Back from drawing without the pacer the queue is full, so the first frame would wait for two pictures. None is
     // held past two refreshes.
     Q_INVOKABLE QString safetyLimit()
     {
-        Rig rig(24);
+        Rig rig(60);
         rig.pacer->setAppInFront(true);
-        rig.now = rig.vblank(10) + ns(1);
-        rig.nextWork = ns(100);
-        for (int frame = 0; frame < 2; ++frame) {   // the second is released with the first in flight
-            rig.request();
-            rig.now = rig.pacer->due;
-            rig.pacer->fire();
-        }
-        rig.setRate(120);
-        rig.pacer->setAppInFront(false);
-        rig.pacer->setAppInFront(true);
+        rig.fullRate = true;
+        rig.work = ns(9);
         rig.request();
-        const qint64 wait = rig.pacer->due - rig.now;
-        return rig.pacer->holding() && wait <= 2 * rig.period && wait > rig.period ? QString() : say("held for %1 ms", wait);
+        rig.run(900);
+        rig.work = ns(2);
+        rig.longestHold = 0;
+        rig.run(1000);
+        return rig.longestHold > rig.period && rig.longestHold <= 2 * rig.period ? QString() : say("held for %1 ms", rig.longestHold);
     }
 
 private:
@@ -425,11 +457,16 @@ private:
             window->senders = &e;
             QCoreApplication::sendEvent(window.get(), &e);
             window->senders = nullptr;
+            if (pacer->holding() && heldAt == Never)
+                heldAt = now;
         }
 
         // The sync, on the GUI thread; the render thread's part follows in step().
         void draw()
         {
+            if (heldAt != Never)
+                longestHold = std::max(longestHold, now - heldAt);
+            heldAt = Never;
             while (renderedAt != Never || swapAt != Never)
                 renderStep();
             emit window->beforeSynchronizing();
@@ -510,6 +547,8 @@ private:
         qint64 renderedAt = Never;
         qint64 swapAt = Never;
         qint64 latched = 0;
+        qint64 heldAt = Never;
+        qint64 longestHold = 0;
         QVector<int> flips;        // the vblank of each picture
         QVector<qint64> ages;      // how old it is there
         FakeVblankClock clock;

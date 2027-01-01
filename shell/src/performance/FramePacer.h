@@ -91,7 +91,7 @@ private:
     struct Frame
     {
         qint64 vblank = -1;      // the vblank it is for, -1 when it was not paced
-        qint64 start = -1;       // when its work began, -1 when that is not measured
+        qint64 start = -1;       // when its work began, -1 when its work and its flip say nothing
         qint64 period = 0;
         bool raised = false;     // its work has raised the budget already
     };
@@ -104,6 +104,7 @@ private:
     void standBack(const char *why, qint64 now);
     void measurePeriod(const VblankClock::Vblank &vblank);
     // With m_mutex held.
+    int aimAt(qint64 vblank, qint64 now);
     qint64 vblankAfter(qint64 ns) const;
     qint64 freeVblank(qint64 from) const;
 

@@ -35,7 +35,9 @@ TestCase {
     function test_a_late_request_goes_to_the_next_vblank() { compare(framePacerBench.lateRequest(), "") }
     function test_a_slow_frame_raises_the_budget_at_once() { compare(framePacerBench.slowFrame(), "") }
     function test_a_missed_vblank_raises_the_budget_a_step() { compare(framePacerBench.missedVblank(), "") }
+    function test_a_picture_in_flight_at_the_deadline_costs_one_step() { compare(framePacerBench.pictureInFlight(), "") }
     function test_over_half_a_refresh_it_stands_back() { compare(framePacerBench.overHalf(), "") }
+    function test_another_app_starts_without_the_pause() { compare(framePacerBench.anotherApp(), "") }
     function test_leaving_the_front_releases_the_frame() { compare(framePacerBench.leavesFront(), "") }
     function test_switching_off_releases_the_frame() { compare(framePacerBench.switchedOffUnderWay(), "") }
     function test_the_window_goes_while_a_frame_is_held() { compare(framePacerBench.windowGone(), "") }

@@ -171,9 +171,8 @@ bool FramePacer::hold()
         if (!over) {
             if (m_pacingSince < 0)
                 m_pacingSince = now;
-            m_target = freeVblank(now + budget);
-            m_deadline = std::min(m_target - budget, now + MaxHoldRefreshes * m_period);
-            ms = int((m_deadline - now) / NsPerMs);
+            m_heldSince = now;
+            ms = aimAt(freeVblank(now + budget), now);
         }
     }
     if (over) {
@@ -181,7 +180,6 @@ bool FramePacer::hold()
         return false;
     }
     m_held = true;
-    m_heldSince = now;
     if (ms > 0)
         arm(ms);
     else
@@ -201,16 +199,10 @@ void FramePacer::deadlineReached()
     int ms = 0;
     {
         QMutexLocker lock(&m_mutex);
-        if (m_inFlight) {
-            // The picture before is not out yet, so it takes this vblank: waiting would not help, the
-            // render loop waits for it anyway.
-            m_target += m_gridPeriod;
-        } else if (const qint64 free = freeVblank(m_target - m_gridPeriod / 2); free > m_target) {
-            // It was late and takes this vblank.
-            m_target = free;
-            m_deadline = std::min(free - m_budget, m_heldSince + MaxHoldRefreshes * m_gridPeriod);
-            ms = int((m_deadline - now) / NsPerMs);
-        }
+        // The picture before was late and takes this vblank. One that is still in flight is not waited for: the
+        // render loop does that, and the frame after this one leaves the refresh out.
+        if (const qint64 free = freeVblank(m_target - m_gridPeriod / 2); free > m_target)
+            ms = aimAt(free, now);
     }
     if (ms > 0)
         arm(ms);
@@ -274,6 +266,14 @@ void FramePacer::measurePeriod(const VblankClock::Vblank &vblank)
     m_lastVblank = vblank;
 }
 
+// The held frame is for `vblank`: the whole milliseconds to its deadline.
+int FramePacer::aimAt(qint64 vblank, qint64 now)
+{
+    m_target = vblank;
+    m_deadline = std::min(vblank - m_budget, m_heldSince + MaxHoldRefreshes * m_gridPeriod);
+    return int((m_deadline - now) / NsPerMs);
+}
+
 // The first vblank after `ns`, and after the last one the kernel counted.
 qint64 FramePacer::vblankAfter(qint64 ns) const
 {
@@ -317,7 +317,8 @@ void FramePacer::onSwapped()
 {
     const qint64 now = nowNs();
     QMutexLocker lock(&m_mutex);
-    const bool late = m_drawing.vblank >= 0 && now >= m_drawing.vblank;
+    // A frame that was released with a picture in flight is late because of that one, which has been counted.
+    const bool late = m_drawing.start >= 0 && now >= m_drawing.vblank;
     if (late && !m_drawing.raised && m_budget > 0)
         m_budget += m_drawing.period / LateStepParts;
     m_lastSwap = now;
