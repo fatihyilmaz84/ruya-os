@@ -680,7 +680,6 @@ FocusScope {
                     spacing: pane.rowSpacing
                     twoLine: pane.twoLineRows
                     held: pane.rowsHeld
-                    room: pane.twoLineRows ? pane.height : 0       // else a pane sized by its rows would size them by itself
                     sliderText: {
                         let longest = 0
                         for (let i = 0; i < children.length; ++i)

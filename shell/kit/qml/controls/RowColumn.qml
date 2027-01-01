@@ -8,6 +8,4 @@ Column {
     property bool held: false
     // The longest name or detail of the pane's sliders: they change their form together.
     property real sliderText: 0
-    // The pane's height: a row grows for a second line only while it stays whole in it.
-    property real room: 0
 }
