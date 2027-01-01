@@ -308,7 +308,8 @@ Item {
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)                      // the long label: "Kaldır ve verileri sil"
             compare(find("uninstallGo").text, "Kaldır ve verileri sil")
-            verify(confirm().stacked, "Cancel, the gap and the pill do not fit one row: " + [confirm().u, confirm().width, confirm().contentWidth, confirm().goWidth, confirm().cancelWidth].join(" "))
+            const buttons = find("uninstallButtons")
+            verify(buttons.stacked, "Cancel, the gap and the pill do not fit one row: " + [confirm().u, confirm().width, confirm().contentWidth].join(" "))
             const cancel = find("uninstallCancel")
             const go = find("uninstallGo")
             compare(cancel.width, confirm().contentWidth, "stacked at the full content width")
@@ -887,7 +888,7 @@ Item {
                 openConfirm()
                 keyClick(Qt.Key_Up)
                 keyClick(Qt.Key_Return)
-                verify(confirm().stacked)
+                verify(find("uninstallButtons").stacked)
                 settle()
                 grabImage(tc.shell).save(shotsDir + "/" + "74-uninstall-stacked-" + lang + ".png")
                 keyClick(Qt.Key_Escape)

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "DialogPills.js" as DialogPills
 
 // RUY-2290 (ADR-048 A42.1, 02 §1.12, 04 §5.18): a manager app's move, add-location and remove-location at the ROM door. The
 // card is GameDriveCard over the app that asked (tst_storage_games has its own words and refusals); here: what is counted before it
@@ -74,6 +75,7 @@ Item {
             GameData.mockFault("")
             GameData.mockReplyDelay(0)
             DeviceSettings.language = "en"
+            DeviceSettings.overscan = 0.05
             Display.setUiScale(0)
             host.width = 1280
             host.height = 720
@@ -356,6 +358,35 @@ Item {
             compare(answers().length, 0, "the app hears nothing yet")
             keyClick(Qt.Key_Return)
             ended(id, "cancelled", "")
+        }
+        // RUY-2534: the buttons of every question about a drive read whole at 720p, 200 % and a 10 % edge.
+        function test_the_cards_buttons_read_whole_data() {
+            const out = []
+            for (const action of ["add-location", "remove-location", "move"]) {
+                for (const lang of ["en", "tr"])
+                    out.push({ tag: action + " " + lang, action: action, lang: lang })
+            }
+            return out
+        }
+        function test_the_cards_buttons_read_whole(data) {
+            let there = ""
+            if (data.action === "add-location")
+                plugAll(["vol-stick"], { "vol-stick": "free" })
+            else
+                there = plug("SANDISK")
+            DeviceSettings.language = data.lang
+            DeviceSettings.overscan = 0.1
+            Display.setUiScale(200)
+            tryCompare(Theme, "uiScale", 2)
+            start()
+            if (data.action === "move")
+                askMove([e1, e2], there)
+            else
+                ask(data.action, there === "" ? {} : { location: there })
+            cardUp()
+            const buttons = find("gameDriveButtons")
+            compare(buttons.shown.length, 2)
+            compare(DialogPills.problem(tc, buttons), "")
         }
         function test_another_refusal_is_the_apps_to_word() {
             const there = plug("SANDISK")

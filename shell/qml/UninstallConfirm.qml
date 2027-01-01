@@ -102,12 +102,7 @@ DialogCard {
     // ---- geometry (pixels). The card is the widest child (the 900 u toggle row) plus 120 u, and
     // never wider than the screen minus `spaceXl` each side, so at a big UI size the texts wrap. ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
-    readonly property real cancelWidth: cancelButton.naturalWidth
     readonly property string goLabel: rollingBack ? (version === "" ? qsTr("Undo update") : qsTr("Roll back")) : deleteData.checked ? qsTr("Uninstall and delete data") : qsTr("Uninstall")
-    // The action pill grows with its label (never narrower than Cancel, as in PowerConfirm); Cancel, `spaceM`
-    // and the pill on one row, else stacked.
-    readonly property real goWidth: goButton.naturalWidth
-    readonly property bool stacked: cancelWidth + Theme.spaceM * u + goWidth > contentWidth
 
     // The question the card asks, with the app's (cut) name in it.
     function titleText(name) {
@@ -275,39 +270,28 @@ DialogCard {
         Keys.onDownPressed: { Sfx.navigate(); cancelButton.forceActiveFocus() }
     }
 
-    Grid {
-        id: buttons
+    DialogButtonRow {
         objectName: "uninstallButtons"
-        anchors.horizontalCenter: parent.horizontalCenter
-        columns: dialog.stacked ? 1 : 2
-        columnSpacing: Theme.spaceM * dialog.u
-        rowSpacing: Theme.spaceS * dialog.u
+        u: dialog.u
+        fullWidth: dialog.contentWidth
+        above: dialog.keepsData ? null : deleteData
 
         DialogButton {
             id: cancelButton
             objectName: "uninstallCancel"
             u: dialog.u
-            fixedWidth: true
-            width: dialog.stacked ? dialog.contentWidth : implicitWidth
             text: qsTr("Cancel")
             onActivated: dialog.cancel()
-            Keys.onUpPressed: if (!dialog.keepsData) { Sfx.navigate(); deleteData.forceActiveFocus() }
-            Keys.onRightPressed: if (!dialog.stacked) { Sfx.navigate(); goButton.forceActiveFocus() }
-            Keys.onDownPressed: if (dialog.stacked) { Sfx.navigate(); goButton.forceActiveFocus() }
         }
 
         DialogButton {
             id: goButton
             objectName: "uninstallGo"
             u: dialog.u
-            maxWidth: dialog.contentWidth - dialog.cancelWidth - Theme.spaceM * dialog.u
-            width: dialog.stacked ? dialog.contentWidth : implicitWidth
             // dangerFill only for a confirm that destroys data (04 §5 Dialog buttons): a rollback keeps it.
             kind: dialog.rollingBack ? "neutral" : "danger"
             text: dialog.goLabel
             onActivated: dialog.confirm()
-            Keys.onUpPressed: if (dialog.stacked || !dialog.keepsData) { Sfx.navigate(); (dialog.stacked ? cancelButton : deleteData).forceActiveFocus() }
-            Keys.onLeftPressed: if (!dialog.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }
         }
     }
 

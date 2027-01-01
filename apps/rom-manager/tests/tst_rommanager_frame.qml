@@ -258,6 +258,57 @@ Item {
             tryVerify(() => card.panel.mapToItem(app, 0, card.panel.height).y <= bar.y, 2000, "and the card")
         }
 
+        // RUY-2534: every question of the app, with its own words, at 720p, 200 %: no button is cut, side by side in one
+        // line each or under each other at the card's full width, and the arrows follow.
+        function test_the_confirm_cards_buttons_read_whole_data() {
+            const cards = [{ tag: "cancel import", context: "RomCancelDialog", safe: "Keep importing", confirm: "Cancel import" },
+                           { tag: "stop moving", context: "RomCancelDialog", safe: "Keep moving", confirm: "Stop moving" },
+                           { tag: "stop looking", context: "RomCancelDialog", safe: "Keep looking", confirm: "Stop looking" },
+                           { tag: "leave", context: "RomLeaveCard", safe: "Keep choosing", confirm: "Leave",
+                             comment: "Leaves the list; what was chosen there is let go" },
+                           { tag: "delete artwork", context: "RomSettingsPage", safe: "Cancel", confirm: "Delete" },
+                           { tag: "add", context: "RomNeedsPage", safe: "Cancel", confirm: "Add", primary: true }]
+            const out = []
+            for (const card of cards) {
+                for (const lang of ["en", "tr"])
+                    out.push({ tag: card.tag + " " + lang, card: card, lang: lang })
+            }
+            return out
+        }
+        function test_the_confirm_cards_buttons_read_whole(data) {
+            hooks.setLanguage(data.lang)
+            hooks.setUiScale(2)
+            const app = makeApp(1280, 720)
+            const card = openArtworkCard(app)
+            card.safeText = qsTranslate(data.card.context, data.card.safe)
+            card.primary = data.card.primary === true
+            card.confirmText = qsTranslate(data.card.context, data.card.confirm, data.card.comment ?? "")
+            if (data.lang === "tr")
+                verify(card.safeText !== data.card.safe && card.confirmText !== data.card.confirm, "translated")
+            const row = card.safeButton.parent
+            row.forceLayout()
+            compare(row.shown.length, 2)
+            for (const pill of row.shown) {
+                const label = findChild(pill, pill.objectName + "Label") ?? findChild(pill, "buttonLabel")
+                verify(!label.truncated && label.width <= pill.width && label.contentWidth <= label.width + 0.5
+                       && label.height <= pill.height, "whole: " + label.text)
+            }
+            const safe = card.safeButton, confirm = card.confirmButton
+            if (row.stacked) {
+                verify(confirm.y >= safe.y + safe.height, "under the safe one")
+                fuzzyCompare(safe.width, row.fullWidth, 0.5)
+                fuzzyCompare(confirm.width, row.fullWidth, 0.5)
+            } else {
+                verify(confirm.x >= safe.x + safe.width && confirm.y === safe.y, "beside the safe one")
+                verify(row.width <= row.fullWidth + 0.5)
+            }
+            verify(safe.activeFocus)
+            keyClick(row.stacked ? Qt.Key_Down : Qt.Key_Right)
+            verify(confirm.activeFocus)
+            keyClick(row.stacked ? Qt.Key_Up : Qt.Key_Left)
+            verify(safe.activeFocus)
+        }
+
         // A page that changes its state under an open dialog keeps the dialog's hints.
         function test_a_dialog_keeps_its_hints_over_a_failed_page() {
             const app = makeApp()

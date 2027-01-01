@@ -187,13 +187,6 @@ RomDoorDialog {
     // ---- geometry (pixels): content 1040 u (the card 1160 u), capped by the screen minus `spaceXl` each side ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(1040 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
     readonly property real textWidth: Math.min(900 * u, contentWidth)
-    readonly property real rowWidth: {
-        let w = 0
-        for (let i = 0; i < buttons.count; ++i)
-            w += button(i) ? button(i).naturalWidth : 0
-        return w + Math.max(0, buttons.count - 1) * Theme.spaceM * u
-    }
-    readonly property bool stacked: rowWidth > contentWidth
 
     // ---- the words ----
     function titleText() {
@@ -415,29 +408,20 @@ RomDoorDialog {
         font.pixelSize: (card.kind === "error" ? Theme.typeCaption : Theme.typeBody) * card.u
     }
 
-    Grid {
+    DialogButtonRow {
         objectName: "accessCardButtons"
-        anchors.horizontalCenter: parent.horizontalCenter
-        columns: card.stacked ? 1 : Math.max(1, card.buttonKeys.length)
-        columnSpacing: Theme.spaceM * card.u
-        rowSpacing: Theme.spaceS * card.u
+        u: card.u
+        fullWidth: card.contentWidth
 
         Repeater {
             id: buttons
             model: card.buttonKeys
             DialogButton {
                 required property string modelData
-                required property int index
                 objectName: "accessCard_" + modelData
                 u: card.u
-                fixedWidth: modelData === "cancel"
-                width: card.stacked ? card.contentWidth : implicitWidth
                 text: card.labelOf(modelData)
                 onActivated: card.answer(modelData)
-                Keys.onLeftPressed: if (!card.stacked) card.step(index, -1)
-                Keys.onRightPressed: if (!card.stacked) card.step(index, 1)
-                Keys.onUpPressed: if (card.stacked) card.step(index, -1)
-                Keys.onDownPressed: if (card.stacked) card.step(index, 1)
             }
         }
     }
@@ -467,14 +451,6 @@ RomDoorDialog {
         text: card.noteText()
         color: Theme.textDim
         font.pixelSize: Theme.typeCaption * card.u
-    }
-
-    function step(index, by) {
-        const next = button(index + by)
-        if (next) {
-            Sfx.navigate()
-            next.forceActiveFocus()
-        }
     }
 
     // Every key stops here; Back is `cancel`, once per press.
