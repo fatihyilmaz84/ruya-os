@@ -4,6 +4,7 @@
 #include "CueWav.h"
 #include "DeviceSettings.h"
 #include "FakeSoundServer.h"
+#include "FramePacerBench.h"
 #include "GameDataEntry.h"
 #include "GameDataFilter.h"
 #include "GameDataImport.h"
@@ -1194,6 +1195,7 @@ public slots:
                         {QStringLiteral("play"), jobPhasesOf(QStringLiteral("org.ruyaos.Play1.xml"))}});
         engine->rootContext()->setContextProperty(QStringLiteral("artServer"), new ArtServer(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("announcements"), new Announcements(engine));
+        engine->rootContext()->setContextProperty(QStringLiteral("framePacerBench"), new FramePacerBench(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("windowGuard"), new WindowGuard(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("keySender"), new KeySender(engine));
         engine->rootContext()->setContextProperty(QStringLiteral("shotsDir"),
