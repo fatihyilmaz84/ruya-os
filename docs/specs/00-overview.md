@@ -371,7 +371,7 @@ Rejected: *the console's `/usr/lib64` as driver* (apps could read all of it); *s
 1. **The console starts each game**, in a sandbox of its own; the app signs in, downloads and manages. This replaces "Play started through the app": a game cannot read the app's login, and play time, freeze and controllers work as for any game. The contract is the spike's to draft (RUY-452, RUY-453 are rewritten).
 2. Installed games are in Home and Library like any game. A game two profiles own is downloaded once.
 3. Sign-in: Epic's code is long, not short. The app serves a page the phone opens from the QR code and pastes it there; typing on the TV stays as the fallback.
-4. The app gets a neutral name of its own, "for your Epic Games library" as its description, no logo; this replaces the label "Epic Games" in answer (1). Until a legal look it runs on the owner's machines only, warns at sign-in that the client is unofficial, and is GPL-3.0-or-later.
+4. The app has a plain name that says what it is, and no logo (owner, 2027-01-01, at the design session RUY-2568): **"Access Epic Account"**, Turkish "Epic Hesabı Erişimi". This replaces the neutral name of its own and the label "Epic Games" in answer (1). The trademark in the name goes to the legal look with the rest; until then the app runs on the owner's machines only, warns at sign-in that the client is unofficial, and is GPL-3.0-or-later.
 5. First version: sign-in, library, install, update, uninstall, play, a warning with "Install anyway" for games that likely will not run. Epic cloud saves come second. It is shaped so GOG can be added.
 6. Order: the spike soon, beside other work; the app after input and profiles.
 
