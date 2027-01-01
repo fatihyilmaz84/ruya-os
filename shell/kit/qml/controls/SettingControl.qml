@@ -123,6 +123,15 @@ FocusScope {
     // It took the two lines by itself: the label over the whole width, what stands at the right under it.
     readonly property bool wraps: mayStack && tailWanted > 0
                                   && labelLeft + Math.max(labelWanted, detailWanted) + Theme.spaceS * u + tailWanted > width
+    // The detail then stands left of what is at the right. Where it is not whole there it stands under the label and the
+    // row is higher for it (RUY-2542); only a pane too low for that row leaves it out (the accessible name keeps it).
+    readonly property real detailRoom: width - labelLeft - tailWanted - Theme.spaceS * u
+    readonly property bool detailBesideTail: detailWanted <= detailRoom
+    // The label's part of a row whose detail stands under the label: the two lines and their air.
+    readonly property real labelAndDetail: labelText.height + detailFont.height + 3 * Theme.spaceXxs * u
+    readonly property bool detailUnderLabel: wraps && hasDetail && !detailBesideTail
+                                             && nameLine + labelAndDetail <= (paneColumn?.room ?? 0)
+    readonly property real labelPart: detailUnderLabel ? labelAndDetail : nameLine
     // Where the label's and the detail's lines are, for what a kind lays beside them.
     readonly property real labelCenter: labelText.y + labelText.height / 2
     readonly property real detailCenter: detailText.y + detailText.height / 2
@@ -173,7 +182,7 @@ FocusScope {
     readonly property bool focusable: true
 
     width: parent ? parent.width : 900 * u
-    height: trailingLine > 0 ? trailingLine + nameLine
+    height: trailingLine > 0 ? trailingLine + labelPart
           : Math.max(Theme.rowHeight * u, labelWraps ? labelText.implicitHeight + 2 * Theme.spaceXs * u : 0,
                      detailWraps && hasDetail ? labelText.height + detailText.height + (Theme.spaceXxs + 2 * Theme.spaceXs) * u : 0)
     // No activeFocusOnTab (T-190): the window's tab chain would move focus without the pane scrolling;
@@ -328,7 +337,8 @@ FocusScope {
             verticalCenter: parent.verticalCenter
             // With a detail the pair is centred: the label moves up by half the detail and its gap.
             verticalCenterOffset: -control.trailingLine / 2
-                                  - (control.hasDetail && !control.wraps ? (detailText.height + Theme.spaceXxs * control.u) / 2 : 0)
+                                  - (control.hasDetail && (!control.wraps || control.detailUnderLabel)
+                                     ? (detailText.height + Theme.spaceXxs * control.u) / 2 : 0)
         }
         // A label that is wider than the row leaves elides (RUY-609); otherwise it stays whole.
         width: Math.min(implicitWidth, control.textWidth)
@@ -346,17 +356,15 @@ FocusScope {
     Text {
         id: detailText
         objectName: "detail"
-        // In a row that took two lines by itself it stands under the label, left of what is at the right, when it is
-        // whole there (the accessible name keeps it).
-        readonly property real room: control.width - control.labelLeft - control.tailWanted - Theme.spaceS * control.u
-        visible: control.hasDetail && control.labelVisible && (!control.wraps || control.detailWanted <= room)
+        readonly property bool besideTail: control.wraps && !control.detailUnderLabel
+        visible: control.hasDetail && control.labelVisible && (!control.wraps || control.detailBesideTail || control.detailUnderLabel)
         anchors {
             left: control.centered ? undefined : labelText.left
             horizontalCenter: control.centered ? parent.horizontalCenter : undefined
         }
-        y: control.wraps ? control.trailingCenter - height / 2 : labelText.y + labelText.height + Theme.spaceXxs * control.u
+        y: besideTail ? control.trailingCenter - height / 2 : labelText.y + labelText.height + Theme.spaceXxs * control.u
         // The room it may use, never its own implicit width (that loops while the sliders of a pane settle their form).
-        width: control.wraps ? Math.max(0, room) : control.textWidth
+        width: besideTail ? Math.max(0, control.detailRoom) : control.textWidth
         horizontalAlignment: control.centered ? Text.AlignHCenter : undefined
         elide: Text.ElideRight
         textFormat: Text.PlainText      // a device's battery and connection: plain words

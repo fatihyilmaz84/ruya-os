@@ -426,6 +426,23 @@ Item {
             walk(page, body, where)
         }
 
+        // 04 §5.20: a row with two lines never leaves its second line out (RUY-2542). At these sizes it is not whole left of
+        // the stepper, so it stands under the label.
+        function test_a_stacked_row_keeps_its_second_line_data() {
+            return [{ tag: "en-200", lang: "en", scale: 200, w: 1920, h: 1080 },
+                    { tag: "tr-edge-200", lang: "tr", scale: 200, w: 1920, h: 1080, edge: 0.1 }]
+        }
+        function test_a_stacked_row_keeps_its_second_line(data) {
+            start(data)
+            const page = open("controlsStick", { id: ds, side: "left" }, "stickBody")
+            const row = findChild(page, "rowCurve")
+            const detail = findChild(row, "detail")
+            verify(row.detail !== "" && row.wraps, data.tag + ": the row has two lines")
+            verify(detail.visible && detail.text === row.detail, data.tag + ": the second line is drawn")
+            verify(!detail.truncated, data.tag + ": whole: " + detail.text)
+            checkRow(row, data.tag)
+        }
+
         // The square follows the focused row.
         function test_the_square_shows_the_plot_of_the_row() {
             start({ lang: "en", scale: 200, w: 1920, h: 1080 })
