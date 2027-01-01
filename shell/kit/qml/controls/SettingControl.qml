@@ -346,22 +346,27 @@ FocusScope {
     Text {
         id: detailText
         objectName: "detail"
-        // In a row that took two lines by itself it stands under the label, left of what is at the right, when it is
-        // whole there (the accessible name keeps it).
+        // In a row that took two lines by itself it stands under the label, left of what is at the right, and takes two
+        // lines of its own there where one does not hold it: it is never left out, and the row is no higher (RUY-2542).
         readonly property real room: control.width - control.labelLeft - control.tailWanted - Theme.spaceS * control.u
-        visible: control.hasDetail && control.labelVisible && (!control.wraps || control.detailWanted <= room)
+        visible: control.hasDetail && control.labelVisible
         anchors {
             left: control.centered ? undefined : labelText.left
             horizontalCenter: control.centered ? parent.horizontalCenter : undefined
         }
-        y: control.wraps ? control.trailingCenter - height / 2 : labelText.y + labelText.height + Theme.spaceXxs * control.u
+        // Centred on what is at the right, and inside the row.
+        y: control.wraps ? Math.min(control.trailingCenter - height / 2, control.height - height - Theme.spaceXxs * control.u)
+                         : labelText.y + labelText.height + Theme.spaceXxs * control.u
         // The room it may use, never its own implicit width (that loops while the sliders of a pane settle their form).
         width: control.wraps ? Math.max(0, room) : control.textWidth
         horizontalAlignment: control.centered ? Text.AlignHCenter : undefined
         elide: Text.ElideRight
         textFormat: Text.PlainText      // a device's battery and connection: plain words
-        wrapMode: control.detailWraps ? Text.Wrap : Text.NoWrap
-        maximumLineCount: control.detailWraps ? 2 : 1
+        wrapMode: control.detailWraps || control.wraps ? Text.Wrap : Text.NoWrap
+        maximumLineCount: control.detailWraps || control.wraps ? 2 : 1
+        // Two lines beside what is at the right fit under the label only in fixed line boxes.
+        lineHeightMode: control.wraps ? Text.FixedHeight : Text.ProportionalHeight
+        lineHeight: control.wraps ? Math.round(Theme.typeCaption * Theme.lineFactor * control.u) : 1
         text: control.detailShown
         color: Qt.alpha(control.detailColor, control.dimmed && !control.detailExplains ? Theme.disabledOpacity : 1)
         font.pixelSize: Theme.typeCaption * control.u

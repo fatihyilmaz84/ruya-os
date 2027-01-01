@@ -426,6 +426,33 @@ Item {
             walk(page, body, where)
         }
 
+        // 04 §5.20: a row with two lines never leaves its second line out (RUY-2542). At these sizes it is not whole on one
+        // line left of the stepper; the lowest pane has a line over it about whose controls these are.
+        function test_a_stacked_row_keeps_its_second_line_data() {
+            return [{ tag: "en-200", lang: "en", scale: 200, w: 1920, h: 1080, game: false },
+                    { tag: "tr-edge-200", lang: "tr", scale: 200, w: 1920, h: 1080, edge: 0.1, game: false },
+                    { tag: "tr-edge-200-guest", lang: "tr", scale: 200, w: 1920, h: 1080, edge: 0.1, game: true }]
+        }
+        function test_a_stacked_row_keeps_its_second_line(data) {
+            start(data)
+            if (data.game) {
+                const pro = "bluetooth-057e-2009-b7c0e1f2a3d4"
+                Input.joinPlayer(pro, "p3")
+                tryVerify(() => Input.devices.find(d => d.id === pro).profile === "p3")
+                Input.setNavigator(pro)
+                tryCompare(Input, "navigator", pro)
+            }
+            const page = open("controlsStick", Object.assign({ id: ds, side: "left" },
+                                                             data.game ? { item: racer, title: "Turbo Racer" } : {}), "stickBody")
+            const row = findChild(page, "rowCurve")
+            const detail = findChild(row, "detail")
+            verify(row.detail !== "" && row.wraps, data.tag + ": the row has two lines")
+            verify(detail.visible && detail.text === row.detail, data.tag + ": the second line is drawn")
+            verify(!detail.truncated, data.tag + ": whole: " + detail.text)
+            compare(detail.lineCount, 2, data.tag + ": on two lines")
+            checkRow(row, data.tag)
+        }
+
         // The square follows the focused row.
         function test_the_square_shows_the_plot_of_the_row() {
             start({ lang: "en", scale: 200, w: 1920, h: 1080 })
@@ -637,6 +664,11 @@ Item {
             shot("pad", data.tag)
             down(3)
             shot("pad-layout", data.tag)
+            // The first row under "What it can do": the heading over it (RUY-2542).
+            const body = find("controllerBody")
+            for (let i = 0; i < 12 && !(body.focusedRow && body.focusedRow.objectName.startsWith("cap_")); ++i)
+                keyClick(Qt.Key_Down)
+            shot("pad-heading", data.tag)
             down(10)
             shot("pad-low", data.tag)
         }
