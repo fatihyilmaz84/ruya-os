@@ -43,6 +43,17 @@ After a Dell update, `scripts/dell-glass-check.sh [host] [out-dir]` (Git Bash; a
 
 `scripts/dell-frame-latency.sh [host] [label]` (Git Bash, RUY-2558, ADR-075 step 1) says how old a game's picture is when the Dell shows it. Start the game first and have it in front; the script starts and changes nothing. A sandbox without network has its own network namespace, so the script reads `ss` in every one of them. For figures with the Hub open, switch Settings > System > "Pause games when Ruya Hub opens" off for the run and back on after: with it on (the default) the game is frozen there and nothing is committed. Each of `RUYA_LAT_RUNS` (3) runs of `RUYA_LAT_SECS` (10) seconds traces one chain: the Wayland client's `sendmsg`, uprobes on `QWaylandView::bufferCommitted` and `QWaylandView::advance` in the shell's compositor library, the render thread's page-flip ioctl and `drm_vblank_event_delivered`, in a trace instance and probes of its own that it removes at every end (after a killed run: `dell-frame-latency.py cleanup` on the console). It prints the age on screen (send to vblank; mean, p95, max), latch to screen in ms and refreshes, the other links, flips and frames a second, missed flips (refreshes without a flip: a game slower than the screen has many), repeated flips and frames never shown; the first second is left out. A link that does not hold is `BROKEN CHAIN` and no figure. For an X11 game the sender is `xwayland-satellite`, so the age starts there. The traces stay in `output/perf/frame-latency/` (`--analyze <trace>` reads one again); the figures are `scripts/dell-frame-latency.py`, with host fixtures in `test-vm-checks.sh` (`test-dell-frame-latency.py`).
 
+**The frame pacer on for a run (RUY-2559, off by default).** On the console, as root, with no app running (it restarts the shell); a reboot takes it away too:
+
+```
+mkdir -p /run/systemd/system/ruya-compositor@tty1.service.d
+printf '[Service]\nEnvironment=RUYA_FRAME_PACER=1\n' > /run/systemd/system/ruya-compositor@tty1.service.d/frame-pacer.conf
+systemctl daemon-reload && systemctl restart ruya-compositor@tty1
+journalctl -b -o cat | grep 'frame pacer'     # "on"; with a game in front also the vblank clock
+```
+
+Then start the game and run `scripts/dell-frame-latency.sh <host> pacer-on`. To switch it off, remove `frame-pacer.conf`, then `daemon-reload` and restart again.
+
 The build runs `bootc container lint --fatal-warnings`: any lint warning fails it. Since T-195 it also runs `image/build/98-guard.sh`, which fails the build for a banned package (desktop environment, printing daemon, `sssd`, `samba`, `qemu-user`, ...), an enabled unit that is not in `image/build/enabled-units.txt` or one of our developer tools (the Platform mock, its conformance runner, `ruya-pack`; RUY-2460), and prints `98-guard: <n> packages, /usr <n> MiB`. Any edit under `image/build/` rebuilds from the first `RUN` (the NVIDIA step, ~15 min); to try a change to `50-slim.sh`, `96-services.sh` or `98-guard.sh` first, run it in the last image: `podman run --rm -v $PWD/image/build:/b:ro localhost/ruyaos:dev bash /b/50-slim.sh` (a throw-away container; it prints the dnf transaction and refuses a protected package).
 
 After a build, `scripts/check-image-manifest.sh` (in WSL, repo root, ~10 s) compares `dnf leaves` of `localhost/ruyaos:dev` with the packages named in `docs/image-packages.md` and fails for a leaf nobody gave a reason; add the row there when you add a package.
