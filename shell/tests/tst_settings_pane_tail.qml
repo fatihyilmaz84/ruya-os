@@ -179,8 +179,7 @@ Item {
         }
 
         function part(body, name) { return findChild(body, name) }
-        // `body` as high as `names` need, from the first one's top to the last one's bottom, and its focus on `on`, at the
-        // pane's top.
+        // `body` as high as it takes from the top of `from` to the bottom of `to`, and its focus on `on`.
         function lay(body, from, to, on) {
             const a = part(body, from)
             const b = part(body, to)
@@ -189,7 +188,6 @@ Item {
             body.height = b.y + b.height - a.y + 2
             body.forceActiveFocus()
             part(body, on).forceActiveFocus()
-            body.showTop()
             body.ensureFocusedVisible()
             wait(20)                // the stops are decided
         }

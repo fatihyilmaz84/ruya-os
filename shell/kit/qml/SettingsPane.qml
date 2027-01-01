@@ -641,14 +641,6 @@ FocusScope {
         }
     }
 
-    // The view back at the pane's top, for a pane that is shown afresh (a step of first setup that is entered again).
-    // Internal (RUY-2542).
-    function showTop() {
-        const list = laidOutRows()
-        flick.contentY = list.length > 0 ? topOf(list[0]) : 0
-        updateView()
-    }
-
     Item {
         id: view
         anchors { left: parent.left; right: parent.right; top: parent.top }

@@ -868,6 +868,7 @@ Item {
             tryVerify(() => !tc.shell.setupActive)
             Profiles.mockSetAvailable(true)
             tryVerify(() => tc.shell.setupActive)
+            tryCompare(find("setupAdminPane"), "scrollY", 0, 2000, "nothing of the last run's scroll is left")
             goToStep(4)
             focused("setupNameRow")
             stands()

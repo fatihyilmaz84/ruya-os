@@ -125,7 +125,6 @@ FocusScope {
             enterZone()
         } else if (step === stepAdmin) {
             adminPane.reflow()
-            adminPane.showTop()        // entered again (Back, a restart): the step opens as it first did
             if (nameGiven) {
                 createRow.forceActiveFocus()
             } else {
