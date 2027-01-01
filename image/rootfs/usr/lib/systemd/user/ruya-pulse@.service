@@ -29,7 +29,7 @@ ExecStartPost=/usr/bin/ruya-devices --sound-ready $MAINPID
 TimeoutStartSec=5s
 ExecStopPost=+/usr/bin/rm -rf /run/ruya-pulse/%i
 # A server that fails again and again (no WirePlumber) is tried ever more slowly, from 1 s to once a
-# minute. The start before an app's launch does not wait for that: it is at once, and counts anew.
+# minute. The start before an app's launch does not wait for that: systemd then starts it at once.
 Restart=on-failure
 RestartSec=1
 RestartSteps=6
