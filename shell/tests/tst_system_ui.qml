@@ -41,6 +41,10 @@ Item {
         }
 
         function cleanup() {
+            host.width = 1280
+            host.height = 720
+            Display.setUiScale(0)
+            DeviceSettings.theme = "dreamglass"
             Notifications.durationMs = Theme.toastMs
             Notifications.front = ""
             DeviceSettings.reducedMotion = false
@@ -152,7 +156,10 @@ Item {
             Notifications.dismiss(Notifications.model.get(0).toastId)
             Notifications.dismiss(Notifications.model.get(0).toastId)
             tryCompare(Notifications.model, "count", 1)
-            tryVerify(() => toastItem(0).height === 96 * layer.u)
+            // The card left in the model is the new one: its delegate, not one that is still leaving.
+            tryVerify(() => find("toastList").count === 1 && toastItem(0).toastId === Notifications.model.get(0).toastId)
+            compare(Notifications.model.get(0).text, "No detail")
+            compare(toastItem(0).height, 112 * layer.u)
             verify(!child(toastItem(0), "toastDetail").visible)
         }
 
@@ -175,15 +182,97 @@ Item {
             verify(child(toastItem(2), "toastBadge").width > 0)
         }
 
-        function test_toast_timer_line() {
+        // The visible items under `item` that lie as a thin band along the bottom edge of `card`: a timer line,
+        // whatever it is called.
+        function bottomBands(card, item) {
+            let found = []
+            for (const c of item.children) {
+                if (!c.visible)
+                    continue
+                if (c.width > 0 && c.height > 0 && c.height <= card.height / 10
+                        && c.mapToItem(card, 0, c.height).y >= card.height - 1)
+                    found.push(c)
+                found = found.concat(bottomBands(card, c))
+            }
+            return found
+        }
+
+        // Every full card is the flat one of 04 section 5 (RUY-2370): 112 u with or without a detail, the text
+        // centred; a wrapped detail and a footer add to it. No sheen, no timer line, and the times are as before.
+        function test_toast_card_data() {
+            const long3 = "The drive that holds this game was taken out while it was starting, so put it back in and wait "
+                          + "until it is listed again before you press Play once more."
+            const rows = []
+            for (const kind of ["info", "success", "warning", "error"]) {
+                rows.push({ tag: kind + ", title only", kind: kind, detail: "" })
+                rows.push({ tag: kind + ", with a detail", kind: kind, detail: "Try again." })
+            }
+            return rows.concat([
+                { tag: "warning, wrapped detail", kind: "warning", detail: long3, wraps: true },
+                { tag: "error, wrapped detail", kind: "error", detail: long3, wraps: true },
+                { tag: "sticky, title only", kind: "info", detail: "", sticky: true },
+                { tag: "sticky, with a detail", kind: "info", detail: "Try again.", sticky: true },
+                { tag: "sticky, with a footer", kind: "warning", detail: "", sticky: true, footer: "Press any button to wait" }
+            ])
+        }
+        function test_toast_card(data) {
+            Notifications.durationMs = 60000
+            if (data.sticky)
+                Notifications.showSticky("s", "Title", data.kind, "", data.detail, data.footer ?? "",
+                                         data.footer ? "accept" : "")
+            else
+                Notifications.show("Title", data.kind, "", "", data.detail)
+            tryCompare(Notifications.model, "count", 1)
+            const u = find("toastLayer").u
+            const t = toastItem(0)
+            tryVerify(() => t.started && t.opacity === 1 && t.x === 0)
+            const title = child(t, "toastTitle")
+            const detail = child(t, "toastDetail")
+            const footer = child(t, "toastFooter")
+
+            compare(detail.visible, data.detail !== "")
+            if (data.wraps) {
+                verify(detail.lineCount > 1, "the detail wraps: " + detail.lineCount)
+                fuzzyCompare(t.height, 112 * u + detail.contentHeight * (detail.lineCount - 1) / detail.lineCount, 0.01)
+            } else if (data.footer) {
+                verify(footer.visible)
+                fuzzyCompare(t.height, footer.y + footer.height + Theme.spaceS * u, 0.01)
+                verify(t.height > 112 * u, "the footer adds its line")
+            } else {
+                compare(t.height, 112 * u)
+            }
+            // The text and the badge stand in the middle of the card (of its 112 u, above a footer).
+            const middle = data.footer ? 56 * u : t.height / 2
+            const top = title.mapToItem(t, 0, 0).y
+            const bottom = detail.visible ? detail.mapToItem(t, 0, detail.height).y
+                                          : title.mapToItem(t, 0, title.height).y
+            fuzzyCompare((top + bottom) / 2, middle, 1)
+            const badge = child(t, "toastBadge")
+            fuzzyCompare(badge.y + badge.height / 2, middle, 1)
+
+            const surface = child(t, "toastCard"), rim = child(t, "toastRim")
+            verify(Qt.colorEqual(surface.color, Theme.toastBackground), "a flat fill")
+            compare(child(t, "glassSheen"), null, "no sheen")
+            verify(rim.visible, "the lit rim")
+            compare([rim.width, rim.height, rim.radius], [t.width, t.height, surface.radius])
+            compare(child(t, "toastTimer"), null, "no timer line")
+            compare(bottomBands(t, t).length, 0, "nothing runs along the bottom edge")
+
+            compare(t.lifeMs, (data.wraps ? 2 : 1) * Notifications.durationMs, "the time it stays is as before")
+        }
+
+        // A card that is not sticky leaves after the toast time, a sticky one stays.
+        function test_only_a_sticky_toast_stays() {
+            Notifications.durationMs = 500
+            const since = Date.now()
             Notifications.show("Timed", "info")
             Notifications.showSticky("s", "Sticky", "info")
             tryCompare(Notifications.model, "count", 2)
-            verify(child(toastItem(0), "toastTimer").visible, "a timed toast has the line")
-            compare(child(toastItem(1), "toastTimer").visible, false, "a sticky one has none")
-            DeviceSettings.reducedMotion = true
-            compare(child(toastItem(0), "toastTimer").visible, false, "none under reduced motion")
-            DeviceSettings.reducedMotion = false
+            tryCompare(Notifications.model, "count", 1, 5000)
+            verify(Date.now() - since >= 450, "not before its time: " + (Date.now() - since))
+            compare(Notifications.model.get(0).text, "Sticky")
+            wait(2 * Notifications.durationMs)          // it would have gone twice over
+            compare(Notifications.model.count, 1)
             Notifications.remove("s")
         }
 
@@ -403,6 +492,41 @@ Item {
             grabImage(tc.shell).save(shotsDir + "/14-toast-and-osd-performance.png")
             toastRest("-performance", texts)
             DeviceSettings.effectsQuality = quality
+        }
+
+        // RUY-2370, against the boards `Toasts` and `Home` (docs/design/profile-look): a card with no detail, one
+        // with a line of detail and one whose detail wraps (not at 200 %, where two cards and no chip fit).
+        function test_zz_screenshots_cards_data() {
+            const rows = []
+            for (const lang of ["en", "tr"]) {
+                rows.push({ tag: lang + "-720", lang: lang, height: 720, size: 0, theme: "dreamglass" })
+                rows.push({ tag: lang + "-1080", lang: lang, height: 1080, size: 0, theme: "dreamglass" })
+                rows.push({ tag: lang + "-1080-200", lang: lang, height: 1080, size: 200, theme: "dreamglass" })
+            }
+            rows.push({ tag: "daylight-en-1080", lang: "en", height: 1080, size: 0, theme: "daylight" })
+            return rows
+        }
+        function test_zz_screenshots_cards(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.height * 16 / 9
+            host.height = data.height
+            DeviceSettings.theme = data.theme
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.size)
+            signInAsAda()
+            const en = data.lang === "en"
+            Notifications.durationMs = 60000
+            Notifications.show(en ? "Mira was created" : "Mira oluşturuldu", "success")
+            Notifications.show(en ? "Ada could not join" : "Ada katılamadı", "error", "", "",
+                               en ? "Try again." : "Yeniden deneyin.")
+            if (data.size !== 200)
+                Notifications.show(en ? "Crashy could not start" : "Crashy başlatılamadı", "error", "", "",
+                                   NamedToasts.launchFailedDetail("launch.rom_unavailable") + " " + NamedToasts.tryAgain)
+            tryVerify(() => find("toastLayer").visibleCount === Notifications.model.count
+                            && toastItem(1).opacity === 1 && toastItem(1).x === 0, 5000, "every card is shown")
+            wait(600)                                   // the cards' entrance and Home's fades
+            grabImage(tc.shell).save(shotsDir + "/14e-toast-cards-" + data.tag + ".png")
         }
 
         function test_zz_screenshots_tr() {
