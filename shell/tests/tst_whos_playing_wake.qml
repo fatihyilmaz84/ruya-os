@@ -224,6 +224,24 @@ Item {
         function hintTexts() { return tc.shell.hintList.map(h => h.text) }
         function hintFamilies() { return tc.shell.hintList.map(h => h.family ?? "") }
 
+        // Continue joins the signed-in profile even when no card holds it (the list does not have it): its refusal
+        // names nobody, and the cards get the focus back (RUY-2368).
+        function test_a_refused_join_of_a_profile_no_card_holds_says_so_and_gives_the_focus_back() {
+            signInAdaWithKeyboard()
+            resume()
+            tryVerify(() => wakeShown(), 2000)
+            padTakesOver(host.dualSense)
+            Input.mockFailJoin("full")
+            prompt().chosen = null                  // what continueAsSignedIn leaves when no card is found
+            prompt().forceActiveFocus()             // where the focus is while there are no cards
+            prompt().join("p9", "pick")             // an id no card holds
+            tryVerify(() => Notifications.model.count === 1, 2000, "the toast")
+            compare(Notifications.model.get(0).text, "Could not join")
+            compare(Notifications.model.get(0).detail, "Try again.")
+            compare(Notifications.model.get(0).about, "")
+            tryVerify(() => cardList().activeFocus, 2000, "the focus is back on the cards")
+        }
+
         // ---- the trigger ---------------------------------------------------------------------------------
 
         function test_a_resume_with_no_pad_on_seat_1_opens_wake_mode_on_the_signed_in_card() {

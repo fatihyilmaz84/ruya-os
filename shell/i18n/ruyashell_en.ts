@@ -12046,12 +12046,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+1059"/>
+        <location line="+1064"/>
         <source>Not now</source>
         <translation>Not now</translation>
     </message>
     <message>
-        <location line="-1058"/>
+        <location line="-1063"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -12111,9 +12111,14 @@ This can&apos;t be undone.</translation>
         <translation>Switches to %1.</translation>
     </message>
     <message>
-        <location line="+514"/>
+        <location line="+515"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Could not join</source>
+        <translation>Could not join</translation>
     </message>
     <message>
         <location line="+245"/>

@@ -722,9 +722,14 @@ FocusScope {
     }
 
     // `who` is the caller's, a profile's record or { name, guest: true }: a refused Switch may be about a profile
-    // that is gone.
+    // that is gone. null when no card holds the profile (Continue while the list does not have the signed-in one):
+    // then the toast names nobody.
     function refused(who) {
-        Notifications.showNamed(NamedToasts.couldNotJoin, who.name, "error", "", "", qsTr("Try again."), { person: who })
+        const detail = qsTr("Try again.")
+        if (who)
+            Notifications.showNamed(NamedToasts.couldNotJoin, who.name, "error", "", "", detail, { person: who })
+        else
+            Notifications.show(qsTr("Could not join"), "error", "", "", detail)
     }
 
     // Back (or Cancel) on Join or Switch and on Move: step 1 on that card.

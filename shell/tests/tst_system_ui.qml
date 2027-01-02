@@ -657,8 +657,8 @@ Item {
             return find("toastLayer").visibleCount === Notifications.model.count
         }
 
-        // RUY-2368, against the board `Toasts`: a person with an avatar, one with the letter and a guest; then the
-        // compact card over a game (not at 200 %, where two full cards fit).
+        // RUY-2368, against the board `Toasts`: a person with an avatar, a guest and one with the letter (at 200 %
+        // the first two, where two full cards fit); then the compact cards over a game.
         function test_zz_screenshots_people_data() { return test_zz_screenshots_cards_data() }
         function test_zz_screenshots_people(data) {
             if (!shotsDir)
@@ -682,8 +682,6 @@ Item {
             tryVerify(tc.cardsAtRest, 5000, "every card is shown")
             wait(600)                                   // the cards' entrance and Home's fades
             grabImage(tc.shell).save(shotsDir + "/14f-toast-people-" + data.tag + ".png")
-            if (data.size === 200)
-                return
             clearToasts()
             tryVerify(() => find("toastList").count === 0, 5000, "the full cards are gone")
             Profiles.mockSetAvatar("p2", "fox")

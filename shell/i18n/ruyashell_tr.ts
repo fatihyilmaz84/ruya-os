@@ -11961,12 +11961,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+1059"/>
+        <location line="+1064"/>
         <source>Not now</source>
         <translation>Şimdi değil</translation>
     </message>
     <message>
-        <location line="-1058"/>
+        <location line="-1063"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -12026,9 +12026,14 @@ Bu geri alınamaz.</translation>
         <translation>%1 profiline geçer.</translation>
     </message>
     <message>
-        <location line="+514"/>
+        <location line="+515"/>
         <source>Try again.</source>
         <translation>Yeniden deneyin.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Could not join</source>
+        <translation>Katılınamadı</translation>
     </message>
     <message>
         <location line="+245"/>
