@@ -388,6 +388,22 @@ Item {
             compare(buttons.shown.length, 2)
             compare(DialogPills.problem(tc, buttons), "")
         }
+        // The card takes the keys the moment it shows, its fade still at 0: both pills are on screen for them then.
+        function test_the_pills_are_there_with_the_focus() {
+            const there = plug("SANDISK")
+            start()
+            const window = host.Window.window
+            const seen = []
+            const took = () => {
+                if (window.activeFocusItem && window.activeFocusItem.objectName === "gameDriveCancel")
+                    seen.push(find("gameDriveButtons").shown.length)
+            }
+            window.activeFocusItemChanged.connect(took)
+            askMove([e1, e2], there)
+            cardUp()
+            window.activeFocusItemChanged.disconnect(took)
+            compare(seen[0], 2)
+        }
         function test_another_refusal_is_the_apps_to_word() {
             const there = plug("SANDISK")
             start()
