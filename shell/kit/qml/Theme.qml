@@ -327,8 +327,6 @@ QtObject {
              : kind === "error" ? toastError : toastInfo
     }
     function toastBadgeFill(kind) { return badgeFill(toastColor(kind)) }
-    readonly property real toastTimerAlpha: 0.6      // the timer line: the status colour at this alpha
-    function toastTimerColor(kind) { const c = toastColor(kind); return Qt.rgba(c.r, c.g, c.b, toastTimerAlpha) }
 
     readonly property real pageSlide: 60 * motionScale   // design px the shelf/page slide during a page transition
 

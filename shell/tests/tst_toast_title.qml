@@ -250,18 +250,21 @@ Item {
             }
         }
 
-        // A card with a wrapped detail stays twice the toast time, and its line drains over the same time.
+        // A card with a wrapped detail stays twice the toast time. The lower bounds are the times themselves (a
+        // coarse timer may fire a little early).
         function test_a_wrapped_detail_stays_twice_as_long() {
             Notifications.durationMs = 2000
             const slow = NamedToasts.launchFailedDetail("launch.rom_unavailable") + " " + NamedToasts.tryAgain
+            const since = Date.now()
             Notifications.show("Wrapped", "error", "", "", slow)
             Notifications.show("One line", "error", "", "", NamedToasts.tryAgain)
             tryCompare(Notifications.model, "count", 2)
             tryVerify(() => cardAt(0) && findChild(cardAt(0), "toastDetail").lineCount > 1, 1000)
             tryCompare(Notifications.model, "count", 1, 4000)
+            verify(Date.now() - since >= 1800, "the one-line card stays the toast time: " + (Date.now() - since))
             compare(Notifications.model.get(0).text, "Wrapped", "the one-line card left first")
-            verify(findChild(cardAt(0), "toastTimer").width > 0.2 * cardAt(0).width, "about half of its time is left")
             tryCompare(Notifications.model, "count", 0, 4000)
+            verify(Date.now() - since >= 3600, "the wrapped card stays twice that: " + (Date.now() - since))
         }
 
         // At UI size 200 % the cards are twice as tall: two show, the third waits in the overflow chip.
@@ -281,29 +284,29 @@ Item {
 
         readonly property string wrapping: NamedToasts.launchFailedDetail("launch.rom_unavailable") + " " + NamedToasts.tryAgain
 
-        // A card's time is decided when it arrives: going over an app or back neither restarts it nor moves its line.
+        // A card's time is decided when it arrives: going over an app or back neither restarts nor shortens it.
         function test_a_cards_time_survives_a_change_of_form_data() {
-            return [{ tag: "to the compact card", compact: false, left: 0.2, within: 2100 },
-                    { tag: "to the full card", compact: true, left: 0.4, within: 3600 }]
+            return [{ tag: "to the compact card", compact: false, after: 4800, within: 2100 },
+                    { tag: "to the full card", compact: true, after: 3600, within: 3600 }]
         }
         function test_a_cards_time_survives_a_change_of_form(data) {
             Notifications.durationMs = 3000
             Notifications.front = data.compact ? "app" : ""
+            const since = Date.now()
             Notifications.show("Wrapped", "error", "", "", wrapping, { urgency: "critical" })
             tryCompare(Notifications.model, "count", 1)
             tryVerify(() => cardAt(0) !== null && cardAt(0).started)
+            const started = Date.now()
             const card = cardAt(0)
             compare(card.lifeMs, 6000, "twice the time, whichever form it arrives in")
-            const line = findChild(card, "toastTimer")
-            const share = () => line.width / card.width
-            tryVerify(() => share() < data.left, 8000)
-            const before = share()
+            tryVerify(() => Date.now() - started >= data.after, 8000)
             Notifications.front = !data.compact ? "app" : ""
             tryCompare(layer, "compact", !data.compact)
             compare(cardAt(0), card, "the same card")
             compare(card.lifeMs, 6000)
-            verify(share() < before + 0.001 && share() > before - 0.1, "the line holds its share: " + before + " " + share())
+            compare(Notifications.model.count, 1, "the change does not dismiss it")
             tryCompare(Notifications.model, "count", 0, data.within, "the card leaves at its first time")
+            verify(Date.now() - since >= 5400, "and not before it: " + (Date.now() - since))
         }
 
         function test_runs_of_white_space_are_one_space() {
@@ -440,10 +443,13 @@ Item {
             showTall(2)
             tryCompare(layer, "waitingCount", 1)
             tryCompare(Notifications.model, "count", 1, 6000)
+            const since = Date.now()                    // the first has left: the second is shown from now
             compare(Notifications.model.get(0).text, "Toast 1")
             // Not the card that is leaving: the list may still hold it for a moment.
             tryVerify(() => cardAt(0) !== null && findChild(cardAt(0), "toastText").text === "Toast 1" && cardAt(0).started)
-            verify(findChild(cardAt(0), "toastTimer").width > 0.5 * cardAt(0).width, "its time has only begun")
+            compare(cardAt(0).lifeMs, 3000)
+            tryCompare(Notifications.model, "count", 0, 6000)
+            verify(Date.now() - since >= 2400, "its time began when it was shown: " + (Date.now() - since))
         }
 
         // A short name is untouched, and a toast with no subject is cut at its end as before.
