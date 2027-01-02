@@ -305,7 +305,6 @@ RomDoorDialog {
 
     // ---- geometry (pixels): content 900 u, capped by the screen; the band is DialogCard's ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
-    readonly property bool stacked: goOffered && safeButton.naturalWidth + Theme.spaceM * u + goButton.naturalWidth > contentWidth
 
     modal: true
     panel.objectName: "gameDrivePanel"
@@ -357,18 +356,16 @@ RomDoorDialog {
         font.pixelSize: Theme.typeCaption * card.u
     }
 
-    Grid {
+    DialogButtonRow {
         objectName: "gameDriveButtons"
-        anchors.horizontalCenter: parent.horizontalCenter
-        columns: card.stacked || !(card.goOffered || card.busy) ? 1 : 2     // an empty column would keep its spacing
-        columnSpacing: Theme.spaceM * card.u
-        rowSpacing: Theme.spaceS * card.u
+        u: card.u
+        fullWidth: card.contentWidth
+        locked: card.busy
 
         DialogButton {
             id: safeButton
             objectName: "gameDriveCancel"
             u: card.u
-            width: card.stacked ? card.contentWidth : implicitWidth
             dimmed: card.busy
             text: card.refused ? qsTr("Close") : card.words.safe ?? qsTr("Cancel")
             Keys.forwardTo: [early]
@@ -379,8 +376,6 @@ RomDoorDialog {
             objectName: "gameDriveGo"
             visible: card.goOffered || card.busy
             u: card.u
-            maxWidth: card.contentWidth - safeButton.naturalWidth - Theme.spaceM * card.u
-            width: card.stacked ? card.contentWidth : implicitWidth
             kind: card.refused ? "neutral" : card.words.kind
             dimmed: card.busy || card.waiting
             text: card.refused ? qsTr("Try again") : card.busy ? card.words.working : card.words.go
@@ -411,18 +406,8 @@ RomDoorDialog {
         event.accepted = !acceptReady || event.isAutoRepeat
     }
 
-    function focusOn(to, sideways) {
-        if (sideways === stacked || busy || !goOffered || to.activeFocus)
-            return
-        Sfx.navigate()
-        to.forceActiveFocus()
-    }
     Keys.onPressed: event => {
         if (BackKey.isBackOrBackspace(event.key))
             ControlState.once(event, card.leave)
-        else if (event.key === Qt.Key_Right || event.key === Qt.Key_Down)
-            card.focusOn(goButton, event.key === Qt.Key_Right)
-        else if (event.key === Qt.Key_Left || event.key === Qt.Key_Up)
-            card.focusOn(safeButton, event.key === Qt.Key_Left)
     }
 }

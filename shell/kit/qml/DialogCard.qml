@@ -5,7 +5,7 @@ import RuyaKit
 // (or make it the root of a dialog); it draws the `scrim`, then a `panel` card, `radiusL`, with a `glassBorder`
 // outline, centred, that is the content plus 60 u each side and `spaceXl` (48 u) above and below. The content (the
 // default property) is a centred column `spaceL` apart: a title `typeTitle` DemiBold, an optional detail `typeBody`
-// `textDim` at most `textMax` wide and wrapped, then the button row `spaceM` apart. It is not a `GlassSheet`.
+// `textDim` at most `textMax` wide and wrapped, then the button row (`DialogButtonRow`). It is not a `GlassSheet`.
 //
 //   shown        the dialog's open state: it fades over `pageMs`, and is enabled only while shown
 //   maxWidth     the card's widest, in design units (1300): the content keeps within `contentMax`, a detail within

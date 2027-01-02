@@ -94,16 +94,15 @@ DialogCard {
         font.pixelSize: Theme.typeBody * dialog.u
     }
 
-    Row {
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: Theme.spaceM * dialog.u
+    DialogButtonRow {
+        u: dialog.u
+        fullWidth: dialog.contentMax
 
         DialogButton {
             id: safe
             u: dialog.u
             text: dialog.safeText
             onActivated: dialog.choose(false)
-            Keys.onRightPressed: { Sfx.navigate(); dialog.confirmButton.forceActiveFocus() }
         }
         DialogButton {
             id: confirm
@@ -112,17 +111,15 @@ DialogCard {
             kind: dialog.danger ? "danger" : "neutral"
             text: dialog.confirmText
             onActivated: dialog.choose(true)
-            Keys.onLeftPressed: { Sfx.navigate(); safe.forceActiveFocus() }
         }
         PrimaryButton {
             id: primaryConfirm
             visible: dialog.primary
             u: dialog.u
-            width: Math.max(safe.cancelWidth, implicitWidth)
-            height: safe.height
+            minWidth: safe.cancelWidth
+            height: Theme.buttonHeight * dialog.u
             text: dialog.confirmText
             onAccepted: dialog.choose(true)
-            Keys.onLeftPressed: { Sfx.navigate(); safe.forceActiveFocus() }
         }
     }
 

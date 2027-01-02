@@ -484,7 +484,6 @@ FocusScope {
                     objectName: "driveSheetCancel"
                     anchors.horizontalCenter: parent.horizontalCenter
                     u: page.u
-                    fixedWidth: true
                     text: qsTr("Cancel")
                     onActivated: page.cancel()
                 }

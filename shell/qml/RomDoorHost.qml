@@ -177,8 +177,9 @@ Item {
         }
     }
 
-    // Counted by Shell.modalShown while a card is on screen (its fade-out too).
-    visible: (manageCard ? manageCard.opacity > 0 : false) || (importSheet ? importSheet.opacity > 0 : false)
+    // Counted by Shell.modalShown while a card is on screen (its fade-out too). From the card's first moment, when its
+    // fade is still at 0: it takes the keys then, and its buttons have to be there for them (RUY-2534).
+    visible: shownCard !== null || (manageCard ? manageCard.opacity > 0 : false) || (importSheet ? importSheet.opacity > 0 : false)
              || (defaultAppCard ? defaultAppCard.opacity > 0 : false)
              || (driveCard ? driveCard.opacity > 0 : false)
              || (accessCard ? accessCard.opacity > 0 : false) || (accessPicker ? accessPicker.opacity > 0 : false)

@@ -133,8 +133,6 @@ RomDoorDialog {
 
     // ---- geometry (pixels): content 900 u, capped by the screen minus `spaceXl` each side; the band is DialogCard's ----
     readonly property real contentWidth: Math.max(240 * u, Math.min(900 * u, width - 2 * paddingX - 2 * Theme.spaceXl * u))
-    readonly property real cancelWidth: cancelButton.naturalWidth
-    readonly property bool stacked: cancelWidth + Theme.spaceM * u + goButton.naturalWidth > contentWidth
 
     // The question, with the game's (cut) name in it.
     function titleText(name) {
@@ -262,37 +260,26 @@ RomDoorDialog {
         font.pixelSize: Theme.typeCaption * card.u
     }
 
-    Grid {
+    DialogButtonRow {
         objectName: "manageConfirmButtons"
-        anchors.horizontalCenter: parent.horizontalCenter
-        columns: card.stacked ? 1 : 2
-        columnSpacing: Theme.spaceM * card.u
-        rowSpacing: Theme.spaceS * card.u
+        u: card.u
+        fullWidth: card.contentWidth
 
         DialogButton {
             id: cancelButton
             objectName: "manageConfirmCancel"
             u: card.u
-            fixedWidth: true
-            width: card.stacked ? card.contentWidth : implicitWidth
             text: qsTr("Cancel")
             onActivated: card.cancel()
-            Keys.onRightPressed: if (!card.stacked) { Sfx.navigate(); goButton.forceActiveFocus() }
-            Keys.onDownPressed: if (card.stacked) { Sfx.navigate(); goButton.forceActiveFocus() }
         }
 
         DialogButton {
-            id: goButton
             objectName: "manageConfirmDelete"
             u: card.u
-            maxWidth: card.contentWidth - card.cancelWidth - Theme.spaceM * card.u
-            width: card.stacked ? card.contentWidth : implicitWidth
             kind: "danger"
             text: card.several ? (card.files ? qsTr("Delete %n file(s)", "", card.count) : qsTr("Delete %n game(s)", "", card.count))
                 : qsTr("Delete")
             onActivated: Platform.confirmManage(card.requestId)
-            Keys.onLeftPressed: if (!card.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }
-            Keys.onUpPressed: if (card.stacked) { Sfx.navigate(); cancelButton.forceActiveFocus() }
         }
     }
 

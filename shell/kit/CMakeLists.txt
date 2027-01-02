@@ -145,6 +145,7 @@ qt_add_qml_module(ruyakit
         qml/GameHeaderButtons.qml
         qml/PageTitle.qml
         qml/DialogButton.qml
+        qml/DialogButtonRow.qml
         qml/FadeMask.qml
         qml/TextSheet.qml
         qml/FormSheet.qml

@@ -9,6 +9,8 @@ FocusScope {
 
     property real u: 1
     property string text
+    // Pixels: never narrower than this (the floor of a dialog's pills, DialogButton.cancelWidth).
+    property real minWidth: 0
     // Its action is unavailable for now (a game still closing, T-458): the fill and label dim to
     // disabledOpacity, the focus ring does not, and Accept emits `blocked()` in place of `accepted()` (as
     // SecondaryButton does): the screen says why.
@@ -30,7 +32,7 @@ FocusScope {
     signal accepted()
     signal blocked()
 
-    implicitWidth: label.implicitWidth + 2 * Theme.spaceXl * u
+    implicitWidth: Math.max(minWidth, label.implicitWidth + 2 * Theme.spaceXl * u)
     implicitHeight: Theme.rowHeight * u
 
     Accessible.role: Accessible.Button

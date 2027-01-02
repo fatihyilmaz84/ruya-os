@@ -1195,38 +1195,31 @@ Item {
             compare(pill.face.border.width, Theme.focusRingWidth)
         }
 
-        function test_pill_cancel_is_300_u_whatever_the_label() {
-            const pill = makePill({ u: 1.5, fixedWidth: true })
-            fuzzyCompare(pill.width, 450, 0.01)
-            pill.text = "A very long label that is far wider than a Cancel button ever is"
-            fuzzyCompare(pill.width, 450, 0.01, "a long label does not widen it")
-            const label = findChild(pill, "galleryPillLabel")
-            verify(label.truncated, "it elides instead")
-        }
-
-        function test_pill_action_is_label_plus_space_l_each_side_and_never_under_300_u() {
+        function test_pill_is_label_plus_space_l_each_side_and_never_under_300_u() {
             const pill = makePill({ u: 2, text: "OK" })
             const label = findChild(pill, "galleryPillLabel")
             fuzzyCompare(pill.width, 600, 0.01, "a short label: the 300 u floor")
             pill.text = "Delete Player One's saved data and settings"
             fuzzyCompare(pill.width, label.implicitWidth + 2 * Theme.spaceL * 2, 0.01, "a long label: the label plus spaceL each side")
             verify(pill.width > 600)
-            compare(pill.naturalWidth, pill.width)
+            compare(pill.implicitWidth, pill.width)
+            compare(label.lineCount, 1)
         }
 
-        function test_pill_label_elides_at_max_width_and_the_name_stays_whole() {
+        // RUY-2534: a pill given less than its words ask for (a stacked pill with a long name) wraps them and grows.
+        function test_pill_label_wraps_and_the_pill_grows_instead_of_cutting_it() {
             const text = "Delete Player One's saved data and settings"
-            const pill = makePill({ text: text, maxWidth: 420 })
+            const pill = makePill({ text: text })
             const label = findChild(pill, "galleryPillLabel")
-            fuzzyCompare(pill.width, 420, 0.01)
-            fuzzyCompare(label.width, 420 - 2 * Theme.spaceL, 0.01)
-            verify(label.truncated)
-            compare(label.text, text)
-            compare(pill.Accessible.name, text, "the full text is the accessible name")
-            verify(pill.naturalWidth > 420, "what the label asked for")
-            pill.maxWidth = 5000
+            compare(pill.height, Theme.buttonHeight)
+            pill.width = 420
+            tryVerify(() => label.lineCount > 1)
             verify(!label.truncated)
-            compare(pill.width, pill.naturalWidth)
+            fuzzyCompare(label.width, 420 - 2 * Theme.spaceL, 0.01)
+            verify(label.contentWidth <= label.width + 0.5)
+            verify(pill.height >= label.height + 2 * Theme.spaceS, "it grows around its words")
+            compare(pill.face.radius, Theme.buttonHeight / 2, "the corners stay a pill's")
+            compare(pill.Accessible.name, text)
         }
 
         function test_pill_label_is_plain_text() {

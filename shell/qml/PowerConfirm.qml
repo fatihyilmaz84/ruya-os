@@ -149,32 +149,24 @@ DialogCard {
         horizontalAlignment: Text.AlignHCenter
     }
 
-    Row {
-        id: buttons
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: Theme.spaceM * dialog.u
+    DialogButtonRow {
+        u: dialog.u
+        fullWidth: dialog.contentMax
 
         DialogButton {
             id: cancelButton
             objectName: "powerCancel"
             u: dialog.u
-            fixedWidth: true
             text: qsTr("Cancel")
             onActivated: dialog.cancel()
-            Keys.onRightPressed: { Sfx.navigate(); confirmButton.forceActiveFocus() }
         }
 
-        // The action pill grows with its label and stops where the card's room (minus its padding) stops; beyond that
-        // the label elides on the right, the full text stays in the accessible name.
         DialogButton {
-            id: confirmButton
             objectName: "powerConfirm"
             u: dialog.u
             kind: dialog.action === "suspend" || (dialog.action === "custom" && !dialog.customDestructive) ? "neutral" : "danger"
-            maxWidth: Math.max(cancelButton.cancelWidth, dialog.room - 2 * dialog.paddingX - cancelButton.cancelWidth - Theme.spaceM * dialog.u)
             text: dialog.confirmName
             onActivated: dialog.confirm()
-            Keys.onLeftPressed: { Sfx.navigate(); cancelButton.forceActiveFocus() }
         }
     }
 

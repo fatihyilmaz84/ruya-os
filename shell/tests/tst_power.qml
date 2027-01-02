@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import RuyaShell
 import "HubKeys.js" as HubKeys
+import "DialogPills.js" as DialogPills
 
 // Power: the Power page, the confirmation dialog and the Guide overlay's power choices. The
 // mock backend only records the requested action (Power.lastAction), so nothing is powered
@@ -218,35 +219,32 @@ Item {
         }
 
         // What is wrong with the buttons' place inside the dialog at the size the shell really
-        // gives it ("" when nothing). Row and Column lay out on the next frame: callers wait.
+        // gives it ("" when nothing). The row lays out on the next frame: callers wait.
         function buttonsProblem(dialog) {
             const panel = findChild(dialog, "powerConfirmPanel")
-            const confirm = find("powerConfirm")
-            const cancel = find("powerCancel")
-            const label = findChild(dialog, "powerConfirmLabel")
-            const c = confirm.mapToItem(dialog, 0, 0)
-            const k = cancel.mapToItem(dialog, 0, 0)
+            const row = find("powerConfirm").parent
             const p = panel.mapToItem(dialog, 0, 0)
-            const dims = [k.x, c.x, confirm.width, p.x, panel.width, dialog.width, dialog.u].join(",")
+            const q = panel.mapToItem(dialog, panel.width, panel.height)
+            const dims = [p.x, p.y, q.x, q.y, dialog.width, dialog.height, dialog.u].join(",")
             if (!(dialog.u > 0.5))
                 return "no real scale " + dims
-            if (!(p.x >= 0 && p.x + panel.width <= dialog.width + 0.5))
+            if (!(p.x >= 0 && p.y >= 0 && q.x <= dialog.width + 0.5 && q.y <= dialog.height + 0.5))
                 return "the card is outside the window " + dims
-            if (!(k.x >= p.x && c.x + confirm.width <= p.x + panel.width + 0.5))
-                return "a button is outside the card " + dims
-            if (!(k.x + cancel.width <= c.x))
-                return "the buttons overlap " + dims
-            if (!(label.width <= confirm.width + 0.5 && label.x >= 0))
-                return "the label is outside its button " + dims
-            return ""
+            for (const pill of row.shown) {
+                const a = pill.mapToItem(dialog, 0, 0)
+                const b = pill.mapToItem(dialog, pill.width, pill.height)
+                if (!(a.x >= p.x - 0.5 && a.y >= p.y - 0.5 && b.x <= q.x + 0.5 && b.y <= q.y + 0.5))
+                    return "a button is outside the card " + [a.x, a.y, b.x, b.y, dims].join(",")
+            }
+            return DialogPills.problem(tc, row)
         }
 
         function checkButtonsInside(dialog, what) {
             tryVerify(() => buttonsProblem(dialog) === "", 2000, what + ": " + buttonsProblem(dialog))
         }
 
-        // T-194: the longest names (English and Turkish) still fit the dialog; beyond the room
-        // the label elides and the full text stays in the accessible name.
+        // T-194: the longest names (English and Turkish) fit the dialog; beyond the room of one row the
+        // buttons stack, and beyond that the label wraps: it is never cut (RUY-2534).
         function test_longest_names_fit_the_dialog() {
             openPowerPage()
             const dialog = find("powerConfirmDialog")
@@ -265,7 +263,6 @@ Item {
                 tryVerify(() => find("powerCancel").activeFocus, 2000)
                 tryCompare(label, "text", name)
                 checkButtonsInside(dialog, name)
-                verify(!label.truncated, name + ": fits without eliding")
                 dialog.cancel()
                 tryVerify(() => !dialog.shown)
             }
@@ -275,7 +272,7 @@ Item {
             dialog.open("custom")
             tryVerify(() => find("powerCancel").activeFocus, 2000)
             checkButtonsInside(dialog, "absurd name")
-            verify(label.truncated, "the label elides when there is no room")
+            verify(label.lineCount > 1, "the label wraps when there is no room")
             compare(find("powerConfirm").Accessible.name, absurd, "the name keeps the whole text")
             dialog.cancel()
             tryVerify(() => !dialog.shown)

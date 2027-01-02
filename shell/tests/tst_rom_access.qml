@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import RuyaShell
+import "DialogPills.js" as DialogPills
 import "HubKeys.js" as HubKeys
 import "ItemTexts.js" as ItemTexts
 
@@ -480,7 +481,7 @@ Item {
             openApp(retro)
             ask("all", {})
             waitCard()
-            verify(!card().stacked)
+            verify(!find("accessCardButtons").stacked)
             keyClick(Qt.Key_Left)
             verify(find("accessCard_deny").activeFocus)
             keyClick(Qt.Key_Left)
@@ -500,7 +501,8 @@ Item {
             openApp(retro)
             ask("all", {})
             waitCard()
-            tryVerify(() => card().stacked, 2000, "the three pills do not fit in a row at 200 %")
+            tryVerify(() => find("accessCardButtons").stacked, 2000, "the three pills do not fit in a row at 200 %")
+            compare(DialogPills.problem(tc, find("accessCardButtons")), "", "each is whole")
             keyClick(Qt.Key_Up)
             verify(find("accessCard_deny").activeFocus)
             keyClick(Qt.Key_Down)
@@ -1047,7 +1049,7 @@ Item {
             if (board.limit) {
                 // The toast over the app with "Don't interrupt games" on (the default): it shows at once (RUY-1772).
                 Platform.mockAccessFault("limit-reached")
-                keyClick(card().stacked ? Qt.Key_Down : Qt.Key_Right)   // to Always allow (stacked in Turkish at 720p)
+                keyClick(find("accessCardButtons").stacked ? Qt.Key_Down : Qt.Key_Right)   // to Always allow (stacked in Turkish at 720p)
                 tryVerify(() => find("accessCard_always").activeFocus)
                 keyClick(Qt.Key_Return)
                 tryVerify(() => toastTexts().length > 0)
