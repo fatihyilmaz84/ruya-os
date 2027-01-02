@@ -858,6 +858,24 @@ Item {
             assertTheTop("after Back and forward")
         }
 
+        // Nothing guarantees a turn of the event loop between Back and forward, and the pane's deferred relayout needs
+        // one: here there is none at all, so only entering the step itself can have placed the view.
+        function test_the_step_entered_again_at_once_opens_at_its_top() {
+            openLow(0.1)
+            typeName("Owner")
+            focused("setupCreateRow")
+            keyClick(Qt.Key_Up)
+            focused("setupLookRow")
+            stands()
+            verify(!inPane("setupAdminTitle") || !inPane("setupAdminProgress"), "left scrolled")
+            setup().back()
+            setup().next()
+            compare(setup().step, 4)
+            focused("setupCreateRow")
+            stands()
+            assertTheTop("after Back and forward at once")
+        }
+
         function test_a_restarted_wizard_opens_the_step_at_its_top() {
             openLow(0.1)
             keyClick(Qt.Key_Down)
