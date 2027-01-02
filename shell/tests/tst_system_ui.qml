@@ -673,8 +673,9 @@ Item {
             const mira = { tint: ProfileLooks.color("teal").value, picture: ProfileLooks.avatar("rabbit").picture }
             const ada = Profiles.profiles[1]
             const detail = NamedToasts.tryAgain
+            const guest = data.lang === "en" ? "Guest" : "Misafir"     // WhosPlaying's words
             Notifications.showNamed(NamedToasts.profileCreated, "Mira", "success", "", "", "", { person: mira })
-            Notifications.showNamed(NamedToasts.couldNotJoin, qsTr("Guest"), "error", "", "", detail,
+            Notifications.showNamed(NamedToasts.couldNotJoin, guest, "error", "", "", detail,
                                     { person: { guest: true } })
             if (data.size !== 200)
                 Notifications.showNamed(NamedToasts.couldNotJoin, ada.name, "error", "", "", detail, { person: ada })
@@ -691,7 +692,7 @@ Item {
             tryCompare(NotificationCentre, "dontInterruptGames", false)
             Notifications.front = "app"
             Notifications.showNamed(NamedToasts.couldNotJoin, ada.name, "error", "", "", detail, { person: Profiles.profiles[1] })
-            Notifications.showNamed(NamedToasts.couldNotJoin, qsTr("Guest"), "error", "", "", detail,
+            Notifications.showNamed(NamedToasts.couldNotJoin, guest, "error", "", "", detail,
                                     { person: { guest: true } })
             tryVerify(tc.cardsAtRest, 5000, "the compact cards are shown")
             wait(600)
