@@ -605,6 +605,16 @@ FocusScope {
         return visible && enabled ? focusableRows() : settingRows()
     }
 
+    // The view back at the pane's top, for a pane that is shown afresh and may have no row of its own to place it
+    // (a step of first setup entered again with the focus on the button under the pane). Whoever shows it asks:
+    // a hidden pane's deferred relayout also ends at the top, but only if the event loop turns before it is shown
+    // again. Internal (RUY-2542).
+    function showTop() {
+        const list = laidOutRows()
+        flick.contentY = list.length > 0 ? topOf(list[0]) : 0
+        updateView()
+    }
+
     // Lays the rows out now. A Column lays out when its window next polishes it, and a pane whose
     // rows are created after the page opened (a Repeater over data, T-226) was seen to stay unlaid
     // (every row at y 0, the viewport one row high) in a real window until the next repaint:

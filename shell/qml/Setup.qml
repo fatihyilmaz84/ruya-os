@@ -125,6 +125,7 @@ FocusScope {
             enterZone()
         } else if (step === stepAdmin) {
             adminPane.reflow()
+            adminPane.showTop()     // not the scroll it was left with: with a name given, no row of it places the view
             if (nameGiven) {
                 createRow.forceActiveFocus()
             } else {
