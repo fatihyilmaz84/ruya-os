@@ -495,7 +495,7 @@ Item {
         }
 
         // RUY-2370, against the boards `Toasts` and `Home` (docs/design/profile-look): a card with no detail, one
-        // with a line of detail and one whose detail wraps (at 200 % it waits: only two cards show there).
+        // with a line of detail and one whose detail wraps (not at 200 %, where two cards and no chip fit).
         function test_zz_screenshots_cards_data() {
             const rows = []
             for (const lang of ["en", "tr"]) {
@@ -520,9 +520,11 @@ Item {
             Notifications.show(en ? "Mira was created" : "Mira oluşturuldu", "success")
             Notifications.show(en ? "Ada could not join" : "Ada katılamadı", "error", "", "",
                                en ? "Try again." : "Yeniden deneyin.")
-            Notifications.show(en ? "Crashy could not start" : "Crashy başlatılamadı", "error", "", "",
-                               NamedToasts.launchFailedDetail("launch.rom_unavailable") + " " + NamedToasts.tryAgain)
-            tryVerify(() => find("toastLayer").visibleCount >= 2 && toastItem(1).opacity === 1 && toastItem(1).x === 0, 5000)
+            if (data.size !== 200)
+                Notifications.show(en ? "Crashy could not start" : "Crashy başlatılamadı", "error", "", "",
+                                   NamedToasts.launchFailedDetail("launch.rom_unavailable") + " " + NamedToasts.tryAgain)
+            tryVerify(() => find("toastLayer").visibleCount === Notifications.model.count
+                            && toastItem(1).opacity === 1 && toastItem(1).x === 0, 5000, "every card is shown")
             wait(600)                                   // the cards' entrance and Home's fades
             grabImage(tc.shell).save(shotsDir + "/14e-toast-cards-" + data.tag + ".png")
         }
