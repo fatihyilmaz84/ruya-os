@@ -12043,7 +12043,7 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+225"/>
         <source>Join in or switch to %1?</source>
-        <translation>Oyuna katılmak mı, %1 profiline geçmek mi?</translation>
+        <translation>Katılmak mı, %1 profiline geçmek mi?</translation>
     </message>
     <message>
         <location line="+0"/>

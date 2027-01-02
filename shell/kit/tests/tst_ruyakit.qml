@@ -140,6 +140,8 @@ Item {
                 return { line: boxedLine }
             if (name === "FocusReturn")
                 return { owner: root }
+            if (name === "DialogButtonRow")
+                return { fullWidth: 1180 }
             if (name !== "ThemeSet")
                 return {}
             const set = Themes.byKey(Themes.defaultKey)
