@@ -163,24 +163,29 @@ Item {
                 verify(!row.stacked, "side by side, as before")
         }
 
-        // The buttons that stack, over the console: the reset of RUY-2534's report and a long name, at 720p, 200 %, 10 %.
-        function test_zz_screenshots_data() {
-            const pick = tag => tc.questions.find(q => q.tag === tag)
-            return [{ tag: "reset-controls-tr", question: pick("reset controls"), lang: "tr" },
-                    { tag: "delete-profile-en", question: pick("delete a profile"), lang: "en" },
-                    { tag: "forget-device-tr", question: pick("forget a device"), lang: "tr" }]
-        }
-        function test_zz_screenshots(data) {
+        // The buttons that stack, over the console: the reset of RUY-2534's report and two long names, at 720p, 200 %, 10 %.
+        function test_zz_screenshots() {
             if (!shotsDir)
                 skip("set RUYA_SHOTS_DIR to save screenshots")
-            screen(true, data.lang)
+            screen(true, "en")
+            Profiles.lock()
             const shell = createTemporaryObject(shellComponent, host)
             shell.forceActiveFocus()
-            tryVerify(() => findChild(shell, "profileList") !== null && Profiles.profiles.length === 3)
-            const q = ask(data.question, findChild(shell, "modalLayer"))
-            tryVerify(() => q.safe.activeFocus && q.dialog.opacity === 1, 2000)
-            wait(600)
-            grabImage(shell).save(shotsDir + "/dialog-buttons-" + data.tag + ".png")
+            tryVerify(() => Profiles.profiles.length === 3)
+            Profiles.switchTo("p2", "")                 // signed in: a question stands over the console, not the picker
+            tryVerify(() => findChild(shell, "homePlay") !== null && findChild(shell, "homePlay").activeFocus, 2000)
+            for (const shot of [{ tag: "reset-controls-tr", question: "reset controls", lang: "tr" },
+                                { tag: "delete-profile-en", question: "delete a profile", lang: "en" },
+                                { tag: "forget-device-tr", question: "forget a device", lang: "tr" }]) {
+                DeviceSettings.language = shot.lang
+                const q = ask(tc.questions.find(question => question.tag === shot.question), findChild(shell, "modalLayer"))
+                tryVerify(() => q.safe.activeFocus, 2000)
+                tryCompare(q.dialog, "opacity", 1)
+                wait(600)
+                grabImage(shell).save(shotsDir + "/dialog-buttons-" + shot.tag + ".png")
+                q.dialog.close()
+                tryVerify(() => !q.dialog.visible, 2000)
+            }
         }
 
         // The edge of the rule: the two pills and the gap stand in one row up to the card's room, not a pixel past it.
