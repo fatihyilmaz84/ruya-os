@@ -6643,7 +6643,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>ManagedProfilePage</name>
     <message>
-        <location filename="../qml/ManagedProfilePage.qml" line="+75"/>
+        <location filename="../qml/ManagedProfilePage.qml" line="+77"/>
         <source>PIN set</source>
         <translation>PIN ayarlı</translation>
     </message>
@@ -7203,7 +7203,27 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+204"/>
+        <location filename="../qml/Notifications.qml" line="+208"/>
+        <source>Success</source>
+        <translation>Başarılı</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Warning</source>
+        <translation>Uyarı</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Error</source>
+        <translation>Hata</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Information</source>
+        <translation>Bilgi</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Just now</source>
         <translation>Şimdi</translation>
     </message>
@@ -8871,7 +8891,7 @@ Bu geri alınamaz.</translation>
         <translation>Önce bir ad girin.</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+74"/>
         <location line="+2"/>
         <source>Name</source>
         <translation>Ad</translation>
@@ -9771,7 +9791,7 @@ Bu geri alınamaz.</translation>
         <translation>Geri</translation>
     </message>
     <message>
-        <location line="+126"/>
+        <location line="+127"/>
         <source>Enter a name first.</source>
         <translation>Önce bir ad girin.</translation>
     </message>
@@ -9815,18 +9835,18 @@ Bu geri alınamaz.</translation>
     <message>
         <location line="+17"/>
         <location line="+64"/>
-        <location line="+184"/>
+        <location line="+185"/>
         <source>Press A to continue</source>
         <translation>Devam etmek için A&apos;ya basın</translation>
     </message>
     <message>
-        <location line="-425"/>
+        <location line="-426"/>
         <location line="+228"/>
         <source>Network</source>
         <translation>Ağ</translation>
     </message>
     <message>
-        <location line="-406"/>
+        <location line="-407"/>
         <source>Try again</source>
         <translation>Yeniden dene</translation>
     </message>
@@ -9838,7 +9858,7 @@ Bu geri alınamaz.</translation>
         <translation>Atla</translation>
     </message>
     <message>
-        <location line="+166"/>
+        <location line="+167"/>
         <location line="+94"/>
         <source>Connect a controller</source>
         <translation>Bir kontrolcü bağlayın</translation>
@@ -9869,7 +9889,7 @@ Bu geri alınamaz.</translation>
         <translation>Ağ kurulumu daha sonra gelecek. Kablolu bağlantı herhangi bir kurulum olmadan çalışır.</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+53"/>
         <source>Create your profile</source>
         <translation>Profilinizi oluşturun</translation>
     </message>
@@ -9904,8 +9924,8 @@ Bu geri alınamaz.</translation>
         <translation>Saat dilimi ayarlanamadı. Daha sonra Ayarlar &gt; Sistem&apos;den değiştirebilirsiniz.</translation>
     </message>
     <message>
-        <location line="-434"/>
-        <location line="+412"/>
+        <location line="-435"/>
+        <location line="+413"/>
         <source>You&apos;re all set</source>
         <translation>Her şey hazır</translation>
     </message>
@@ -9923,7 +9943,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1150"/>
+        <location filename="../qml/Shell.qml" line="+1152"/>
         <source>Could not %1</source>
         <translation>%1 işlemi yapılamadı</translation>
     </message>
@@ -10393,12 +10413,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+11"/>
-        <location line="+118"/>
+        <location line="+122"/>
         <source>In %1 · Out %2</source>
         <translation>Giriş %1 · Çıkış %2</translation>
     </message>
     <message>
-        <location line="-108"/>
+        <location line="-112"/>
         <source>Stick</source>
         <translation>Çubuk</translation>
     </message>
@@ -10414,7 +10434,7 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="+44"/>
-        <location line="+96"/>
+        <location line="+100"/>
         <source>Connect a controller to see the stick move.</source>
         <translation>Çubuğun hareketini görmek için bir kontrolcü bağlayın.</translation>
     </message>
@@ -11726,14 +11746,14 @@ Bu geri alınamaz.</translation>
         <translation>%%1 kaldı</translation>
     </message>
     <message numerus="yes">
-        <location line="+340"/>
+        <location line="+338"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>Bildirimlerde %n tane daha</numerusform>
         </translation>
     </message>
     <message>
-        <location line="-302"/>
+        <location line="-300"/>
         <source>Safe to remove</source>
         <translation>Çıkarmak güvenli</translation>
     </message>
@@ -11928,7 +11948,7 @@ Bu geri alınamaz.</translation>
 <context>
     <name>WhosPlaying</name>
     <message>
-        <location filename="../qml/WhosPlaying.qml" line="+178"/>
+        <location filename="../qml/WhosPlaying.qml" line="+179"/>
         <location line="+349"/>
         <source>Guest</source>
         <translation>Misafir</translation>
@@ -11941,12 +11961,12 @@ Bu geri alınamaz.</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+1058"/>
+        <location line="+1059"/>
         <source>Not now</source>
         <translation>Şimdi değil</translation>
     </message>
     <message>
-        <location line="-1057"/>
+        <location line="-1058"/>
         <source>Back</source>
         <translation>Geri</translation>
     </message>
@@ -12006,7 +12026,7 @@ Bu geri alınamaz.</translation>
         <translation>%1 profiline geçer.</translation>
     </message>
     <message>
-        <location line="+513"/>
+        <location line="+514"/>
         <source>Try again.</source>
         <translation>Yeniden deneyin.</translation>
     </message>

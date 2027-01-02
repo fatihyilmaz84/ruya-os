@@ -53,6 +53,7 @@ Item {
                 Notifications.dismiss(Notifications.model.get(0).toastId)
             Notifications.pending = []
             NotificationCentre.mockReset()
+            Profiles.resetMockForTests("seeded")
             tryCompare(NotificationCentre, "dontInterruptGames", true)
         }
 
@@ -180,6 +181,121 @@ Item {
             tryVerify(() => Notifications.model.count === 3)
             tryVerify(() => child(toastItem(2), "toastIcon").name === "pad_xbox_series", 2000, "a device icon wins")
             verify(child(toastItem(2), "toastBadge").width > 0)
+        }
+
+        // A toast about a person (04 §5.19, RUY-2368): their disc is the badge, the status a small glyph over its edge.
+        // `person` is what Notifications.show takes; p2 is Ada (red), who has no picture until a row gives her one.
+        function test_toast_person_data() {
+            const fox = ProfileLooks.avatar("fox").picture
+            const teal = ProfileLooks.color("teal").value
+            const red = ProfileLooks.color("red").value
+            const rows = [
+                { tag: "a person in the list", person: () => Profiles.profiles[1], avatar: "fox", fill: red, picture: fox },
+                { tag: "a person with their letter", person: () => Profiles.profiles[1], fill: red, letter: "A" },
+                { tag: "an avatar nobody knows", person: () => Profiles.profiles[1], avatar: "unicorn", fill: red, letter: "A" },
+                { tag: "a person who is not in the list any more", person: () => ({ id: "p9", tint: teal, picture: fox }),
+                  fill: teal, letter: "A" },
+                { tag: "a look without an id", person: () => ({ tint: teal, picture: fox }), fill: teal, picture: fox },
+                { tag: "a guest", person: () => ({ guest: true }), fill: Theme.guestGrey, guest: true }
+            ]
+            const compact = rows.map(r => Object.assign({}, r, { tag: r.tag + ", compact", compact: true }))
+            return rows.concat(compact)
+        }
+        function test_toast_person(data) {
+            signInAsAda()
+            Notifications.durationMs = 60000
+            Profiles.mockSetAvatar("p2", data.avatar ?? "")
+            tryVerify(() => Profiles.profiles[1].avatar === (data.avatar ?? ""))
+            if (data.compact) {
+                NotificationCentre.setDontInterruptGames(false)
+                tryCompare(NotificationCentre, "dontInterruptGames", false)
+                Notifications.front = "app"
+            }
+            Notifications.show("Ada could not join", "error", "", "", "", { subject: "Ada", person: data.person() })
+            tryCompare(Notifications.model, "count", 1)
+            const u = find("toastLayer").u
+            const t = toastItem(0)
+            tryVerify(() => t.started && t.opacity === 1 && t.x === 0)
+            const badge = child(t, "toastBadge")
+            const person = child(t, "toastPerson")
+            const mark = child(t, "toastMark")
+            const icon = child(t, "toastIcon")
+            const size = (data.compact ? 48 : 64) * u
+
+            compare(badge.width, size)
+            compare(badge.color.a, 0, "no status fill under the disc")
+            verify(person.visible)
+            compare(person.width, size)
+            compare(person.guest, data.guest === true)
+            fuzzyCompare(person.color, Qt.color(data.fill), 0)
+            compare(person.picture.toString(), data.picture ?? "")
+            const picture = findChild(person, "personPicture")
+            const letter = findChild(person, "personInitial")
+            const glyph = findChild(person, "personGlyph")
+            compare(letter.visible, data.letter !== undefined)
+            compare(glyph.visible, data.guest === true)
+            if (data.letter !== undefined)
+                compare(letter.text, data.letter)
+            if (data.picture !== undefined)
+                tryCompare(picture, "status", Image.Ready)
+
+            // The status: a dot of the card's colour, 8 u out over the disc's bottom right edge.
+            compare(mark.width, (data.compact ? 24 : 32) * u)
+            fuzzyCompare(mark.color, Theme.toastBackground, 0)
+            compare(mark.x + mark.width, size + 8 * u)
+            compare(mark.y + mark.height, size + 8 * u)
+            compare(icon.size, data.compact ? 24 : 32)
+            compare(icon.name, "error")
+            fuzzyCompare(icon.color, Theme.toastError, 0)
+            compare(badge.Accessible.name, "Error")
+        }
+
+        // Every other toast has its badge as before: the kind's fill under a glyph in the middle, no disc, and its
+        // status spoken.
+        function test_toast_of_nobody_keeps_its_badge_data() {
+            return [{ tag: "info", said: "Information" }, { tag: "success", said: "Success" },
+                    { tag: "warning", said: "Warning" }, { tag: "error", said: "Error" }]
+        }
+        function test_toast_of_nobody_keeps_its_badge(data) {
+            Notifications.durationMs = 60000
+            Notifications.show("Title", data.tag)
+            tryCompare(Notifications.model, "count", 1)
+            const u = find("toastLayer").u
+            const t = toastItem(0)
+            const badge = child(t, "toastBadge")
+            const mark = child(t, "toastMark")
+            verify(!child(t, "toastPerson").visible)
+            fuzzyCompare(badge.color, Theme.toastBadgeFill(data.tag), 0)
+            compare(mark.width, badge.width)
+            compare(mark.x, 0)
+            compare(mark.y, 0)
+            compare(mark.color.a, 0)
+            compare(child(t, "toastIcon").size, Theme.iconM)
+            compare(badge.Accessible.name, data.said)
+        }
+
+        // The person stays with their toast when it goes back to wait and shows again, and the card follows the record:
+        // a new avatar at once, the letter once they are deleted.
+        function test_toast_person_follows_the_record() {
+            signInAsAda()
+            Notifications.durationMs = 60000
+            NotificationCentre.setDontInterruptGames(true)
+            Notifications.show("Sam could not join", "error", "", "", "", { subject: "Sam", person: Profiles.profiles[2] })
+            tryCompare(Notifications.model, "count", 1)
+            Notifications.front = "app"                      // not for a game in front: it waits
+            tryCompare(Notifications.model, "count", 0)
+            Notifications.front = ""
+            tryCompare(Notifications.model, "count", 1)
+            tryVerify(() => find("toastList").count === 1)
+            const person = () => child(toastItem(0), "toastPerson")
+            tryVerify(() => person() !== null && person().visible, 2000, "still about Sam")
+            compare(person().picture.toString(), "")
+            Profiles.mockSetAvatar("p3", "fox")
+            tryVerify(() => person().picture.toString() === ProfileLooks.avatar("fox").picture, 2000)
+            Profiles.deleteProfile("p1", "1234", "p3")
+            tryVerify(() => Profiles.profiles.length === 2)
+            compare(person().picture.toString(), "")
+            verify(findChild(person(), "personInitial").visible)
         }
 
         // The visible items under `item` that lie as a thin band along the bottom edge of `card`: a timer line,
@@ -517,8 +633,8 @@ Item {
             signInAsAda()
             const en = data.lang === "en"
             Notifications.durationMs = 60000
-            Notifications.show(en ? "Mira was created" : "Mira oluşturuldu", "success")
-            Notifications.show(en ? "Ada could not join" : "Ada katılamadı", "error", "", "",
+            Notifications.show(en ? "Display settings reset" : "Ekran ayarları sıfırlandı", "success")
+            Notifications.show(en ? "Could not close Crashy" : "Crashy kapatılamadı", "error", "", "",
                                en ? "Try again." : "Yeniden deneyin.")
             if (data.size !== 200)
                 Notifications.show(en ? "Crashy could not start" : "Crashy başlatılamadı", "error", "", "",
@@ -527,6 +643,59 @@ Item {
                             && toastItem(1).opacity === 1 && toastItem(1).x === 0, 5000, "every card is shown")
             wait(600)                                   // the cards' entrance and Home's fades
             grabImage(tc.shell).save(shotsDir + "/14e-toast-cards-" + data.tag + ".png")
+        }
+
+        // Every card of the model is shown, at rest, with its person's picture (if it has one) decoded.
+        function cardsAtRest() {
+            for (let i = 0; i < Notifications.model.count; ++i) {
+                const card = toastItem(i)
+                const picture = findChild(card, "personPicture")
+                if (!card.started || card.opacity !== 1 || card.x !== 0
+                        || (picture.source.toString() !== "" && picture.status !== Image.Ready))
+                    return false
+            }
+            return find("toastLayer").visibleCount === Notifications.model.count
+        }
+
+        // RUY-2368, against the board `Toasts`: a person with an avatar, one with the letter and a guest; then the
+        // compact card over a game (not at 200 %, where two full cards fit).
+        function test_zz_screenshots_people_data() { return test_zz_screenshots_cards_data() }
+        function test_zz_screenshots_people(data) {
+            if (!shotsDir)
+                skip("set RUYA_SHOTS_DIR to save screenshots")
+            host.width = data.height * 16 / 9
+            host.height = data.height
+            DeviceSettings.theme = data.theme
+            DeviceSettings.language = data.lang
+            Display.setUiScale(data.size)
+            signInAsAda()
+            Notifications.durationMs = 60000
+            const mira = { tint: ProfileLooks.color("teal").value, picture: ProfileLooks.avatar("rabbit").picture }
+            const ada = Profiles.profiles[1]
+            const detail = NamedToasts.tryAgain
+            Notifications.showNamed(NamedToasts.profileCreated, "Mira", "success", "", "", "", { person: mira })
+            Notifications.showNamed(NamedToasts.couldNotJoin, qsTr("Guest"), "error", "", "", detail,
+                                    { person: { guest: true } })
+            if (data.size !== 200)
+                Notifications.showNamed(NamedToasts.couldNotJoin, ada.name, "error", "", "", detail, { person: ada })
+            tryVerify(tc.cardsAtRest, 5000, "every card is shown")
+            wait(600)                                   // the cards' entrance and Home's fades
+            grabImage(tc.shell).save(shotsDir + "/14f-toast-people-" + data.tag + ".png")
+            if (data.size === 200)
+                return
+            clearToasts()
+            tryVerify(() => find("toastList").count === 0, 5000, "the full cards are gone")
+            Profiles.mockSetAvatar("p2", "fox")
+            tryVerify(() => Profiles.profiles[1].avatar === "fox")
+            NotificationCentre.setDontInterruptGames(false)
+            tryCompare(NotificationCentre, "dontInterruptGames", false)
+            Notifications.front = "app"
+            Notifications.showNamed(NamedToasts.couldNotJoin, ada.name, "error", "", "", detail, { person: Profiles.profiles[1] })
+            Notifications.showNamed(NamedToasts.couldNotJoin, qsTr("Guest"), "error", "", "", detail,
+                                    { person: { guest: true } })
+            tryVerify(tc.cardsAtRest, 5000, "the compact cards are shown")
+            wait(600)
+            grabImage(tc.shell).save(shotsDir + "/14g-toast-people-over-app-" + data.tag + ".png")
         }
 
         function test_zz_screenshots_tr() {

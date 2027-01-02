@@ -53,7 +53,9 @@ PersonPage {
             target: body.manageFlow
             function onFinished(id, status, attemptsLeft, retryAfterSecs) {
                 if (status === "ok") {
-                    Notifications.showNamed(NamedToasts.profileDeleted, body.manageFlow.targetName, "success")
+                    // No id: the person is in no list any more, and the toast shows how they looked.
+                    Notifications.showNamed(NamedToasts.profileDeleted, body.manageFlow.targetName, "success", "", "", "",
+                                            { person: { tint: page.last.tint, picture: page.last.picture } })
                 } else {
                     Sfx.back()
                     body.report(body.describe(status, attemptsLeft, retryAfterSecs), true)

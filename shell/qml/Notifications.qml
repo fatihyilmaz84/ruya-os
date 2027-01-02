@@ -39,7 +39,8 @@ QtObject {
     property int durationMs: NotificationCentre.toastSeconds * 1000
 
     // Toasts on screen, oldest first: { toastId, text, kind, iconText, iconName, detail, footer,
-    // footerAction, footerIcon, sticky, key, urgency, subject, detailSubject }.
+    // footerAction, footerIcon, sticky, key, urgency, subject, detailSubject, answersPlayer, about, personId,
+    // personTint, personPicture } (`entryOf`).
     readonly property ListModel model: ListModel {}
     readonly property int pendingCount: pending.length
     readonly property int shownCount: shown        // toasts that have appeared, ever
@@ -171,11 +172,23 @@ QtObject {
             return false
         return entry.kind === "error" || entry.kind === "warning"
     }
-    // A toast on screen as a queue entry again (what a toast that goes back to the queue is).
+    // A toast's roles, of a queue entry and of a row of the model (which is a queue entry again when it goes back
+    // to wait): the model takes its roles from the first row, so every row names all of them.
     function entryOf(t) {
         return { text: t.text, kind: t.kind, iconText: t.iconText, iconName: t.iconName, detail: t.detail,
                  footer: t.footer, footerAction: t.footerAction, footerIcon: t.footerIcon, sticky: t.sticky,
-                 key: t.key, urgency: t.urgency, subject: t.subject, detailSubject: t.detailSubject, answersPlayer: t.answersPlayer }
+                 key: t.key, urgency: t.urgency, subject: t.subject ?? "", detailSubject: t.detailSubject ?? "",
+                 answersPlayer: t.answersPlayer === true, about: t.about ?? "", personId: t.personId ?? "",
+                 personTint: t.personTint ?? "", personPicture: t.personPicture ?? "" }
+    }
+    // Whom a toast is about (04 §5.19 "Toasts about a person"), as roles of its entry. `person` is the profile's
+    // record ({ id, tint, picture }); without an id, the look of somebody who is not followed in the list (a profile
+    // just made, or just deleted); { guest: true } for a temporary guest.
+    function personRoles(person) {
+        if (!person)
+            return {}
+        return { about: person.guest === true ? "guest" : "person", personId: person.id ?? "",
+                 personTint: person.tint ?? "", personPicture: person.picture ?? "" }
     }
     // The toasts that may not show any more, and the last ones of those there is no room for, wait again.
     function requeue() {
@@ -188,6 +201,12 @@ QtObject {
             model.remove(i)
         }
         pending = back.concat(pending)
+    }
+
+    // The spoken word of a toast's kind (its status is otherwise a glyph and a colour).
+    function kindWord(kind) {
+        return kind === "success" ? qsTr("Success") : kind === "warning" ? qsTr("Warning")
+                                  : kind === "error" ? qsTr("Error") : qsTr("Information")
     }
 
     // The glyph of a kind, for an item or a toast that names none of its own.
@@ -289,6 +308,7 @@ QtObject {
     // "critical"`, which means the system is at risk), and `subject`: the part of `text` that is a name from
     // outside, which the toast shortens when the line is too narrow (use showNamed); `detailSubject`: the same of `detail`.
     // `only`: "item" shows no toast (another one has just said it), "toast" keeps no item; else both.
+    // `person`: the toast is about them and shows their disc (`personRoles`); `subject` is their name.
     function show(text, kind, iconText, iconName, detail, options) {
         const k = normalKind(kind)
         const o = options ?? {}
@@ -299,10 +319,12 @@ QtObject {
         if (o.only === "item")
             return
         const link = linkFooter(o.actions)
-        enqueue({ text: text, kind: k, iconText: iconText ?? "", iconName: iconName ?? "",
-                  detail: detail ?? "", footer: link, footerAction: "", footerIcon: link !== "" ? "notifications" : "",
-                  sticky: false, key: "", urgency: o.urgency ?? "normal", subject: o.subject ?? "",
-                  detailSubject: o.detailSubject ?? "", answersPlayer: o.answersPlayer === true })
+        enqueue(Object.assign({ text: text, kind: k, iconText: iconText ?? "", iconName: iconName ?? "",
+                                detail: detail ?? "", footer: link, footerAction: "",
+                                footerIcon: link !== "" ? "notifications" : "", sticky: false, key: "",
+                                urgency: o.urgency ?? "normal", subject: o.subject ?? "",
+                                detailSubject: o.detailSubject ?? "", answersPlayer: o.answersPlayer === true },
+                              personRoles(o.person)))
     }
 
     // A title about one named thing ("%1 is busy", "Could not close %1"): `format` is the translated title
@@ -375,11 +397,7 @@ QtObject {
                 break
             const next = pending[at]
             pending = pending.slice(0, at).concat(pending.slice(at + 1))
-            model.append({ toastId: nextId++, text: next.text, kind: next.kind, iconText: next.iconText,
-                           iconName: next.iconName, detail: next.detail, footer: next.footer,
-                           footerAction: next.footerAction, footerIcon: next.footerIcon, sticky: next.sticky,
-                           key: next.key, urgency: next.urgency, subject: next.subject ?? "",
-                           detailSubject: next.detailSubject ?? "", answersPlayer: next.answersPlayer === true })
+            model.append(Object.assign({ toastId: nextId++ }, entryOf(next)))
             shown += 1
             if (!NotificationCentre.sounds)
                 continue

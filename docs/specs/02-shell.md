@@ -648,7 +648,7 @@ import, and only an admin's; that is asked again when the player confirms. The a
 
 A request that ends (its time is over, its app closed, another profile) takes its card along, and nothing changes.
 
-### 1.13 Your profile (approved by the owner, 2026-12-27, RUY-2353; **target: the service is built (RUY-74) and a person's look is drawn everywhere they are shown today, the toasts apart (RUY-2481); Edit profile, its sheet and the look in Add profile are built (RUY-2360), and first setup (RUY-2482); the toasts (RUY-2368) are not**; look, numbers and copy in `04-design-system.md` 5.19; canvas "RuyaOS Your Profile", https://claude.ai/artifact/6MToS2wYA3ApYWKeL1xEyj, export `docs/design/profile-look/`)
+### 1.13 Your profile (approved by the owner, 2026-12-27, RUY-2353; **built: the service (RUY-74), a person's look everywhere they are shown (RUY-2481), Edit profile, its sheet and the look in Add profile (RUY-2360), first setup (RUY-2482) and the toasts about a person (RUY-2368)**; look, numbers and copy in `04-design-system.md` 5.19; canvas "RuyaOS Your Profile", https://claude.ai/artifact/6MToS2wYA3ApYWKeL1xEyj, export `docs/design/profile-look/`)
 
 A person makes their profile their own with four things: a **name** for this console, an optional **player name** that games may see, an **avatar** and a **colour**. There is no online account. Wallpaper and theme per profile are a later design (RUY-2356), as is what a game asks (RUY-2355).
 

@@ -1467,6 +1467,10 @@ Item {
             compare(Notifications.model.get(0).text, "Ada could not join")
             compare(Notifications.model.get(0).detail, "Try again.")
             compare(Notifications.model.get(0).kind, "error")
+            // About Ada: her disc, with the letter as she has no avatar (RUY-2368).
+            compare(Notifications.model.get(0).about, "person")
+            compare(Notifications.model.get(0).personId, "p2")
+            compare(Notifications.model.get(0).personTint, Profiles.profiles[1].tint)
             verify(prompt().shown)
             compare(prompt().step, "confirm")
             verify(find("whosPlayingJoin").activeFocus, "Join has the focus")
@@ -1514,6 +1518,12 @@ Item {
             tryCompare(Profiles, "activeProfile", "")
             tryVerify(() => Notifications.model.count === 1, 2000, "the toast")
             compare(Notifications.model.get(0).text, "Ada could not join")
+            // Gone meanwhile: still about her, with the letter on her colour.
+            const disc = () => find("toastPerson")
+            tryVerify(() => disc() !== null && disc().visible, 2000)
+            compare(findChild(disc(), "personInitial").text, "A")
+            verify(findChild(disc(), "personInitial").visible)
+            compare(disc().picture.toString(), "")
             tryVerify(() => find("profileList").activeFocus, 2000, "the picker stays up")
             verify(!prompt().shown)
         }
