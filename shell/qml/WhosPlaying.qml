@@ -65,9 +65,10 @@ FocusScope {
     // What the PIN step leads to and where its Back returns: "join" | "switch" (step "confirm"), "move",
     // "pick" (a profile that plays with no pad).
     property string pinFor: ""
-    // A JoinPlayer on its way from here: { pad, id, from: "pick" | "confirm" | "move" | "switch" }.
+    // A JoinPlayer on its way from here: { pad, id, who, from: "pick" | "confirm" | "move" | "switch" }.
+    // `who` is the profile's record as it was asked for, for a refusal of one that is gone meanwhile.
     property var joining: null
-    // A Switch between its Lock and the join: { pad, id, name, signedIn }.
+    // A Switch between its Lock and the join: { pad, id, who, signedIn }.
     property var switching: null
     property var knownPads: []
     property bool padsPrimed: false
@@ -524,7 +525,7 @@ FocusScope {
         if (status !== "ok") {
             if (own) {
                 joining = null
-                refused(qsTr("Guest"))
+                refused({ name: qsTr("Guest"), guest: true })
                 if (shown && pad === p)
                     cardList.forceActiveFocus()
             }
@@ -561,7 +562,7 @@ FocusScope {
                 close(false)
         } else {
             delete guestJoins[profile]
-            refused(guestName(gj.number))
+            refused({ name: guestName(gj.number), guest: true })
             if (shown && pad === gj.pad)
                 cardList.forceActiveFocus()
         }
@@ -689,7 +690,7 @@ FocusScope {
     }
 
     function join(id, from) {
-        joining = { pad: pad, id: id, from: from }
+        joining = { pad: pad, id: id, from: from, who: chosenNow }
         Input.joinPlayer(pad, id)
     }
 
@@ -697,7 +698,7 @@ FocusScope {
     function switchTo(pin) {
         if (!chosen || joining !== null)
             return
-        switching = { pad: pad, id: chosen.id, name: chosenNow.name, signedIn: false }
+        switching = { pad: pad, id: chosen.id, who: chosenNow, signedIn: false }
         switchGuard.restart()
         close(false)
         Profiles.lock()
@@ -716,13 +717,19 @@ FocusScope {
         const s = switching
         switching = null
         switchGuard.stop()
-        joining = { pad: s.pad, id: s.id, from: "switch" }
+        joining = { pad: s.pad, id: s.id, from: "switch", who: s.who }
         Input.joinPlayer(s.pad, s.id)
     }
 
-    // The name is the caller's: a refused Switch may be about a profile that is gone.
-    function refused(name) {
-        Notifications.showNamed(NamedToasts.couldNotJoin, name, "error", "", "", qsTr("Try again."))
+    // `who` is the caller's, a profile's record or { name, guest: true }: a refused Switch may be about a profile
+    // that is gone. null when no card holds the profile (Continue while the list does not have the signed-in one):
+    // then the toast names nobody.
+    function refused(who) {
+        const detail = qsTr("Try again.")
+        if (who)
+            Notifications.showNamed(NamedToasts.couldNotJoin, who.name, "error", "", "", detail, { person: who })
+        else
+            Notifications.show(qsTr("Could not join"), "error", "", "", detail)
     }
 
     // Back (or Cancel) on Join or Switch and on Move: step 1 on that card.
@@ -838,7 +845,7 @@ FocusScope {
                     prompt.close(false)
                 return
             }
-            prompt.refused(Profiles.nameOf(profile))
+            prompt.refused(j.who)
             if (!prompt.shown)
                 return
             if (j.from === "confirm")
@@ -879,7 +886,7 @@ FocusScope {
                 return
             prompt.switching = null      // the picker stays up
             switchGuard.stop()
-            prompt.refused(s.name)
+            prompt.refused(s.who)
         }
     }
     // A Switch that never gets its seat (the service did not answer, the asking pad went, another profile
@@ -890,7 +897,7 @@ FocusScope {
             return
         switching = null
         switchGuard.stop()
-        refused(s.name)
+        refused(s.who)
         Qt.callLater(prompt.tryOpen)
     }
     Timer {

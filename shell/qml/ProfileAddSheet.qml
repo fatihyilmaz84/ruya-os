@@ -85,9 +85,12 @@ FormSheet {
         onFinished: (status, attemptsLeft, retryAfterSecs) => {
             if (status === "ok") {
                 const created = sheet.newName
+                // No id: the list with the new profile may not be there yet, so the toast shows the look it was made with.
+                const look = { tint: ProfileLooks.color(sheet.newColor).value,
+                               picture: ProfileLooks.avatar(sheet.newAvatar).picture }
                 sheet.close()
                 sheet.clearForm()
-                Notifications.showNamed(NamedToasts.profileCreated, created, "success")
+                Notifications.showNamed(NamedToasts.profileCreated, created, "success", "", "", "", { person: look })
             } else {
                 sheet.say(ProfileStatus.describeCreate(status, attemptsLeft, retryAfterSecs, sheet.newName))
                 if (status === "name-taken")

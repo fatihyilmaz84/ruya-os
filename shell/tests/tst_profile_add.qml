@@ -376,6 +376,9 @@ Item {
             goTo("creating")
             const popup = sheet()
             const lists = listSpy.count
+            const tint = ProfileLooks.color(popup.newColor).value
+            const picture = ProfileLooks.avatar(popup.newAvatar).picture
+            verify(picture !== "", "the form has a random avatar")
             Profiles.mockAnswerTry(popup.flow.request)
             tryCompare(createSpy, "count", 1)
             compare(listSpy.count, lists, "the list has not been told yet")
@@ -383,6 +386,11 @@ Item {
             verify(find("rowAdd").activeFocus, "the focus is on Add profile")
             noPinIsLeft("success")
             compare(toasts(), ["Mira was created"])
+            // About Mira, with the look she was made with: the list has not been told of her yet (RUY-2368).
+            const disc = () => find("toastPerson")
+            tryVerify(() => disc() !== null && disc().visible, 2000)
+            compare(disc().picture.toString(), picture)
+            fuzzyCompare(disc().color, Qt.color(tint), 0)
             compare(find("profilesMessage").visible, false)
             tryVerify(() => find("profileRow_p4") !== null, 2000)
             tryVerify(() => find("rowAdd").activeFocus, 1000, "and stays there when the list comes")

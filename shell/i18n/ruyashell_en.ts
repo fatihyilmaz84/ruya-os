@@ -6704,7 +6704,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>ManagedProfilePage</name>
     <message>
-        <location filename="../qml/ManagedProfilePage.qml" line="+75"/>
+        <location filename="../qml/ManagedProfilePage.qml" line="+77"/>
         <source>PIN set</source>
         <translation>PIN set</translation>
     </message>
@@ -7265,7 +7265,27 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Notifications</name>
     <message>
-        <location filename="../qml/Notifications.qml" line="+204"/>
+        <location filename="../qml/Notifications.qml" line="+208"/>
+        <source>Success</source>
+        <translation>Success</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Warning</source>
+        <translation>Warning</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Error</source>
+        <translation>Error</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Information</source>
+        <translation>Information</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Just now</source>
         <translation>Just now</translation>
     </message>
@@ -8944,7 +8964,7 @@ This can&apos;t be undone.</translation>
         <translation>Enter a name first.</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+74"/>
         <location line="+2"/>
         <source>Name</source>
         <translation>Name</translation>
@@ -9850,7 +9870,7 @@ This can&apos;t be undone.</translation>
         <translation>Back</translation>
     </message>
     <message>
-        <location line="+126"/>
+        <location line="+127"/>
         <source>Enter a name first.</source>
         <translation>Enter a name first.</translation>
     </message>
@@ -9894,18 +9914,18 @@ This can&apos;t be undone.</translation>
     <message>
         <location line="+17"/>
         <location line="+64"/>
-        <location line="+184"/>
+        <location line="+185"/>
         <source>Press A to continue</source>
         <translation>Press A to continue</translation>
     </message>
     <message>
-        <location line="-425"/>
+        <location line="-426"/>
         <location line="+228"/>
         <source>Network</source>
         <translation>Network</translation>
     </message>
     <message>
-        <location line="-406"/>
+        <location line="-407"/>
         <source>Try again</source>
         <translation>Try again</translation>
     </message>
@@ -9917,7 +9937,7 @@ This can&apos;t be undone.</translation>
         <translation>Skip</translation>
     </message>
     <message>
-        <location line="+166"/>
+        <location line="+167"/>
         <location line="+94"/>
         <source>Connect a controller</source>
         <translation>Connect a controller</translation>
@@ -9948,7 +9968,7 @@ This can&apos;t be undone.</translation>
         <translation>Network setup comes later. A wired connection works without any setup.</translation>
     </message>
     <message>
-        <location line="+52"/>
+        <location line="+53"/>
         <source>Create your profile</source>
         <translation>Create your profile</translation>
     </message>
@@ -9983,8 +10003,8 @@ This can&apos;t be undone.</translation>
         <translation>Could not set the time zone. You can change it later in Settings &gt; System.</translation>
     </message>
     <message>
-        <location line="-434"/>
-        <location line="+412"/>
+        <location line="-435"/>
+        <location line="+413"/>
         <source>You&apos;re all set</source>
         <translation>You&apos;re all set</translation>
     </message>
@@ -10002,7 +10022,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>Shell</name>
     <message>
-        <location filename="../qml/Shell.qml" line="+1150"/>
+        <location filename="../qml/Shell.qml" line="+1152"/>
         <source>Could not %1</source>
         <translation>Could not %1</translation>
     </message>
@@ -10472,12 +10492,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+11"/>
-        <location line="+118"/>
+        <location line="+122"/>
         <source>In %1 · Out %2</source>
         <translation>In %1 · Out %2</translation>
     </message>
     <message>
-        <location line="-108"/>
+        <location line="-112"/>
         <source>Stick</source>
         <translation>Stick</translation>
     </message>
@@ -10493,7 +10513,7 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="+44"/>
-        <location line="+96"/>
+        <location line="+100"/>
         <source>Connect a controller to see the stick move.</source>
         <translation>Connect a controller to see the stick move.</translation>
     </message>
@@ -11810,7 +11830,7 @@ This can&apos;t be undone.</translation>
         <translation>%1% left</translation>
     </message>
     <message numerus="yes">
-        <location line="+340"/>
+        <location line="+338"/>
         <source>%n more in Notifications</source>
         <translation>
             <numerusform>%n more in Notifications</numerusform>
@@ -11818,7 +11838,7 @@ This can&apos;t be undone.</translation>
         </translation>
     </message>
     <message>
-        <location line="-302"/>
+        <location line="-300"/>
         <source>Safe to remove</source>
         <translation>Safe to remove</translation>
     </message>
@@ -12013,7 +12033,7 @@ This can&apos;t be undone.</translation>
 <context>
     <name>WhosPlaying</name>
     <message>
-        <location filename="../qml/WhosPlaying.qml" line="+178"/>
+        <location filename="../qml/WhosPlaying.qml" line="+179"/>
         <location line="+349"/>
         <source>Guest</source>
         <translation>Guest</translation>
@@ -12026,12 +12046,12 @@ This can&apos;t be undone.</translation>
     </message>
     <message>
         <location line="-1"/>
-        <location line="+1058"/>
+        <location line="+1064"/>
         <source>Not now</source>
         <translation>Not now</translation>
     </message>
     <message>
-        <location line="-1057"/>
+        <location line="-1063"/>
         <source>Back</source>
         <translation>Back</translation>
     </message>
@@ -12091,9 +12111,14 @@ This can&apos;t be undone.</translation>
         <translation>Switches to %1.</translation>
     </message>
     <message>
-        <location line="+513"/>
+        <location line="+515"/>
         <source>Try again.</source>
         <translation>Try again.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Could not join</source>
+        <translation>Could not join</translation>
     </message>
     <message>
         <location line="+245"/>

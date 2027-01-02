@@ -193,6 +193,10 @@ Item {
             required property bool sticky
             required property string subject
             required property string detailSubject
+            required property string about           // "person", "guest" or "" (Notifications.personRoles)
+            required property string personId
+            required property string personTint
+            required property string personPicture
 
             readonly property color accent: Theme.toastColor(kind)
             readonly property bool compact: layer.compact
@@ -205,6 +209,10 @@ Item {
             readonly property real pad: Theme.spaceM * layer.u
             readonly property real badgeFull: 64 * layer.u
             readonly property real badgeSize: compact ? 48 * layer.u : badgeFull
+            // A toast about a person has their disc as its badge and the status small over its edge (04 §5.19). The
+            // look is the record's as it is now; somebody who is gone from the list meanwhile has the letter.
+            readonly property bool personal: about !== ""
+            readonly property var record: personId === "" ? null : Profiles.profiles.find(p => p.id === personId) ?? null
             // An error or a warning says the next step in its detail, so it wraps (to three lines) rather than be
             // cut; a detail with a name in it stays one line, as every info and success detail does.
             readonly property bool canWrap: detail !== "" && (kind === "error" || kind === "warning") && detailSubject === ""
@@ -273,27 +281,52 @@ Item {
                 width: toast.badgeSize
                 height: width
                 radius: width / 2
-                color: Theme.toastBadgeFill(toast.kind)
+                color: toast.personal ? "transparent" : Theme.toastBadgeFill(toast.kind)
+                Accessible.role: Accessible.StaticText
+                Accessible.name: Notifications.kindWord(toast.kind)
 
-                Icon {
-                    id: glyph
-                    objectName: "toastIcon"
-                    anchors.centerIn: parent
-                    u: layer.u
-                    size: toast.compact ? 32 : Theme.iconM
-                    // A device icon wins over the kind's default; a text character (iconText) replaces both.
-                    visible: name !== ""
-                    name: toast.iconName !== "" ? toast.iconName
-                        : toast.iconText !== "" ? "" : Notifications.kindGlyph(toast.kind)
-                    color: toast.accent
+                PersonDisc {
+                    objectName: "toastPerson"
+                    visible: toast.personal
+                    width: parent.width
+                    name: toast.subject
+                    fill: toast.record?.tint ?? (toast.personTint || "transparent")
+                    picture: toast.personId === "" ? toast.personPicture : toast.record?.picture ?? ""
+                    guest: toast.about === "guest"
                 }
-                Text {
-                    anchors.centerIn: parent
-                    visible: toast.iconName === "" && toast.iconText !== ""
-                    text: toast.iconText
-                    color: toast.accent
-                    font.pixelSize: Theme.typeHeadline * layer.u
-                    font.weight: Theme.weightDemiBold
+
+                // Where the status glyph stands: the whole badge, or on a person a small dot of the card's colour, 8 u
+                // out over the disc's bottom right edge.
+                Rectangle {
+                    objectName: "toastMark"
+                    readonly property real out: toast.personal ? Theme.spaceXs * layer.u : 0
+                    width: toast.personal ? (toast.compact ? 24 : 32) * layer.u : parent.width
+                    height: width
+                    radius: width / 2
+                    x: parent.width - width + out
+                    y: parent.height - height + out
+                    color: toast.personal ? Theme.toastBackground : "transparent"
+
+                    Icon {
+                        id: glyph
+                        objectName: "toastIcon"
+                        anchors.centerIn: parent
+                        u: layer.u
+                        size: toast.personal ? (toast.compact ? 24 : 32) : toast.compact ? 32 : Theme.iconM
+                        // A device icon wins over the kind's default; a text character (iconText) replaces both.
+                        visible: name !== ""
+                        name: toast.iconName !== "" ? toast.iconName
+                            : toast.iconText !== "" ? "" : Notifications.kindGlyph(toast.kind)
+                        color: toast.accent
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: toast.iconName === "" && toast.iconText !== ""
+                        text: toast.iconText
+                        color: toast.accent
+                        font.pixelSize: Theme.typeHeadline * layer.u
+                        font.weight: Theme.weightDemiBold
+                    }
                 }
             }
 
